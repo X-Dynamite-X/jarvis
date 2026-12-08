@@ -1,307 +1,51 @@
-[app]
-name = "Jarvis"
-language = "auto"            # auto | ar | en
-data_dir = "~/.local/share/jarvis"
+[workspace]
+resolver = "2"
+members = ["jarvis-core", "jarvis-desktop"]
 
-# ---------------------------------------------------------------- providers
-# Model references anywhere in this file use the form: provider/model
-# For OpenRouter models with slashes: openrouter/google/gemini-2.5-pro
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license-file = "LICENSE"
+publish = false
 
-[providers.ollama]
-type = "ollama"
-base_url = "http://localhost:11434"
-api_key_env = "OLLAMA_API_KEY"
-think = false                # disable reasoning traces for fast voice replies
-keep_alive = "30m"           # keep the model warm in RAM between requests
-timeout = 600.0              # CPU prompt processing with tool schemas can take minutes
-# num_thread = 0             # 0 = all physical cores (P+E); unset = Ollama's choice.
-#                            # Benchmarked on i5-1335U: 2/6/10 threads ≈ same speed, so unset.
-# num_ctx = 4096             # context window; larger = more RAM and slower on CPU
+[workspace.dependencies]
+anyhow = "1"
+async-stream = "0.3"
+async-trait = "0.1"
+axum = { version = "0.8", features = ["ws", "macros"] }
+base64 = "0.22"
+bytes = "1"
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+clap = { version = "4", features = ["derive"] }
+dirs = "6"
+dotenvy = "0.15"
+whisper-rs = "0.15"
+ort = "=2.0.0-rc.10"
+symphonia = { version = "0.5", default-features = false, features = ["mp3"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+fancy-regex = "0.14"
+futures = "0.3"
+html-escape = "0.2"
+include_dir = "0.7"
+libc = "0.2"
+rand = "0.9"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "multipart"] }
+rusqlite = { version = "0.37", features = ["bundled", "functions"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+toml = "0.9"
+tower-http = { version = "0.6", features = ["fs", "set-header"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }
+jarvis-core = { path = "jarvis-core" }
 
-[providers.ollama_cloud]
-type = "ollama"
-base_url = "https://ollama.com"
-api_key_env = "OLLAMA_API_KEY"
-think = false
-
-[providers.openrouter]
-type = "openai"
-base_url = "https://openrouter.ai/api/v1"
-api_key_env = "OPENROUTER_API_KEY"
-
-[providers.openai]
-type = "openai"
-base_url = "https://api.openai.com/v1"
-api_key_env = "OPENAI_API_KEY"
-
-[providers.anthropic]
-type = "anthropic"
-base_url = "https://api.anthropic.com"
-api_key_env = "ANTHROPIC_API_KEY"
-
-[providers.gemini]
-type = "gemini"
-base_url = "https://generativelanguage.googleapis.com/v1beta"
-api_key_env = "GEMINI_API_KEY"
-
-[providers.groq]
-type = "openai"
-base_url = "https://api.groq.com/openai/v1"
-api_key_env = "GROQ_API_KEY"
-
-# Built-in external AI CLIs: switch seamlessly between local Ollama models and
-# cli/agy, cli/claude, cli/codex, cli/opencode (or cli/<agent>/<model>).
-[providers.cli]
-type = "cli"
-timeout = 300.0
-# Optional default sub-model per CLI service when none is specified in cli/<agent>/<model>:
-# cli_models = { agy = "gemini-4-argon-medium", claude = "sonnet", codex = "gpt-6.1-sol", opencode = "opencode/big-pickle" }
-
-# Example for any other external AI CLI (Gemini CLI, Aider, Qwen Code, …):
-# [providers.gemini_cli]
-# type = "cli"
-# command = ["gemini", "--model", "{model}", "-p", "{prompt}"]
-# models = ["default"]
-# default_model = ""
-
-# ------------------------------------------------------------------- models
-[models]
-default = "ollama/qwen3:8b"
-voice_fast = "ollama/qwen3:8b"
-voice_smart = "ollama/qwen2.5:32b"
-council_worker = "ollama/qwen2.5-coder:7b"
-council_critic = "ollama/qwen3:8b"
-council_judge = "ollama/qwen3:8b"
-max_output_tokens = 800      # hard cap per reply (protects latency/cost)
-
-# -------------------------------------------------------------------- voice
-[voice]
-wake_word = "hey_jarvis"
-wake_threshold = 0.55
-wake_chime = true
-stt_engine = "local"         # local (faster-whisper) | groq (whisper-large-v3-turbo) | elevenlabs (Scribe)
-stt_model = "large-v3-turbo" # much better Arabic than "small"; use "small" on a slow CPU
-stt_words = []               # names it keeps mishearing, e.g. ["Laravel", "بيلي إيليش"]
-stt_device = "cpu"
-stt_compute_type = "int8"
-stt_beam = 5                 # 1 = about 0.9 s faster per sentence on a CPU, slightly rougher dialect spelling
-
-# Voice mode: "jarvis" locks canonical J.A.R.V.I.S. Classic defaults with zero interference;
-# switch to "custom" to freely customize engine, dialect, voice, persona, or voice cloning.
-voice_mode = "custom"        # jarvis (locked canonical defaults) | custom (editable)
-dialect_ar = "msa"           # syrian | lebanese | jordanian | egyptian | saudi | msa
-dialect_en = "en-GB"         # en-US | en-GB
-voice_ar = "msa.f1"          # <dialect>.f1 / f2 / f3 (female) · <dialect>.m1 (male)
-voice_en = "en-GB.m1"
-persona = "dalou3a"          # "" = follow the voice · jarvis · calm · natural · cheerful · dalou3a · shaqiyya · jaree2a
-
-tts_engine = "edge"          # kokoro (fast local EN) | audar (local AR+EN cloning) | elevenlabs | xtts | edge | piper
-tts_fallback = ["piper", "audar"] # used when the primary engine is unavailable
-voice_fx = "off"             # off | jarvis (cinematic holographic AI baritone studio polish)
-tts_chunk_chars = 180
-kokoro_model = "kokoro-v1.0.fp16.onnx"    # local British/American ONNX model (<0.8 s first sentence)
-kokoro_voices = "voices-v1.0.bin"
-kokoro_speed = 0.96
-elevenlabs_model = "eleven_v3"            # most expressive; supports [giggles]-style tags
-elevenlabs_fast_model = "eleven_flash_v2_5"
-tts_rate = "+0%"
-tts_live_guard = false                    # false = keep a slow local engine (Audar/XTTS) in conversations
-
-# Audar-TTS-V1 (free, local on CPU via GGUF + NeuCodec, Arabic dialects & English):
-# Install: `uv sync --extra audar`
-# Prepare studio starter voices for all dialects: `uv run jarvis voice-bootstrap-audar`
-# Or clone any 5-15 s clip: `uv run jarvis voice-clone lebanese.f1 ~/voices/clip.wav`
-# Higher tier option: audar_repo = "audarai/Audar-TTS-V1-Turbo", audar_gguf = "Audar-TTS-V1-Turbo-Q4_K_M.gguf"
-audar_repo = "audarai/Audar-TTS-V1-Flash"
-audar_gguf = "Audar-TTS-V1-Flash-Q8_0.gguf"     # Q8_0 (~570 MB, best Arabic) | Q5_K_M (~462 MB) | Q4_K_M (~441 MB)
-audar_codec_repo = "neuphonic/neucodec"
-audar_server_url = ""                            # optional external llama-server URL (e.g. http://127.0.0.1:8080)
-audar_temperature = 0.7
-audar_speed = 1.25                               # pitch-preserving speaking tempo (1.0 = reference pace, 1.25 = +25% faster)
-audar_threads = 0                                # 0 = all cores minus two
-
-# For piper: download a voice from https://huggingface.co/rhasspy/piper-voices
-piper_model_ar = ""
-piper_model_en = ""
-input_device = ""            # name substring or index; empty = system default
-output_device = ""
-silence_ms = 700
-max_record_s = 20.0
-barge_in = true              # speak over a reply to interrupt it
-barge_in_ms = 350            # sustained speech needed before interrupting
-echo_guard = "auto"          # auto (headphones detected) | headphones (force on) | speakers (off)
-# Dangerous actions (delete, install, sudo) are never approved by a plain spoken "yes":
-# "screen" = the dashboard button only; "phrase" = say back a random phrase ("blue seven").
-danger_confirm = "screen"
-# Know your voice: enroll once with `jarvis voice-enroll`, test with `jarvis voice-verify`.
-# Another voice gets only the time and the weather; an unsure one cannot approve by voice.
-# A convenience, not strong security (a recording can fool it).
-speaker_id = false
-speaker_known = 0.6
-speaker_unsure = 0.45
-
-# ElevenLabs voice id for each Jarvis voice. Find voices with:
-#   uv run jarvis voices --search --lang ar --gender female --accent levantine
-# then add them to your ElevenLabs account and paste the ids here.
-[voice.elevenlabs_voices]
-"jordanian.f1" = "0ZDOUO2lay6lMnXoACRH"   # designed: young Ammani woman, playful
-# "lebanese.f1" = ""   # needs its own Lebanese voice; the Ammani one is not Lebanese
-# "lebanese.f2" = ""
-# "lebanese.m1" = ""
-# "syrian.f1"   = ""
-# "egyptian.f1" = ""
-# "en-US.f1"    = ""
-
-# XTTS-v2 (local, free for personal use): `uv sync --extra xtts`, then
-# tts_engine = "xtts". A 6-15 s WAV of a native speaker gives a voice its dialect;
-# without a clip a built-in multilingual speaker is used (no real dialect).
-[voice.xtts_speakers]
-# "lebanese.f1" = "~/voices/lebanese-f1.wav"
-# "syrian.m1"   = "~/voices/syrian-m1.wav"
-
-[voice.audar_speakers]
-# Optional explicit overrides (files in ~/.local/share/jarvis/voices/audar/<voice_id>.wav are discovered automatically)
-# "lebanese.f1" = "~/voices/lebanese-f1.wav"
-# "en-US.f1"    = { audio = "~/voices/en-us-f1.wav", text = "Exact transcript of the clip." }
-
-# -------------------------------------------------------------- permissions
-[permissions]
-mode = "balanced"            # strict | balanced | full
-confirm_timeout = 90.0       # seconds to wait for a confirmation before denying
-
-# -------------------------------------------------------------------- tools
-[tools]
-enabled = true
-allow_shell = true
-max_steps = 6                # max tool round-trips per user message
-profile = "auto"             # auto | full | core | voice (auto trims for local Ollama)
-# Extra directories file tools may read/write. ~, /tmp, the launch directory
-# and the data directory are always allowed. JARVIS_WRITE_ROOTS=a:b also works.
-allowed_roots = []
-# run_shell runs inside bubblewrap: ~/.ssh, keys, browser profiles and .env hidden; no
-# internet unless the call asks (you approve it); writes only in the working folder.
-# "off" = commands get your full rights (not recommended).
-sandbox = "bwrap"
-
-# ------------------------------------------------------------------- memory
-[memory]
-enabled = true
-path = ""                    # empty = <app.data_dir>/memory.db
-max_history = 20             # turns restored when a session starts
-restore_history = true
-save_turns = true
-auto_recall = true           # inject relevant facts into the system prompt
-recall_limit = 5
-# Optional Ollama embedding model for vector semantic search (e.g. "nomic-embed-text")
-embedding_model = "nomic-embed-text"
-
-# ------------------------------------------------------------------- council
-[council]
-enabled = true
-rounds = 1                   # critique → revision cycles (1-3)
-max_tokens = 1200            # per council message
-parallel = true              # run workers/critics concurrently
-# Empty lists fall back to [models].council_worker / council_critic / council_judge
-# workers = ["openrouter/anthropic/claude-sonnet-4.5", "ollama/qwen3:8b"]
-# critics = ["openrouter/openai/gpt-5"]
-# judge = "anthropic/claude-sonnet-4-5"
-# "hermes" as a worker or critic: it searches the web before answering (needs Hermes on,
-# with the "research" access level). If it fails or is slow the council goes on without it.
-hermes_timeout = 300.0
-
-# ---------------------------------------------------------------- connectors
-[connectors]
-enabled = true
-opencode_model = ""          # empty = OpenCode's configured model
-claude_model = ""            # empty = Claude Code's default model
-agy_model = ""               # empty = Antigravity CLI's default model
-codex_model = ""             # empty = Codex CLI's configured model
-claude_budget_usd = 0.75     # hard cap per claude_code_run call
-timeout = 900.0
-
-# ------------------------------------------------------------------- Hermes
-# Hermes Agent as an isolated background worker. Off until you turn it on in the
-# dashboard (Settings → Hermes); the model, access level and limits live there.
-[hermes]
-port = 8642                  # published on 127.0.0.1 only
-run_timeout = 1800.0         # seconds before a task is stopped
-min_free_gb = 8.0            # refuse to download the image below this
-
-# ---------------------------------------------------------------------- MCP
-# Add MCP servers here; each tool is exposed to the model as mcp__<server>__<tool>
-# [mcp.servers.filesystem]
-# command = "npx"
-# args = ["-y", "@modelcontextprotocol/server-filesystem", "/home/you"]
-# risk = "safe"
-
-# ----------------------------------------------------------------- calendar
-# Google Calendar with the same GOOGLE_CLIENT_ID/SECRET as Gmail (enable the
-# "Google Calendar API" in that Google Cloud project). Read only unless write = true,
-# which asks Google for permission to change events at the next connect.
-[calendar]
-enabled = true
-write = false
-
-# ------------------------------------------------------------------- skills
-# Your own skills live in <data>/skills (Tools & Skills in the dashboard; see
-# docs/custom-skills.md). Folders listed here are read too, read only, text skills only.
-[skills]
-external_dirs = ["~/.agents/skills"]
-
-# ------------------------------------------------------------------- server
-[server]
-host = "127.0.0.1"
-port = 8765
-# Host headers the dashboard accepts (DNS-rebinding protection). localhost and
-# the host above are added automatically; add your LAN IP/domain if needed.
-allowed_hosts = ["127.0.0.1", "localhost", "dynamite.tailfedc34.ts.net"]  # Tailscale (docs/phone.md)
-# Required when binding outside loopback; also reads JARVIS_SERVER_TOKEN.
-auth_token = ""
-
-[budget]
-# Spending caps for paid (cloud) models, in US dollars. 0 = no cap.
-# Costs come from <data>/prices.json (USD per million tokens); see `jarvis usage`.
-daily_usd = 0
-monthly_usd = 0
-warn_at = 0.8                # warn once a day at this share of a cap
-over = "local"               # past a cap: "local" = models on this machine only; "ask" = ask once a day
-
-[digest]
-# Morning briefing: reminders, open tasks, new mail, weather, overnight scheduled jobs.
-# Prepared at `time`, read aloud at your first activity after it (once a day).
-enabled = false
-time = "07:30"
-city = ""                    # for the weather, e.g. "Amman"; empty = no weather
-language = "Arabic"
-model = ""                   # empty = the active model
-
-[telegram]
-# Private bot: put TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USERS (your numeric id) in .env.
-# Anyone else, and any group, is ignored. Dangerous actions are approved on the dashboard only.
-enabled = true
-model = ""                   # empty = the active model
-# What Jarvis sends you first: reminder, monitor (page/release alerts), schedule (job
-# results), schedule_stopped, digest (morning briefing). [] = only replies.
-notify = ["reminder", "monitor", "schedule", "schedule_stopped", "digest", "research"]
-
-[twring]
-# Phone calls through the Twring app: call Jarvis from your phone, and let Jarvis ring you
-# (tools twring_ring, twring_message). Link it once with: scripts/twring_setup.sh <code>
-enabled = true
-model = ""                   # empty = Jarvis's active model (switch_model changes calls too)
-connector = ""               # empty = ~/.local/share/jarvis/twring/twring-connect.mjs
-agent = ""                   # empty = the connector agent that runs scripts/twring_turn.py
-# Jarvis calls you by itself for these: reminder, monitor, schedule, schedule_stopped,
-# digest, research, confirm (an approval waiting 20 s). [] = only when you ask it to.
-ring = ["reminder", "monitor", "schedule_stopped", "confirm"]
-# ...and only writes these in your Twring chat, without ringing.
-message = ["schedule", "digest", "research"]
-
-[knowledge]
-# Folders of your documents Jarvis may search (PDF, Word, Excel, slides, text).
-# Or: `jarvis index add ~/Documents/work`. Your whole home is never indexed by default.
-folders = []
-# Ollama embedding model for search by meaning (e.g. "bge-m3"); empty = by words only.
-# After changing it: `jarvis index rebuild`.
-embedding_model = ""
-rescan_seconds = 60
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

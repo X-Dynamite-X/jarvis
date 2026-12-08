@@ -13,6 +13,7 @@ pub mod textsim;
 pub mod tools;
 pub mod assistant;
 pub mod import;
+pub mod life;
 pub mod runtime;
 pub mod server;
 pub mod voice;

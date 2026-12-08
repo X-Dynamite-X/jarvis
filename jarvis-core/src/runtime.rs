@@ -10,6 +10,7 @@ use tokio::sync::Mutex;
 use crate::assistant::Assistant;
 use crate::config::Settings;
 use crate::events::EventBus;
+use crate::life::Life;
 use crate::memory::MemoryStore;
 use crate::permissions::{mode_label, PermissionManager};
 use crate::providers::Catalog;
@@ -76,6 +77,7 @@ pub struct Runtime {
     pub memory: Option<MemoryStore>,
     pub assistant: Arc<Assistant>,
     pub profile: ProfileStore,
+    pub life: Life,
     pub chat_lock: Mutex<()>,
     pub config_model: String,
     pub config_permission_mode: String,
@@ -117,8 +119,11 @@ impl Runtime {
             None
         };
 
+        let life = Life::new(&data, Some(bus.clone()));
         let mut registry = Registry::new(permissions, Some(bus.clone()));
         if settings.tools.enabled {
+            tools::utility::register(&mut registry);
+            life.register(&mut registry);
             tools::files::register(&mut registry);
             if settings.tools.allow_shell {
                 tools::shell::register(&mut registry);
@@ -130,6 +135,7 @@ impl Runtime {
             }
         }
         let tools = Arc::new(registry);
+        life.start(&tools);
         let catalog = Arc::new(Catalog::new(&settings));
 
         let saved_model = saved["ai"]["model"].as_str().unwrap_or("").to_string();
@@ -153,6 +159,7 @@ impl Runtime {
             memory,
             assistant,
             profile,
+            life,
             chat_lock: Mutex::new(()),
             sample: std::sync::Mutex::new(None),
             voice: std::sync::OnceLock::new(),
@@ -166,19 +173,20 @@ impl Runtime {
                 let voice = crate::voice::pipeline::VoicePipeline::new(
                     self.settings.clone(), self.assistant.clone(), self.bus.clone(), self.tools.permissions.clone(),
                 );
-                // Timers end aloud while the voice loop runs.
+                // Timers and reminders are said aloud while the voice loop runs.
                 let (bus, me) = (self.bus.clone(), Arc::downgrade(&voice));
                 tokio::spawn(async move {
                     let mut rx = bus.subscribe();
                     while let Ok(event) = rx.recv().await {
-                        if event["type"] != "timer" {
-                            continue;
-                        }
+                        let spoken = match event["type"].as_str() {
+                            Some("timer") => event["message"].as_str().map(str::to_string),
+                            Some("reminder") => event["text"].as_str().map(|text| format!("تذكير: {text}")),
+                            _ => None,
+                        };
+                        let Some(spoken) = spoken else { continue };
                         let Some(voice) = me.upgrade() else { break };
                         if voice.active() {
-                            if let Some(message) = event["message"].as_str() {
-                                voice.say(message, None).await;
-                            }
+                            voice.say(&spoken, None).await;
                         }
                     }
                 });

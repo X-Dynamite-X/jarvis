@@ -1,6 +1,5 @@
 //! `run_shell` — the escape hatch for everything without a dedicated tool.
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -46,7 +45,7 @@ pub fn assess(args: &Value) -> Assessment {
             return blocked(&e);
         }
     }
-    let cwd_path = (!cwd.trim().is_empty()).then(|| PathBuf::from(super::paths::expand(cwd.trim())));
+    let cwd_path = (!cwd.trim().is_empty()).then(|| super::paths::expand(cwd.trim()));
     let verdict = classify(&command, cwd_path.as_deref());
     let mut risk = level_risk(verdict.level);
     let mut reasons = vec![];

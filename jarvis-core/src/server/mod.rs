@@ -6,6 +6,8 @@
 //! the page carries it. A request by an unknown Host name is refused (DNS rebinding).
 //! Routes of later phases answer 501 with a short reason, which the dashboard shows.
 
+mod desktop_routes;
+mod life_routes;
 mod routes;
 mod voice_routes;
 
@@ -97,7 +99,7 @@ async fn guard(State(state): Shared, request: Request, next: Next) -> Response {
         .map(|(h, _)| h.to_string())
         .unwrap_or_default();
     let host = host.trim_start_matches('[').trim_end_matches(']').to_string();
-    if !state.allowed_hosts.iter().any(|h| *h == host) {
+    if !state.allowed_hosts.contains(&host) {
         return error(StatusCode::BAD_REQUEST, "unknown host name");
     }
     let path = request.uri().path().to_string();
@@ -161,6 +163,8 @@ pub fn router(state: AppState) -> Router {
         .route("/static/{*path}", axum::routing::get(static_file))
         .merge(routes::api())
         .merge(voice_routes::routes())
+        .merge(life_routes::routes())
+        .merge(desktop_routes::routes())
         .fallback(|| async { error(StatusCode::NOT_IMPLEMENTED, "Jarvis: this part of Jarvis comes in a later phase") })
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)

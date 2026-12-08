@@ -137,8 +137,8 @@ async fn main() -> Result<()> {
             while let Some(chunk) = response.chunk().await? {
                 file.write_all(&chunk).await?;
                 got += chunk.len() as u64;
-                if total > 0 {
-                    print!("\r{:>3}%", got * 100 / total);
+                if let Some(percent) = (got * 100).checked_div(total) {
+                    print!("\r{percent:>3}%");
                     std::io::stdout().flush()?;
                 }
             }
@@ -165,9 +165,8 @@ async fn main() -> Result<()> {
                             "user_text" => println!("You › {}", e["text"].as_str().unwrap_or("")),
                             "assistant_done" => println!("Jarvis › {}\n", e["text"].as_str().unwrap_or("")),
                             "error" => eprintln!("! {}", e["message"].as_str().unwrap_or("")),
-                            "state" => {
-                                if e["state"] == "listening" { println!("· listening…"); }
-                            }
+                            "state"
+                                if e["state"] == "listening" => { println!("· listening…"); }
                             _ => {}
                         },
                         Err(_) => continue,

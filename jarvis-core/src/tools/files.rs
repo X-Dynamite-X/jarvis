@@ -12,7 +12,7 @@ use super::paths::{is_new_document, is_sensitive_path, resolve_path};
 use super::{arg_bool, arg_i64, arg_str, Assessment, Registry, Tool};
 use crate::permissions::Risk;
 
-const MAX_READ: usize = 40_000;
+pub const MAX_READ: usize = 40_000;
 const MAX_WRITE: usize = 400_000;
 const MAX_BATCH: usize = 100;
 

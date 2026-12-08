@@ -26,7 +26,7 @@ reads `config/prompts/`. Keys come from `.env`, never from the file.
 
 Data is kept in `~/.local/share/jarvis-rs` (folder 0700, files 0600). `jarvis import`:
 - copies Jarvis's `memory.db` with `VACUUM INTO`, which is safe while Jarvis runs;
-- copies `profile.json` and your skills;
+- copies `profile.json`, your skills, and your notes, reminders, tasks and modes;
 - changes nothing in Jarvis's folder.
 
 The desktop app listens on 127.0.0.1 only, on a free port, with a new token on every
@@ -44,9 +44,10 @@ start.
 | `memory.rs`, `textsim.rs` | SQLite memory (Jarvis's schema and FTS), Arabic-aware recall |
 | `tools/shell_policy.rs` | the bash parser that decides read / write / danger / blocked |
 | `tools/exec.rs` | clean environment, process-group kill, bubblewrap sandbox |
-| `tools/{files,shell,system,web,memory_tools}.rs` | 43 tools |
+| `tools/{files,shell,system,web,memory_tools,utility}.rs` | the tools (`calc.rs`: the safe calculator) |
+| `life/` | notes, reminders (`when.rs` reads the time in a sentence), tasks, modes |
 | `tools/hints.rs` | the lean, request-filtered tool list for local models |
-| `server/` | the dashboard API (token, host and origin checks) |
+| `server/` | the dashboard API (token, host and origin checks); `life_routes.rs`, `desktop_routes.rs` |
 | `import.rs` | the one-time copy from Jarvis |
 | `jarvis-desktop/` | the Tauri window and tray |
 | `ui/` | Jarvis's dashboard, built into the program |
@@ -60,7 +61,7 @@ permissions, the assistant loop and import.
 |---|---|---|
 | 1 Core | window, chat, 4 providers, streaming, permissions, files, shell, system, web, memory, conversations, import | **done** |
 | 2 Voice | identity (8 dialects, 7 personas, gender agreement, Arabic numbers, Latin words in Arabic letters), wake word, whisper.cpp / Groq / ElevenLabs speech-to-text, edge / ElevenLabs / Piper voices, the voice loop, spoken confirmations, profile and voice routes | **done** (see below for what is left) |
-| 3 Life | reminders, notes and tasks, modes, calendar, Gmail inbox, morning digest, proactive offers, desktop routes | |
+| 3 Life | reminders, notes and tasks, modes, calendar, Gmail inbox, morning digest, proactive offers, desktop routes | **in progress:** notes, reminders, tasks, modes ("teach me" too), the desktop panels, calculator, unit conversion and world clock are done; calendar, Gmail, the digest and proactive offers are next |
 | 4 Agents | task runs, scheduler, council, agent pool, research, page monitor, coding-agent connectors, Hermes, router, learned skills, custom skills, MCP client and server, knowledge index | |
 | 5 Rest | security tools, screen and AT-SPI control, embedded browser, Telegram, Twring, audit log, backup, usage and budget, evals, `.deb` | |
 

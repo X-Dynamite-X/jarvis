@@ -1,8 +1,10 @@
 //! One-time import from the Python Jarvis (~/.local/share/jarvis): memory (a consistent
-//! SQLite copy, safe while it runs), the saved profile, and your own skills. Nothing in
-//! its folder is changed.
+//! SQLite copy, safe while it runs), the saved profile, your own skills, and the daily
+//! life files (notes, reminders, tasks, modes). Nothing in its folder is changed.
 
 use std::path::Path;
+
+use std::os::unix::fs::PermissionsExt;
 
 use anyhow::{Context, Result};
 
@@ -22,12 +24,24 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<usize> {
     Ok(count)
 }
 
+/// Copy one file unless it is already there; `None` when the source has none.
+fn copy_file_once(from: &Path, to: &Path, label: &str, force: bool) -> Result<Option<String>> {
+    if !from.is_file() {
+        return Ok(None);
+    }
+    if to.exists() && !force {
+        return Ok(Some(format!("{label}: already there (use --force to replace it)")));
+    }
+    std::fs::copy(from, to)?;
+    std::fs::set_permissions(to, std::fs::Permissions::from_mode(0o600))?;
+    Ok(Some(format!("{label}: copied")))
+}
+
 pub fn from_jarvis(source: &Path, target: &Path, force: bool) -> Result<String> {
     if !source.is_dir() {
         anyhow::bail!("{} is not a folder", source.display());
     }
     std::fs::create_dir_all(target)?;
-    use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(target, std::fs::Permissions::from_mode(0o700))?;
     let mut report = vec![];
 
@@ -56,15 +70,21 @@ pub fn from_jarvis(source: &Path, target: &Path, force: bool) -> Result<String> 
         }
     }
 
-    let profile_from = source.join("profile.json");
-    let profile_to = target.join("profile.json");
-    if profile_from.is_file() {
-        if profile_to.exists() && !force {
-            report.push("profile: already there (use --force to replace it)".into());
+    for (name, label) in [("profile.json", "profile"), ("tasks.json", "tasks"), ("modes.json", "modes")] {
+        if let Some(line) = copy_file_once(&source.join(name), &target.join(name), label, force)? {
+            report.push(line);
+        }
+    }
+
+    // Notes and reminders.
+    let workspace_from = source.join("workspace");
+    let workspace_to = target.join("workspace");
+    if workspace_from.is_dir() {
+        if workspace_to.exists() && !force {
+            report.push("notes and reminders: already there (use --force to replace them)".into());
         } else {
-            std::fs::copy(&profile_from, &profile_to)?;
-            std::fs::set_permissions(&profile_to, std::fs::Permissions::from_mode(0o600))?;
-            report.push("profile: copied".into());
+            let n = copy_tree(&workspace_from, &workspace_to)?;
+            report.push(format!("notes and reminders: {n} files copied"));
         }
     }
 
@@ -94,9 +114,14 @@ mod tests {
         std::fs::write(python.path().join("profile.json"), r#"{"ai": {"model": "ollama/x"}}"#).unwrap();
         std::fs::create_dir_all(python.path().join("skills/s1")).unwrap();
         std::fs::write(python.path().join("skills/s1/SKILL.md"), "x").unwrap();
+        std::fs::write(python.path().join("tasks.json"), "[]").unwrap();
+        std::fs::create_dir_all(python.path().join("workspace/notes")).unwrap();
+        std::fs::write(python.path().join("workspace/notes/a.md"), "# a").unwrap();
         let report = from_jarvis(python.path(), rust.path(), false).unwrap();
         assert!(report.contains("1 facts"), "{report}");
         assert!(rust.path().join("skills/s1/SKILL.md").is_file());
+        assert!(rust.path().join("workspace/notes/a.md").is_file());
+        assert!(report.contains("tasks: copied"), "{report}");
         let again = from_jarvis(python.path(), rust.path(), false).unwrap();
         assert!(again.contains("already"));
     }

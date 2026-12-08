@@ -4,6 +4,7 @@
 //! arguments), a short human summary for the confirmation, and an async handler. Output
 //! written by someone else (web pages, files, programs) is fenced as untrusted text.
 
+pub mod calc;
 pub mod exec;
 pub mod files;
 pub mod hints;
@@ -12,6 +13,7 @@ pub mod paths;
 pub mod shell;
 pub mod shell_policy;
 pub mod system;
+pub mod utility;
 pub mod web;
 
 use std::collections::BTreeMap;
@@ -151,12 +153,16 @@ impl ToolResult {
     }
 }
 
+/// Told about every tool call that ran: its name, arguments and result.
+pub type Observer = Arc<dyn Fn(&str, &Value, &ToolResult) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Registry {
     pub tools: BTreeMap<String, Tool>,
     pub permissions: PermissionManager,
     pub bus: Option<EventBus>,
     pub incognito: Arc<std::sync::atomic::AtomicBool>,
+    observers: Vec<Observer>,
 }
 
 impl Registry {
@@ -166,7 +172,12 @@ impl Registry {
             permissions,
             bus,
             incognito: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            observers: vec![],
         }
+    }
+
+    pub fn observe(&mut self, observer: Observer) {
+        self.observers.push(observer);
     }
 
     pub fn add(&mut self, tool: Tool) {
@@ -244,7 +255,7 @@ impl Registry {
                 untrusted: false,
             });
         }
-        let run = (tool.handler)(arguments);
+        let run = (tool.handler)(arguments.clone());
         let outcome = match tool.timeout {
             Some(limit) => match tokio::time::timeout(limit, run).await {
                 Ok(r) => r,
@@ -252,10 +263,14 @@ impl Registry {
             },
             None => run.await,
         };
-        finish(match outcome {
+        let result = match outcome {
             Ok(output) => ToolResult { ok: true, output, untrusted: tool.untrusted_output },
             Err(error) => ToolResult { ok: false, output: format!("error: {error}"), untrusted: false },
-        })
+        };
+        for observer in &self.observers {
+            observer(name, &arguments, &result);
+        }
+        finish(result)
     }
 }
 

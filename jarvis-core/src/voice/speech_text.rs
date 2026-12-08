@@ -92,7 +92,7 @@ pub fn number_to_words(n: i64, family: &str) -> String {
 
 pub fn time_to_words(hour: u32, minute: u32, family: &str) -> String {
     let s = Style::of(family);
-    let h = |v: u32| s.list("hours", (if v % 12 == 0 { 12 } else { v % 12 }) as usize);
+    let h = |v: u32| s.list("hours", (if v.is_multiple_of(12) { 12 } else { v % 12 }) as usize);
     match minute {
         0 => h(hour),
         15 => format!("{} {}", h(hour), s.word("quarter")),

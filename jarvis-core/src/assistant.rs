@@ -465,7 +465,7 @@ mod tests {
         let assistant = Assistant::new(settings, Arc::new(catalog), bus, Arc::new(registry), Some(memory.clone()), "web", Some("fake/m".into()));
         let answer = assistant.ask("what is my cat's name and 2*2").await.unwrap();
         assert_eq!(answer, "it is 4");
-        let seen = provider.seen.lock().unwrap();
+        let seen = provider.seen.lock().unwrap().clone();
         assert!(seen[0].messages.last().unwrap().content.contains("Mish")); // recalled
         assert_eq!(seen[1].messages.last().unwrap().role, "tool");
         assert_eq!(seen[1].messages.last().unwrap().content, "4");

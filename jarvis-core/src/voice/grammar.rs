@@ -399,7 +399,7 @@ pub fn auto_fix(text: &str, g: &GrammarForms) -> (String, Vec<Mismatch>) {
     let issues = check(text, g);
     let mut chars: Vec<char> = text.chars().collect();
     let mut certain: Vec<&Mismatch> = issues.iter().filter(|m| m.certain).collect();
-    certain.sort_by(|a, b| b.start.cmp(&a.start));
+    certain.sort_by_key(|m| std::cmp::Reverse(m.start));
     for m in certain {
         chars.splice(m.start..m.end, m.expected.chars());
     }
