@@ -45,6 +45,15 @@ enum Command {
     },
     /// List the tools and their risks
     Tools,
+    /// Talk to Jarvis: say "hey jarvis" (or --no-wake to listen at once); Ctrl+C stops
+    Voice {
+        #[arg(long)]
+        no_wake: bool,
+    },
+    /// Download the local speech-to-text model (Whisper large-v3-turbo, about 550 MB)
+    VoiceSetup,
+    /// Say a sentence with the current voice (checks the speech engines)
+    Say { text: String },
 }
 
 #[tokio::main]
@@ -111,6 +120,61 @@ async fn main() -> Result<()> {
                 }
                 println!("\n");
             }
+        }
+        Command::VoiceSetup => {
+            let target = settings.app.data_path().join("models").join(jarvis::voice::stt::MODEL_FILE);
+            if target.is_file() {
+                println!("already there: {}", target.display());
+                return Ok(());
+            }
+            std::fs::create_dir_all(target.parent().unwrap())?;
+            println!("downloading {} …", jarvis::voice::stt::MODEL_URL);
+            let mut response = reqwest::get(jarvis::voice::stt::MODEL_URL).await?.error_for_status()?;
+            let part = target.with_extension("part");
+            let mut file = tokio::fs::File::create(&part).await?;
+            let (mut got, total) = (0u64, response.content_length().unwrap_or(0));
+            use tokio::io::AsyncWriteExt;
+            while let Some(chunk) = response.chunk().await? {
+                file.write_all(&chunk).await?;
+                got += chunk.len() as u64;
+                if total > 0 {
+                    print!("\r{:>3}%", got * 100 / total);
+                    std::io::stdout().flush()?;
+                }
+            }
+            file.flush().await?;
+            std::fs::rename(&part, &target)?;
+            println!("\nsaved {}", target.display());
+        }
+        Command::Say { text } => {
+            let runtime = Runtime::new(settings).await?;
+            runtime.voice().say(&text, None).await;
+        }
+        Command::Voice { no_wake } => {
+            let runtime = Runtime::new(settings).await?;
+            let voice = runtime.voice();
+            let mut events = runtime.bus.subscribe();
+            voice.start(no_wake).await?;
+            println!("{}", if no_wake { "Listening — speak. Ctrl+C stops." } else { "Say \"hey jarvis\". Ctrl+C stops." });
+            loop {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => break,
+                    event = events.recv() => match event {
+                        Ok(e) => match e["type"].as_str().unwrap_or("") {
+                            "wake" => println!("· wake word ({})", e["score"]),
+                            "user_text" => println!("You › {}", e["text"].as_str().unwrap_or("")),
+                            "assistant_done" => println!("Jarvis › {}\n", e["text"].as_str().unwrap_or("")),
+                            "error" => eprintln!("! {}", e["message"].as_str().unwrap_or("")),
+                            "state" => {
+                                if e["state"] == "listening" { println!("· listening…"); }
+                            }
+                            _ => {}
+                        },
+                        Err(_) => continue,
+                    },
+                }
+            }
+            voice.stop().await;
         }
         Command::Tools => {
             let runtime = Runtime::new(settings).await?;

@@ -105,6 +105,12 @@ pub fn get_dialect(id: &str, language: &str) -> &'static Dialect {
     &DIALECTS.dialects[&DIALECTS.default[lang]]
 }
 
+/// A dialect by id or alias; None when unknown (no silent fallback).
+pub fn find_dialect(id: &str) -> Option<&'static Dialect> {
+    let key = id.trim();
+    DIALECTS.dialects.get(key).or_else(|| DIALECTS.aliases.get(&key.to_lowercase()).and_then(|a| DIALECTS.dialects.get(a)))
+}
+
 pub fn find_voice(id: &str) -> Option<&'static VoiceOption> {
     let (dialect, _) = id.rsplit_once('.')?;
     DIALECTS.dialects.get(dialect)?.voices.iter().find(|v| v.id == id)

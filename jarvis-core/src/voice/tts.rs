@@ -338,15 +338,32 @@ async fn piper(settings: &Settings, language: &str, text: &str) -> Result<AudioC
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .and_then(|c| c["audio"]["sample_rate"].as_u64())
         .unwrap_or(22_050) as u32;
-    let out = crate::tools::exec::run(
-        &[program.display().to_string(), "--model".into(), model.display().to_string(), "--output_raw".into()],
-        Duration::from_secs(60), None, Some(&strip_audio_tags(text)), None,
-    )
-    .await;
-    if out.code != 0 {
-        return Err(TtsError::Failed(format!("piper: {}", out.stderr)));
+    let mut child = tokio::process::Command::new(&program)
+        .args(["--model".as_ref(), model.as_os_str(), "--output_raw".as_ref()])
+        .env_clear()
+        .envs(crate::tools::exec::safe_env(&[]))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| TtsError::Unavailable(format!("piper: {e}")))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use tokio::io::AsyncWriteExt;
+        let _ = stdin.write_all(strip_audio_tags(text).as_bytes()).await;
     }
-    Err(TtsError::Failed(format!("piper produced text output instead of audio at {rate} Hz")))
+    let out = tokio::time::timeout(Duration::from_secs(60), child.wait_with_output())
+        .await
+        .map_err(|_| TtsError::Failed("piper: timed out".into()))?
+        .map_err(|e| TtsError::Failed(format!("piper: {e}")))?;
+    if !out.status.success() {
+        return Err(TtsError::Failed(format!("piper: {}", String::from_utf8_lossy(&out.stderr).trim())));
+    }
+    let samples: Vec<i16> = out.stdout.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    if samples.is_empty() {
+        return Err(TtsError::Failed("piper returned no audio".into()));
+    }
+    Ok(AudioClip { samples, rate })
 }
 
 // ------------------------------------------------------------------ the engine

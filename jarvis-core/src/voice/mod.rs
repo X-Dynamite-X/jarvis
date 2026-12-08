@@ -7,3 +7,6 @@ pub mod speech_text;
 pub mod edge_token;
 pub mod audio;
 pub mod tts;
+pub mod wake;
+pub mod stt;
+pub mod pipeline;

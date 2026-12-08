@@ -35,15 +35,25 @@ struct State {
     history: Vec<Message>,
 }
 
+/// The user's saved choices (`<data>/profile.json`), read fresh each turn.
+pub fn load_profile(settings: &Settings) -> Value {
+    std::fs::read_to_string(settings.app.data_path().join("profile.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_else(|| json!({}))
+}
+
 pub fn build_system_prompt(settings: &Settings) -> String {
+    let identity = crate::voice::identity::resolve(settings, &load_profile(settings));
     let now = chrono::Local::now();
     let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
-    let language = match settings.app.language.as_str() {
-        "ar" => "Always reply in Arabic.".to_string(),
-        "en" => "Always reply in English.".to_string(),
-        _ => "Detect the user's language and reply in it. Arabic and English (and natural \
-              code-switching between them) are both supported."
-            .to_string(),
+    let fixed = crate::voice::identity::fixed_reply_rule(&identity.reply_language);
+    let language = if fixed.is_empty() {
+        "Detect the user's language and reply in it. Arabic and English (and natural \
+         code-switching between them) are both supported."
+            .to_string()
+    } else {
+        fixed.to_string()
     };
     let mut prompt = format!(
         "{}\n\n## Runtime context\n- Time zone: {}; the current date and time come with each \
@@ -67,6 +77,9 @@ pub fn build_system_prompt(settings: &Settings) -> String {
              preferences, projects or personal details.\n",
         );
     }
+    prompt.push('\n');
+    prompt.push_str(&crate::voice::identity::prompt(&identity));
+    prompt.push('\n');
     prompt
 }
 
@@ -236,6 +249,16 @@ impl Assistant {
         text: &str,
         on_delta: Option<&(dyn Fn(&str) + Send + Sync)>,
     ) -> Result<String, ProviderError> {
+        self.ask_full(text, on_delta, false).await
+    }
+
+    /// `voice`: the reply will be spoken (short, numbers as words, no Markdown).
+    pub async fn ask_full(
+        &self,
+        text: &str,
+        on_delta: Option<&(dyn Fn(&str) + Send + Sync)>,
+        voice: bool,
+    ) -> Result<String, ProviderError> {
         let model_ref = self.model().await;
         let user = Message::user(text);
         {
@@ -244,7 +267,8 @@ impl Assistant {
         }
         self.save_turn(&user, &model_ref).await;
         let cid = self.conversation_id().await;
-        self.bus.publish("user_text", json!({"text": text, "model": model_ref, "conversation_id": cid}));
+        self.bus.publish("user_text", json!({"text": text, "model": model_ref, "conversation_id": cid,
+            "source": if voice { "voice" } else { "chat" }}));
 
         let (provider, model) = match self.catalog.resolve(&model_ref) {
             Ok(found) => found,
@@ -253,7 +277,12 @@ impl Assistant {
                 return Err(e);
             }
         };
-        let system = build_system_prompt(&self.settings);
+        let mut system = build_system_prompt(&self.settings);
+        let identity = crate::voice::identity::resolve(&self.settings, &load_profile(&self.settings));
+        if voice {
+            system.push_str("\n\n");
+            system.push_str(&crate::voice::identity::spoken_reply_prompt(&identity));
+        }
         let mut turn_messages = {
             let state = self.state.lock().await;
             let mut messages = vec![Message::system(&system)];
@@ -267,6 +296,11 @@ impl Assistant {
             if !block.is_empty() {
                 attached = format!("{block}\n\n## User message\n{attached}");
             }
+        }
+        // Small local models drift back to the language of earlier turns.
+        let rule = crate::voice::identity::turn_language_rule(&identity, text, provider.kind() == "ollama");
+        if !rule.is_empty() {
+            attached = format!("{attached}\n\n[{rule}]");
         }
         let now = chrono::Local::now();
         attached = format!("[Now: {} {}]\n{attached}", now.format("%A %Y-%m-%d %H:%M"), now.format("%Z"));

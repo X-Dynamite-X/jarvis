@@ -80,6 +80,7 @@ pub struct Runtime {
     pub config_model: String,
     pub config_permission_mode: String,
     sample: std::sync::Mutex<Option<Sample>>,
+    voice: std::sync::OnceLock<Arc<crate::voice::pipeline::VoicePipeline>>,
 }
 
 impl Runtime {
@@ -154,7 +155,36 @@ impl Runtime {
             profile,
             chat_lock: Mutex::new(()),
             sample: std::sync::Mutex::new(None),
+            voice: std::sync::OnceLock::new(),
         }))
+    }
+
+    /// The voice loop (made on first use; it loads nothing until started).
+    pub fn voice(self: &Arc<Self>) -> Arc<crate::voice::pipeline::VoicePipeline> {
+        self.voice
+            .get_or_init(|| {
+                let voice = crate::voice::pipeline::VoicePipeline::new(
+                    self.settings.clone(), self.assistant.clone(), self.bus.clone(), self.tools.permissions.clone(),
+                );
+                // Timers end aloud while the voice loop runs.
+                let (bus, me) = (self.bus.clone(), Arc::downgrade(&voice));
+                tokio::spawn(async move {
+                    let mut rx = bus.subscribe();
+                    while let Ok(event) = rx.recv().await {
+                        if event["type"] != "timer" {
+                            continue;
+                        }
+                        let Some(voice) = me.upgrade() else { break };
+                        if voice.active() {
+                            if let Some(message) = event["message"].as_str() {
+                                voice.say(message, None).await;
+                            }
+                        }
+                    }
+                });
+                voice
+            })
+            .clone()
     }
 
     pub fn incognito(&self) -> bool {
@@ -177,7 +207,7 @@ impl Runtime {
             "tools": self.tools.len(),
             "incognito": self.incognito(),
             "pending_confirmations": self.tools.permissions.pending(),
-            "voice_active": false,
+            "voice_active": self.voice.get().is_some_and(|v| v.active()),
             "voice_booting": false,
             "council_running": false,
             "memory": self.memory.is_some(),

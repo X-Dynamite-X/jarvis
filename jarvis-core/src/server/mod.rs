@@ -7,6 +7,7 @@
 //! Routes of later phases answer 501 with a short reason, which the dashboard shows.
 
 mod routes;
+mod voice_routes;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -159,6 +160,7 @@ pub fn router(state: AppState) -> Router {
         .route("/", axum::routing::get(index))
         .route("/static/{*path}", axum::routing::get(static_file))
         .merge(routes::api())
+        .merge(voice_routes::routes())
         .fallback(|| async { error(StatusCode::NOT_IMPLEMENTED, "Jarvis: this part of Jarvis comes in a later phase") })
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)

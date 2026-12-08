@@ -59,13 +59,48 @@ permissions, the assistant loop and import.
 | Phase | Scope | State |
 |---|---|---|
 | 1 Core | window, chat, 4 providers, streaming, permissions, files, shell, system, web, memory, conversations, import | **done** |
-| 2 Voice | wake word (ONNX), whisper.cpp, VAD, TTS (edge, ElevenLabs, Piper), voice loop and barge-in, dialects, persona, identity, Arabic numbers, profile and voice routes, speaker ID | next |
+| 2 Voice | identity (8 dialects, 7 personas, gender agreement, Arabic numbers, Latin words in Arabic letters), wake word, whisper.cpp / Groq / ElevenLabs speech-to-text, edge / ElevenLabs / Piper voices, the voice loop, spoken confirmations, profile and voice routes | **done** (see below for what is left) |
 | 3 Life | reminders, notes and tasks, modes, calendar, Gmail inbox, morning digest, proactive offers, desktop routes | |
 | 4 Agents | task runs, scheduler, council, agent pool, research, page monitor, coding-agent connectors, Hermes, router, learned skills, custom skills, MCP client and server, knowledge index | |
 | 5 Rest | security tools, screen and AT-SPI control, embedded browser, Telegram, Twring, audit log, backup, usage and budget, evals, `.deb` | |
 
 A route of a later phase answers `501` with a short reason. The dashboard shows that
 reason in the section and keeps working.
+
+## Voice
+
+```bash
+./target/release/jarvis voice-setup     # once: Whisper large-v3-turbo (q5_0, 550 MB)
+./target/release/jarvis say "أهلين"      # check the voice
+./target/release/jarvis voice           # say "hey jarvis" (--no-wake: listen at once)
+```
+
+The dashboard's voice button, push-to-talk, "speak this reply" and the voice settings
+work the same as in the Python version.
+
+- **Audio:** PipeWire/PulseAudio's own `parec` and `pacat`, so no audio library is needed.
+- **Wake word:** openWakeWord's ONNX models, built into the program.
+- **Speech-to-text:** whisper.cpp, or Groq / ElevenLabs Scribe with `[voice] stt_engine`.
+- **Voices:** edge (free), ElevenLabs, Piper.
+- **Before speaking:** Arabic text gets gender agreement fixed, numbers become dialect
+  words, and Latin words are written in Arabic letters.
+
+Checked against the Python version on the same inputs:
+- gender fixes, number words and Latin spellings: identical;
+- the edge-tts token: identical;
+- the wake-word score of every 80 ms frame: within 0.05.
+
+Measured on this laptop (i5-1335U, busy):
+- whisper.cpp heard "Hey Jarvis, what time is it?" correctly in 67 s, where
+  faster-whisper takes 24 s;
+- an Arabic sentence took 33 s, also correct.
+
+Still to do in the voice:
+- **Speed:** a faster local speech-to-text, via CTranslate2 bindings or a smaller model.
+- **Interrupting by speaking:** the stop button works; talking over a reply does not stop
+  it yet.
+- **Not ported yet:** echo cancellation, the speaker voiceprint, the "jarvis" voice
+  effect, and the ElevenLabs credits display.
 
 ## Differences from Jarvis today
 
@@ -74,5 +109,3 @@ reason in the section and keeps working.
 - **The shell policy:** its own bash tokenizer instead of `bashlex`, with the same rule.
   Anything it cannot prove to be a read is at least a write, and text it cannot parse
   is a danger.
-- **The profile route:** `/api/profile` arrives with phase 2. Until then the voice and
-  persona settings in the dashboard answer 501.

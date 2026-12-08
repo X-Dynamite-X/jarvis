@@ -114,21 +114,32 @@ impl Player {
     }
 }
 
-/// Input and output devices, as `pactl` names them.
+/// Input and output devices, as the dashboard lists them: `index` is the PipeWire/Pulse
+/// name (what `[voice] input_device` / `output_device` take), `inputs`/`outputs` the
+/// channel counts.
 pub async fn list_devices() -> serde_json::Value {
-    async fn names(kind: &str) -> Vec<serde_json::Value> {
-        let out = Command::new("pactl").args(["list", "short", kind]).output().await;
-        let Ok(out) = out else { return vec![] };
+    async fn names(kind: &str, input: bool) -> Vec<serde_json::Value> {
+        let Ok(out) = Command::new("pactl").args(["list", "short", kind]).output().await else { return vec![] };
         String::from_utf8_lossy(&out.stdout)
             .lines()
             .filter_map(|line| {
                 let cols: Vec<&str> = line.split('\t').collect();
-                (cols.len() >= 2 && !cols[1].ends_with(".monitor"))
-                    .then(|| serde_json::json!({"index": cols[0], "name": cols[1], "state": cols.last().unwrap_or(&"")}))
+                if cols.len() < 4 || cols[1].ends_with(".monitor") {
+                    return None;
+                }
+                let channels = cols[3].split_whitespace().find_map(|w| w.strip_suffix("ch").and_then(|n| n.parse::<u32>().ok())).unwrap_or(2);
+                let rate = cols[3].split_whitespace().find_map(|w| w.strip_suffix("Hz").and_then(|n| n.parse::<u32>().ok())).unwrap_or(48_000);
+                Some(serde_json::json!({
+                    "index": cols[1], "name": cols[1],
+                    "inputs": if input { channels } else { 0 }, "outputs": if input { 0 } else { channels },
+                    "default_samplerate": rate,
+                }))
             })
             .collect()
     }
-    serde_json::json!({"inputs": names("sources").await, "outputs": names("sinks").await})
+    let mut all = names("sources", true).await;
+    all.extend(names("sinks", false).await);
+    serde_json::Value::Array(all)
 }
 
 /// Linear resampling (speech quality; the engines' native rate is used when possible).
