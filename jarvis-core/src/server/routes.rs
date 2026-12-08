@@ -1,0 +1,405 @@
+//! Phase 1 routes: live events, models, chat, permissions, tools, conversations, memory.
+
+use std::collections::HashMap;
+
+use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::{error, AppState, Shared};
+use crate::permissions::{mode_label, Risk, MODES};
+
+type Q = Query<HashMap<String, String>>;
+
+pub fn api() -> Router<AppState> {
+    Router::new()
+        .route("/ws", get(websocket))
+        .route("/api/health", get(health))
+        .route("/api/system/resources", get(resources))
+        .route("/api/models", get(models))
+        .route("/api/config", get(config))
+        .route("/api/model", post(set_model))
+        .route("/api/ai-settings", get(ai_settings))
+        .route("/api/ai-settings/reset", post(ai_reset))
+        .route("/api/incognito", get(get_incognito).post(set_incognito))
+        .route("/api/permissions", post(set_permissions))
+        .route("/api/tools", get(tools))
+        .route("/api/confirm", post(confirm))
+        .route("/api/chat", post(chat))
+        .route("/api/clear", post(clear))
+        .route("/api/conversations", get(conversations).post(conversation_new))
+        .route("/api/conversations/{id}", get(conversation_get).patch(conversation_update).delete(conversation_delete))
+        .route("/api/conversations/{id}/activate", post(conversation_activate))
+        .route("/api/conversations/{id}/export", get(conversation_export))
+        .route("/api/memory", get(memory_list).post(memory_add))
+        .route("/api/memory/clear", post(memory_clear))
+        .route("/api/memory/{id}", axum::routing::delete(memory_forget))
+        .route("/api/memory/{id}/{action}", post(memory_layer))
+        .route("/api/usage", get(usage))
+}
+
+// ------------------------------------------------------------------------ live events
+
+async fn websocket(State(state): Shared, upgrade: WebSocketUpgrade) -> Response {
+    upgrade.on_upgrade(move |socket| events(socket, state))
+}
+
+async fn events(mut socket: WebSocket, state: AppState) {
+    let runtime = state.runtime.clone();
+    let mut rx = runtime.bus.subscribe();
+    let mut hello = runtime.snapshot(true).await;
+    hello["type"] = json!("hello");
+    hello["activity"] = json!(runtime.bus.recent_activity(40));
+    hello["cwd"] = json!(std::env::current_dir().unwrap_or_default());
+    if socket.send(WsMessage::Text(hello.to_string().into())).await.is_err() {
+        return;
+    }
+    loop {
+        tokio::select! {
+            event = rx.recv() => match event {
+                Ok(event) => {
+                    if socket.send(WsMessage::Text(event.to_string().into())).await.is_err() {
+                        break;
+                    }
+                }
+                // A slow tab lost some events: it goes on with the newest.
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => break,
+            },
+            incoming = socket.recv() => match incoming {
+                Some(Ok(WsMessage::Close(_))) | None | Some(Err(_)) => break,
+                _ => {}
+            },
+        }
+    }
+}
+
+// ------------------------------------------------------------------------ status
+
+async fn health(State(s): Shared) -> Json<Value> {
+    let mut snap = s.runtime.snapshot(false).await;
+    snap["ok"] = json!(true);
+    Json(snap)
+}
+
+async fn resources(State(s): Shared) -> Json<Value> {
+    Json(s.runtime.system_resources())
+}
+
+async fn models(State(s): Shared) -> Json<Value> {
+    let listing = s.runtime.catalog.list_models().await;
+    Json(json!({
+        "default": s.runtime.settings.models.default,
+        "current": s.runtime.assistant.model().await,
+        "providers": listing,
+    }))
+}
+
+async fn config(State(s): Shared) -> Json<Value> {
+    let st = &s.runtime.settings;
+    let voice = st.raw.get("voice").cloned().map(|v| serde_json::to_value(v).unwrap_or_default()).unwrap_or_default();
+    Json(json!({
+        "app": {"name": st.app.name, "language": st.app.language},
+        "voice": {"wake_word": voice["wake_word"], "stt_model": voice["stt_model"], "tts_engine": voice["tts_engine"],
+                  "tts_voice_ar": voice["tts_voice_ar"], "tts_voice_en": voice["tts_voice_en"]},
+        "permissions": s.runtime.tools.permissions.mode(),
+        "server": {"host": st.server.host, "port": st.server.port},
+        "default_model": st.models.default,
+    }))
+}
+
+#[derive(Deserialize)]
+struct ModelRequest {
+    model: String,
+    #[serde(default)]
+    submodel: String,
+    #[serde(default = "yes")]
+    remember: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+async fn set_model(State(s): Shared, Json(req): Json<ModelRequest>) -> Response {
+    let mut reference = req.model.trim().to_string();
+    if !req.submodel.trim().is_empty() && !reference.contains('/') {
+        reference = format!("{reference}/{}", req.submodel.trim());
+    }
+    if let Err(e) = s.runtime.assistant.set_model(&reference).await {
+        return error(StatusCode::BAD_REQUEST, e.message);
+    }
+    if req.remember {
+        let _ = s.runtime.profile.update(&[("ai.model", json!(reference))]);
+    }
+    Json(json!({"ok": true, "model": reference, "ai": s.runtime.ai_settings().await})).into_response()
+}
+
+async fn ai_settings(State(s): Shared) -> Json<Value> {
+    Json(s.runtime.ai_settings().await)
+}
+
+async fn ai_reset(State(s): Shared) -> Json<Value> {
+    let rt = &s.runtime;
+    let _ = rt.profile.update(&[("ai.model", json!("")), ("ai.permission_mode", json!(""))]);
+    let warning = rt.assistant.set_model(&rt.config_model).await.err().map(|e| e.message).unwrap_or_default();
+    if rt.config_permission_mode != "full" {
+        let _ = rt.tools.permissions.set_mode(&rt.config_permission_mode);
+    }
+    Json(json!({"ok": true, "model": rt.assistant.model().await, "warning": warning, "ai": rt.ai_settings().await}))
+}
+
+#[derive(Deserialize)]
+struct Active {
+    active: bool,
+}
+
+async fn get_incognito(State(s): Shared) -> Json<Value> {
+    Json(json!({"active": s.runtime.incognito()}))
+}
+
+async fn set_incognito(State(s): Shared, Json(req): Json<Active>) -> Json<Value> {
+    s.runtime.set_incognito(req.active);
+    Json(json!({"active": s.runtime.incognito()}))
+}
+
+#[derive(Deserialize)]
+struct Mode {
+    mode: String,
+}
+
+async fn set_permissions(State(s): Shared, Json(req): Json<Mode>) -> Response {
+    let mode = req.mode.trim();
+    if !MODES.contains(&mode) {
+        return error(StatusCode::BAD_REQUEST, format!("invalid mode {mode:?}"));
+    }
+    let permissions = &s.runtime.tools.permissions;
+    if mode == "full" && permissions.mode() != "full" {
+        let approved = permissions
+            .require("set_permission_mode", &json!({"mode": mode}), Risk::Dangerous,
+                     "تفعيل وضع الصلاحيات الكامل — كل الأوامر ستعمل تلقائياً")
+            .await;
+        if !approved {
+            return error(StatusCode::FORBIDDEN, "switching to full mode requires confirmation");
+        }
+    }
+    let _ = permissions.set_mode(mode);
+    let _ = s.runtime.profile.update(&[("ai.permission_mode", json!(mode))]);
+    Json(json!({"ok": true, "mode": mode, "label": mode_label(mode), "ai": s.runtime.ai_settings().await})).into_response()
+}
+
+async fn tools(State(s): Shared) -> Json<Value> {
+    Json(json!({"count": s.runtime.tools.len(), "tools": s.runtime.tools.describe(),
+                "permissions": s.runtime.tools.permissions.mode()}))
+}
+
+#[derive(Deserialize)]
+struct Confirm {
+    id: String,
+    approved: bool,
+}
+
+async fn confirm(State(s): Shared, Json(req): Json<Confirm>) -> Response {
+    if !s.runtime.tools.permissions.resolve(&req.id, req.approved) {
+        return error(StatusCode::NOT_FOUND, "confirmation not found or expired");
+    }
+    Json(json!({"ok": true, "id": req.id, "approved": req.approved})).into_response()
+}
+
+// ------------------------------------------------------------------------ chat
+
+#[derive(Deserialize)]
+struct Chat {
+    text: String,
+}
+
+async fn chat(State(s): Shared, Json(req): Json<Chat>) -> Response {
+    let text = req.text.trim().to_string();
+    if text.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "empty message");
+    }
+    let runtime = s.runtime.clone();
+    tokio::spawn(async move {
+        let _turn = runtime.chat_lock.lock().await;
+        runtime.bus.set_state("thinking");
+        // Errors were already published by the assistant.
+        let _ = runtime.assistant.ask(&text).await;
+        if runtime.bus.state() != "speaking" {
+            runtime.bus.set_state("idle");
+        }
+    });
+    Json(json!({"ok": true})).into_response()
+}
+
+async fn clear(State(s): Shared, Query(q): Q) -> Json<Value> {
+    if q.get("delete_stored").is_some_and(|v| v == "true" || v == "1") {
+        s.runtime.assistant.reset().await;
+    } else {
+        s.runtime.assistant.new_conversation("").await;
+    }
+    Json(json!({"ok": true, "conversation_id": s.runtime.assistant.conversation_id().await}))
+}
+
+// ------------------------------------------------------------------------ conversations
+
+fn memory(s: &AppState) -> Result<&crate::memory::MemoryStore, Response> {
+    s.runtime.memory.as_ref().ok_or_else(|| error(StatusCode::NOT_FOUND, "memory is disabled"))
+}
+
+fn internal(e: impl std::fmt::Display) -> Response {
+    error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+}
+
+async fn conversations(State(s): Shared, Query(q): Q) -> Response {
+    let m = match memory(&s) { Ok(m) => m, Err(r) => return r };
+    let surface = q.get("surface").map(|v| v.trim()).filter(|v| !v.is_empty());
+    let limit = q.get("limit").and_then(|v| v.parse().ok()).unwrap_or(50);
+    let list = match m.list_conversations(surface, limit, false) { Ok(l) => l, Err(e) => return internal(e) };
+    let query = q.get("q").map(|v| v.trim().to_string()).unwrap_or_default();
+    let matches = if query.is_empty() { vec![] } else { m.search_turns(&query, 20).unwrap_or_default() };
+    Json(json!({"current": s.runtime.assistant.conversation_id().await, "conversations": list, "matches": matches})).into_response()
+}
+
+#[derive(Deserialize, Default)]
+struct NewConversation {
+    #[serde(default)]
+    title: String,
+}
+
+async fn conversation_new(State(s): Shared, body: Option<Json<NewConversation>>) -> Response {
+    if let Err(r) = memory(&s) {
+        return r;
+    }
+    let title = body.map(|b| b.0.title).unwrap_or_default();
+    let cid = s.runtime.assistant.new_conversation(title.trim()).await;
+    Json(json!({"ok": true, "conversation_id": cid})).into_response()
+}
+
+async fn conversation_get(State(s): Shared, Path(id): Path<String>) -> Response {
+    let m = match memory(&s) { Ok(m) => m, Err(r) => return r };
+    match m.get_conversation(&id) {
+        Ok(Some(conv)) => Json(conv).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, "conversation not found"),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct UpdateConversation {
+    title: Option<String>,
+    archived: Option<bool>,
+}
+
+async fn conversation_update(State(s): Shared, Path(id): Path<String>, Json(req): Json<UpdateConversation>) -> Response {
+    let m = match memory(&s) { Ok(m) => m, Err(r) => return r };
+    let mut ok = false;
+    if let Some(title) = req.title {
+        ok |= m.rename_conversation(&id, &title).unwrap_or(false);
+    }
+    if let Some(archived) = req.archived {
+        ok |= m.archive_conversation(&id, archived).unwrap_or(false);
+    }
+    if !ok {
+        return error(StatusCode::NOT_FOUND, "conversation not found or unchanged");
+    }
+    Json(json!({"ok": true, "id": id})).into_response()
+}
+
+async fn conversation_delete(State(s): Shared, Path(id): Path<String>) -> Response {
+    let m = match memory(&s) { Ok(m) => m, Err(r) => return r };
+    if !m.delete_conversation(&id).unwrap_or(false) {
+        return error(StatusCode::NOT_FOUND, "conversation not found");
+    }
+    if s.runtime.assistant.conversation_id().await == id {
+        s.runtime.assistant.new_conversation("").await;
+    }
+    Json(json!({"ok": true, "deleted": id, "current": s.runtime.assistant.conversation_id().await})).into_response()
+}
+
+async fn conversation_activate(State(s): Shared, Path(id): Path<String>) -> Response {
+    match s.runtime.assistant.switch_conversation(&id).await {
+        Ok(count) => Json(json!({"ok": true, "conversation_id": id, "messages_count": count,
+                                 "messages": s.runtime.assistant.history_payload().await})).into_response(),
+        Err(e) => error(StatusCode::NOT_FOUND, e.to_string()),
+    }
+}
+
+async fn conversation_export(State(s): Shared, Path(id): Path<String>) -> Response {
+    let m = match memory(&s) { Ok(m) => m, Err(r) => return r };
+    match m.export_markdown(&id) {
+        Ok(Some(md)) => Json(json!({"id": id, "markdown": md})).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, "conversation not found"),
+        Err(e) => internal(e),
+    }
+}
+
+// ------------------------------------------------------------------------ memory
+
+async fn memory_list(State(s): Shared, Query(q): Q) -> Response {
+    let m = match memory(&s) { Ok(m) => m, Err(r) => return r };
+    let limit = q.get("limit").and_then(|v| v.parse().ok()).unwrap_or(50usize).clamp(1, 200);
+    let query = q.get("query").map(|v| v.trim().to_string()).unwrap_or_default();
+    let facts = if query.is_empty() { m.list_facts(limit, 0) } else { m.search_facts(&query, limit, false) };
+    match facts {
+        Ok(facts) => Json(json!({"enabled": true, "facts": facts, "stats": m.stats().unwrap_or_default()})).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct Fact {
+    text: String,
+    #[serde(default)]
+    tags: String,
+}
+
+async fn memory_add(State(s): Shared, Json(req): Json<Fact>) -> Response {
+    let m = match memory(&s) { Ok(m) => m, Err(r) => return r };
+    if req.text.trim().is_empty() {
+        return error(StatusCode::BAD_REQUEST, "empty fact");
+    }
+    match m.add_fact(req.text.trim(), req.tags.trim(), "user", "core") {
+        Ok((id, created)) => Json(json!({"ok": true, "id": id, "created": created})).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+async fn memory_clear(State(s): Shared) -> Response {
+    let m = match memory(&s) { Ok(m) => m, Err(r) => return r };
+    match m.clear_facts() {
+        Ok(n) => Json(json!({"ok": true, "removed": n})).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+async fn memory_forget(State(s): Shared, Path(id): Path<i64>) -> Response {
+    let m = match memory(&s) { Ok(m) => m, Err(r) => return r };
+    if !m.forget(id).unwrap_or(false) {
+        return error(StatusCode::NOT_FOUND, "fact not found");
+    }
+    Json(json!({"ok": true, "id": id})).into_response()
+}
+
+async fn memory_layer(State(s): Shared, Path((id, action)): Path<(i64, String)>) -> Response {
+    let m = match memory(&s) { Ok(m) => m, Err(r) => return r };
+    let result = match action.as_str() {
+        "restore" => m.restore(id),
+        "archive" => m.set_tier(id, "archive").map(|_| "archive".to_string()),
+        "promote" => m.set_tier(id, "core").map(|_| "core".to_string()),
+        _ => return error(StatusCode::NOT_FOUND, "unknown action"),
+    };
+    match result {
+        Ok(tier) => Json(json!({"ok": true, "tier": tier})).into_response(),
+        Err(e) => error(StatusCode::NOT_FOUND, e.to_string()),
+    }
+}
+
+async fn usage(Query(q): Q) -> Json<Value> {
+    let period = q.get("period").cloned().unwrap_or_else(|| "day".into());
+    Json(json!({"period": period, "calls": 0, "models": [], "cost_usd": null}))
+}

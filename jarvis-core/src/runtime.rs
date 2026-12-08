@@ -1,0 +1,259 @@
+//! Everything one running Jarvis holds: settings, bus, models, tools, memory, assistant.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use serde_json::{json, Value};
+use tokio::sync::Mutex;
+
+use crate::assistant::Assistant;
+use crate::config::Settings;
+use crate::events::EventBus;
+use crate::memory::MemoryStore;
+use crate::permissions::{mode_label, PermissionManager};
+use crate::providers::Catalog;
+use crate::tools::{self, Registry};
+
+/// `<data>/profile.json`: the dashboard's saved choices (Jarvis's file layout).
+#[derive(Clone)]
+pub struct ProfileStore {
+    pub path: PathBuf,
+}
+
+impl ProfileStore {
+    pub fn new(data: &Path) -> Self {
+        Self { path: data.join("profile.json") }
+    }
+
+    pub fn load(&self) -> Value {
+        std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}))
+    }
+
+    /// Set dotted keys (`ai.model`) and save, readable by you only.
+    pub fn update(&self, changes: &[(&str, Value)]) -> std::io::Result<Value> {
+        let mut data = self.load();
+        for (key, value) in changes {
+            let mut node = &mut data;
+            let parts: Vec<&str> = key.split('.').collect();
+            for part in &parts[..parts.len() - 1] {
+                if !node[*part].is_object() {
+                    node[*part] = json!({});
+                }
+                node = node.get_mut(*part).unwrap();
+            }
+            node[parts[parts.len() - 1]] = value.clone();
+        }
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp = self.path.with_extension("tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(&data).unwrap_or_default())?;
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::rename(&tmp, &self.path)?;
+        Ok(data)
+    }
+}
+
+struct Sample {
+    total: u64,
+    idle: u64,
+    rx: u64,
+    tx: u64,
+    at: Instant,
+}
+
+pub struct Runtime {
+    pub settings: Settings,
+    pub bus: EventBus,
+    pub catalog: Arc<Catalog>,
+    pub tools: Arc<Registry>,
+    pub memory: Option<MemoryStore>,
+    pub assistant: Arc<Assistant>,
+    pub profile: ProfileStore,
+    pub chat_lock: Mutex<()>,
+    pub config_model: String,
+    pub config_permission_mode: String,
+    sample: std::sync::Mutex<Option<Sample>>,
+}
+
+impl Runtime {
+    pub async fn new(settings: Settings) -> anyhow::Result<Arc<Self>> {
+        let data = settings.app.data_path();
+        std::fs::create_dir_all(&data)?;
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700));
+        let bus = EventBus::new();
+        let profile = ProfileStore::new(&data);
+        let saved = profile.load();
+
+        let mut extra_roots: Vec<PathBuf> = settings.tools.allowed_roots.iter().map(|r| tools::paths::expand(r)).collect();
+        extra_roots.push(data.clone());
+        if let Ok(cwd) = std::env::current_dir() {
+            extra_roots.push(cwd);
+        }
+        tools::paths::configure_roots(&extra_roots);
+        tools::exec::configure_passthrough(&settings.tools.env_passthrough);
+        let sandbox = settings.raw.get("tools").and_then(|t| t.get("sandbox")).and_then(|s| s.as_str()).unwrap_or("bwrap");
+        tools::shell::SANDBOX.store(sandbox != "off", std::sync::atomic::Ordering::Relaxed);
+
+        // A permission mode saved in the dashboard wins over the config, except "full",
+        // which is only ever entered through an explicit confirmation in this session.
+        let config_mode = settings.permissions.mode.clone();
+        let saved_mode = saved["ai"]["permission_mode"].as_str().unwrap_or("").to_string();
+        let mode = if !saved_mode.is_empty() && saved_mode != "full" { saved_mode } else { config_mode.clone() };
+        let mode = if mode == "full" { "balanced".to_string() } else { mode };
+        let permissions = PermissionManager::new(&mode, Some(bus.clone()), settings.permissions.confirm_timeout)?;
+
+        let memory = if settings.memory.enabled {
+            Some(MemoryStore::open(&settings.memory_path(), settings.memory.recall_limit)?)
+        } else {
+            None
+        };
+
+        let mut registry = Registry::new(permissions, Some(bus.clone()));
+        if settings.tools.enabled {
+            tools::files::register(&mut registry);
+            if settings.tools.allow_shell {
+                tools::shell::register(&mut registry);
+            }
+            tools::system::register(&mut registry, Some(bus.clone()));
+            tools::web::register(&mut registry, settings.server.port);
+            if let Some(memory) = &memory {
+                tools::memory_tools::register(&mut registry, memory.clone());
+            }
+        }
+        let tools = Arc::new(registry);
+        let catalog = Arc::new(Catalog::new(&settings));
+
+        let saved_model = saved["ai"]["model"].as_str().unwrap_or("").to_string();
+        let model = if !saved_model.is_empty() && catalog.resolve(&saved_model).is_ok() {
+            saved_model
+        } else {
+            settings.models.default.clone()
+        };
+        let assistant = Arc::new(Assistant::new(
+            settings.clone(), catalog.clone(), bus.clone(), tools.clone(), memory.clone(), "web", Some(model),
+        ));
+        assistant.load_history(None).await;
+
+        Ok(Arc::new(Self {
+            config_model: settings.models.default.clone(),
+            config_permission_mode: config_mode,
+            settings,
+            bus,
+            catalog,
+            tools,
+            memory,
+            assistant,
+            profile,
+            chat_lock: Mutex::new(()),
+            sample: std::sync::Mutex::new(None),
+        }))
+    }
+
+    pub fn incognito(&self) -> bool {
+        self.tools.incognito.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn set_incognito(&self, active: bool) {
+        self.tools.incognito.store(active, std::sync::atomic::Ordering::Relaxed);
+        self.bus.publish("incognito", json!({"active": active}));
+    }
+
+    pub async fn snapshot(&self, include_messages: bool) -> Value {
+        let mode = self.tools.permissions.mode();
+        let mut data = json!({
+            "state": self.bus.state(),
+            "model": self.assistant.model().await,
+            "conversation_id": self.assistant.conversation_id().await,
+            "permissions": mode,
+            "permissions_label": mode_label(&mode),
+            "tools": self.tools.len(),
+            "incognito": self.incognito(),
+            "pending_confirmations": self.tools.permissions.pending(),
+            "voice_active": false,
+            "voice_booting": false,
+            "council_running": false,
+            "memory": self.memory.is_some(),
+            "wake_word": self.settings.raw.get("voice").and_then(|v| v.get("wake_word")).and_then(|w| w.as_str()).unwrap_or("hey_jarvis").replace('_', " "),
+            "app": "jarvis-rs",
+        });
+        if include_messages {
+            data["messages"] = json!(self.assistant.history_payload().await);
+        }
+        data
+    }
+
+    pub async fn ai_settings(&self) -> Value {
+        let saved = self.profile.load();
+        json!({
+            "saved_model": saved["ai"]["model"].as_str().unwrap_or(""),
+            "saved_permission_mode": saved["ai"]["permission_mode"].as_str().unwrap_or(""),
+            "default_model": self.settings.models.default,
+            "current_model": self.assistant.model().await,
+            "permission_mode": self.tools.permissions.mode(),
+            "fallbacks": saved["ai"]["fallbacks"].as_array().cloned().unwrap_or_default(),
+            "allow_cloud_fallback": saved["ai"]["allow_cloud_fallback"].as_bool().unwrap_or(false),
+            "restore": {},
+        })
+    }
+
+    /// CPU, memory, disk and network, read from /proc (no extra crate).
+    pub fn system_resources(&self) -> Value {
+        let stat = std::fs::read_to_string("/proc/stat").unwrap_or_default();
+        let values: Vec<u64> = stat.lines().next().unwrap_or("").split_whitespace().skip(1).filter_map(|v| v.parse().ok()).collect();
+        let total: u64 = values.iter().sum();
+        let idle = values.get(3).copied().unwrap_or(0) + values.get(4).copied().unwrap_or(0);
+        let (mem_total, mem_available) = tools::system::meminfo();
+        let (mut rx, mut tx) = (0u64, 0u64);
+        for line in std::fs::read_to_string("/proc/net/dev").unwrap_or_default().lines().skip(2) {
+            if let Some((_, rest)) = line.split_once(':') {
+                let v: Vec<u64> = rest.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                rx += v.first().copied().unwrap_or(0);
+                tx += v.get(8).copied().unwrap_or(0);
+            }
+        }
+        let now = Instant::now();
+        let mut sample = self.sample.lock().unwrap();
+        let (mut cpu, mut rx_rate, mut tx_rate) = (0.0, 0.0, 0.0);
+        if let Some(prev) = sample.as_ref() {
+            let elapsed = total.saturating_sub(prev.total);
+            if elapsed > 0 {
+                cpu = ((1.0 - idle.saturating_sub(prev.idle) as f64 / elapsed as f64) * 1000.0).round() / 10.0;
+            }
+            let secs = now.duration_since(prev.at).as_secs_f64().max(0.001);
+            rx_rate = rx.saturating_sub(prev.rx) as f64 / secs;
+            tx_rate = tx.saturating_sub(prev.tx) as f64 / secs;
+        }
+        *sample = Some(Sample { total, idle, rx, tx, at: now });
+        let load: Vec<f64> = std::fs::read_to_string("/proc/loadavg").unwrap_or_default()
+            .split_whitespace().take(3).filter_map(|v| v.parse().ok()).collect();
+        let (disk_total, disk_used) = disk_usage("/");
+        json!({
+            "cpu_percent": cpu, "cores": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
+            "load": load, "memory_total": mem_total, "memory_used": mem_total.saturating_sub(mem_available),
+            "disk_total": disk_total, "disk_used": disk_used,
+            "network_rx_per_s": rx_rate.round(), "network_tx_per_s": tx_rate.round(),
+        })
+    }
+}
+
+fn disk_usage(path: &str) -> (u64, u64) {
+    let Ok(c) = std::ffi::CString::new(path) else { return (0, 0) };
+    // SAFETY: statvfs writes into the zeroed struct we pass; the path is a valid C string.
+    unsafe {
+        let mut s: libc::statvfs = std::mem::zeroed();
+        if libc::statvfs(c.as_ptr(), &mut s) != 0 {
+            return (0, 0);
+        }
+        let total = s.f_blocks * s.f_frsize;
+        let free = s.f_bfree * s.f_frsize;
+        (total, total.saturating_sub(free))
+    }
+}

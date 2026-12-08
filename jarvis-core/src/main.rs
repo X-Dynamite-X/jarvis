@@ -1,0 +1,144 @@
+//! `jarvis` — the command line: serve the dashboard, chat in the terminal, import Jarvis.
+
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use jarvis::{config, import, runtime::Runtime, server};
+
+#[derive(Parser)]
+#[command(name = "jarvis", version, about = "Jarvis — the Rust desktop version")]
+struct Cli {
+    /// Path to jarvis.toml (default: search the usual places)
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Serve the dashboard and API (open the printed address in a browser)
+    Serve {
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Chat in the terminal (one question with --once)
+    Chat {
+        #[arg(long)]
+        once: Option<String>,
+        #[arg(long, short)]
+        model: Option<String>,
+    },
+    /// Copy memory, profile and skills from Jarvis (~/.local/share/jarvis) once
+    Import {
+        /// Jarvis's data folder
+        #[arg(long, default_value = "~/.local/share/jarvis")]
+        from: String,
+        /// Replace what Jarvis already has
+        #[arg(long)]
+        force: bool,
+    },
+    /// List the tools and their risks
+    Tools,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_env("JARVIS_RS_LOG"))
+        .with_writer(std::io::stderr)
+        .init();
+    let cli = Cli::parse();
+    let settings = config::load(cli.config.as_deref())?;
+    match cli.command {
+        Command::Import { from, force } => {
+            let source = jarvis::tools::paths::expand(&from);
+            println!("{}", import::from_jarvis(&source, &settings.app.data_path(), force)?);
+        }
+        Command::Serve { host, port } => {
+            let host = host.unwrap_or_else(|| settings.server.host.clone());
+            let port = port.unwrap_or(settings.server.port);
+            let runtime = Runtime::new(settings).await?;
+            let (addr, token, task) = server::serve(runtime, &host, port, None).await?;
+            println!("Jarvis dashboard → http://{addr}/?token={token}");
+            task.await?;
+        }
+        Command::Chat { once, model } => {
+            let runtime = Runtime::new(settings).await?;
+            if let Some(model) = model {
+                runtime.assistant.set_model(&model).await.map_err(|e| anyhow::anyhow!(e.message))?;
+            }
+            terminal_confirm(&runtime);
+            let print = |delta: &str| {
+                print!("{delta}");
+                let _ = std::io::stdout().flush();
+            };
+            if let Some(question) = once {
+                runtime.assistant.ask_with(&question, Some(&print)).await.map_err(|e| anyhow::anyhow!(e.message))?;
+                println!();
+                return Ok(());
+            }
+            println!(
+                "Jarvis — model {} · {} tools · permissions {} (Ctrl+D to quit)",
+                runtime.assistant.model().await,
+                runtime.tools.len(),
+                runtime.tools.permissions.mode()
+            );
+            let stdin = std::io::stdin();
+            loop {
+                print!("You › ");
+                std::io::stdout().flush()?;
+                let mut line = String::new();
+                if stdin.lock().read_line(&mut line)? == 0 {
+                    println!();
+                    break;
+                }
+                let text = line.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                if text == "/quit" || text == "/exit" {
+                    break;
+                }
+                print!("Jarvis › ");
+                if let Err(e) = runtime.assistant.ask_with(text, Some(&print)).await {
+                    eprintln!("\n{}", e.message);
+                }
+                println!("\n");
+            }
+        }
+        Command::Tools => {
+            let runtime = Runtime::new(settings).await?;
+            for tool in runtime.tools.describe() {
+                println!(
+                    "{:<22} {:<10} {}",
+                    tool["name"].as_str().unwrap_or(""),
+                    tool["risk"].as_str().unwrap_or(""),
+                    tool["description"].as_str().unwrap_or("").chars().take(80).collect::<String>()
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Questions in the terminal: "y" approves, anything else refuses.
+fn terminal_confirm(runtime: &Arc<Runtime>) {
+    runtime.tools.permissions.set_confirmer(Some(Arc::new(|request| {
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                eprint!("\n⚠ {} [{}] — allow? [y/N] ", request.summary, request.risk_label);
+                let mut answer = String::new();
+                let _ = std::io::stdin().lock().read_line(&mut answer);
+                matches!(answer.trim().to_lowercase().as_str(), "y" | "yes" | "ن" | "نعم")
+            })
+            .await
+            .unwrap_or(false)
+        })
+    })));
+}

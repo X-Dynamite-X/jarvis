@@ -1,0 +1,283 @@
+//! Permission engine: every tool call has a risk; the mode decides what runs by itself.
+//!
+//! ```text
+//! strict    everything asks
+//! balanced  reading, safe actions and new documents run; changes ask
+//! full      everything runs
+//! ```
+//!
+//! A question goes to the dashboard (`confirm_request` event, answered through
+//! `POST /api/confirm`) or to a confirmer set by the terminal or the voice loop. No answer
+//! before the timeout means no.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::sync::oneshot;
+
+use crate::events::{now, EventBus};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum Risk {
+    Read,
+    Safe,
+    WriteNew,
+    Write,
+    #[serde(rename = "danger")]
+    Dangerous,
+}
+
+impl Risk {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Risk::Read => "read",
+            Risk::Safe => "safe",
+            Risk::WriteNew => "write_new",
+            Risk::Write => "write",
+            Risk::Dangerous => "danger",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Risk::Read => "قراءة",
+            Risk::Safe => "آمن",
+            Risk::WriteNew => "إنشاء جديد",
+            Risk::Write => "تعديل",
+            Risk::Dangerous => "خطير",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Risk> {
+        Some(match text {
+            "read" => Risk::Read,
+            "safe" => Risk::Safe,
+            "write_new" => Risk::WriteNew,
+            "write" => Risk::Write,
+            "danger" | "dangerous" => Risk::Dangerous,
+            _ => return None,
+        })
+    }
+}
+
+pub const MODES: &[&str] = &["strict", "balanced", "full"];
+
+pub fn mode_label(mode: &str) -> &'static str {
+    match mode {
+        "strict" => "صارم — كل إجراء يحتاج تأكيد",
+        "balanced" => "متوازن — القراءة والمستندات الجديدة تلقائية، والتعديل والحذف يحتاجان تأكيد",
+        "full" => "كامل — كل شيء تلقائي (غير موصى به)",
+        _ => "",
+    }
+}
+
+pub fn auto_allowed(mode: &str, risk: Risk) -> bool {
+    match mode {
+        "full" => true,
+        "balanced" => matches!(risk, Risk::Read | Risk::Safe | Risk::WriteNew),
+        _ => false,
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ConfirmationRequest {
+    pub id: String,
+    pub tool: String,
+    pub arguments: Value,
+    pub risk: String,
+    pub risk_label: String,
+    pub summary: String,
+    pub source: String,
+    pub created_at: f64,
+}
+
+pub type Confirmer =
+    Arc<dyn Fn(ConfirmationRequest) -> futures::future::BoxFuture<'static, bool> + Send + Sync>;
+
+struct Inner {
+    mode: String,
+    pending: HashMap<String, (ConfirmationRequest, oneshot::Sender<bool>)>,
+}
+
+#[derive(Clone)]
+pub struct PermissionManager {
+    inner: Arc<Mutex<Inner>>,
+    bus: Option<EventBus>,
+    pub timeout: Duration,
+    pub source: String,
+    confirmer: Arc<Mutex<Option<Confirmer>>>,
+}
+
+impl PermissionManager {
+    pub fn new(mode: &str, bus: Option<EventBus>, timeout_secs: f64) -> anyhow::Result<Self> {
+        if !MODES.contains(&mode) {
+            anyhow::bail!("unknown permission mode {mode:?}");
+        }
+        Ok(Self {
+            inner: Arc::new(Mutex::new(Inner { mode: mode.into(), pending: HashMap::new() })),
+            bus,
+            timeout: Duration::from_secs_f64(timeout_secs.max(1.0)),
+            source: "web".into(),
+            confirmer: Arc::new(Mutex::new(None)),
+        })
+    }
+
+    pub fn mode(&self) -> String {
+        self.inner.lock().unwrap().mode.clone()
+    }
+
+    pub fn set_mode(&self, mode: &str) -> anyhow::Result<String> {
+        if !MODES.contains(&mode) {
+            anyhow::bail!("unknown permission mode {mode:?}");
+        }
+        self.inner.lock().unwrap().mode = mode.into();
+        if let Some(bus) = &self.bus {
+            bus.publish("permissions", json!({"mode": mode, "label": mode_label(mode)}));
+        }
+        Ok(mode.into())
+    }
+
+    pub fn set_confirmer(&self, confirmer: Option<Confirmer>) {
+        *self.confirmer.lock().unwrap() = confirmer;
+    }
+
+    pub fn pending(&self) -> Vec<ConfirmationRequest> {
+        let mut list: Vec<_> =
+            self.inner.lock().unwrap().pending.values().map(|(r, _)| r.clone()).collect();
+        list.sort_by(|a, b| a.created_at.total_cmp(&b.created_at));
+        list
+    }
+
+    /// Answer a pending question (dashboard button). False when it is gone.
+    pub fn resolve(&self, id: &str, approved: bool) -> bool {
+        let found = self.inner.lock().unwrap().pending.remove(id);
+        match found {
+            Some((request, tx)) => {
+                let _ = tx.send(approved);
+                self.announce(&request, approved);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn announce(&self, request: &ConfirmationRequest, approved: bool) {
+        if let Some(bus) = &self.bus {
+            bus.publish(
+                "confirm_result",
+                json!({"id": request.id, "tool": request.tool, "approved": approved}),
+            );
+        }
+    }
+
+    /// True when the action may run, asking the user when the mode requires it.
+    pub async fn require(&self, tool: &str, arguments: &Value, risk: Risk, summary: &str) -> bool {
+        self.require_with(tool, arguments, risk, summary, false).await
+    }
+
+    pub async fn require_with(
+        &self,
+        tool: &str,
+        arguments: &Value,
+        risk: Risk,
+        summary: &str,
+        always_ask: bool,
+    ) -> bool {
+        let mode = self.mode();
+        if !always_ask && auto_allowed(&mode, risk) {
+            return true;
+        }
+        let confirmer = self.confirmer.lock().unwrap().clone();
+        if self.bus.is_none() && confirmer.is_none() {
+            return false; // nobody to ask: never do something risky silently
+        }
+        let request = ConfirmationRequest {
+            id: format!("cfm_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]),
+            tool: tool.into(),
+            arguments: arguments.clone(),
+            risk: risk.as_str().into(),
+            risk_label: risk.label().into(),
+            summary: if summary.is_empty() { tool.into() } else { summary.into() },
+            source: self.source.clone(),
+            created_at: now(),
+        };
+        let (tx, rx) = oneshot::channel();
+        self.inner.lock().unwrap().pending.insert(request.id.clone(), (request.clone(), tx));
+        if let Some(bus) = &self.bus {
+            bus.publish("confirm_request", serde_json::to_value(&request).unwrap_or(json!({})));
+        }
+        // The dashboard and the confirmer (voice, terminal) race; the first answer wins.
+        let manager = self.clone();
+        let from_confirmer = confirmer.map(|ask| {
+            let request = request.clone();
+            tokio::spawn(async move {
+                let answer = ask(request.clone()).await;
+                manager.resolve(&request.id, answer);
+            })
+        });
+        let answer = match tokio::time::timeout(self.timeout, rx).await {
+            Ok(Ok(answer)) => answer,
+            _ => {
+                if self.inner.lock().unwrap().pending.remove(&request.id).is_some() {
+                    self.announce(&request, false);
+                }
+                false
+            }
+        };
+        if let Some(task) = from_confirmer {
+            task.abort();
+        }
+        answer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn modes_and_dashboard_answers() {
+        let bus = EventBus::new();
+        let pm = PermissionManager::new("balanced", Some(bus.clone()), 5.0).unwrap();
+        assert!(pm.require("read_file", &json!({}), Risk::Read, "").await);
+        let mut rx = bus.subscribe();
+        let asker = pm.clone();
+        let task =
+            tokio::spawn(async move { asker.require("delete", &json!({}), Risk::Write, "x").await });
+        let event = loop {
+            let ev = rx.recv().await.unwrap();
+            if ev["type"] == "confirm_request" {
+                break ev;
+            }
+        };
+        assert_eq!(pm.pending().len(), 1);
+        assert!(pm.resolve(event["id"].as_str().unwrap(), true));
+        assert!(task.await.unwrap());
+        assert!(!pm.resolve("nope", true));
+        pm.set_mode("strict").unwrap();
+        assert!(pm.set_mode("weird").is_err());
+    }
+
+    #[tokio::test]
+    async fn timeout_means_no_and_nobody_means_no() {
+        let pm = PermissionManager::new("strict", Some(EventBus::new()), 1.0).unwrap();
+        assert!(!pm.require("x", &json!({}), Risk::Read, "").await);
+        assert!(pm.pending().is_empty());
+        let alone = PermissionManager::new("balanced", None, 1.0).unwrap();
+        assert!(!alone.require("x", &json!({}), Risk::Write, "").await);
+    }
+
+    #[tokio::test]
+    async fn confirmer_answers() {
+        let pm = PermissionManager::new("strict", None, 5.0).unwrap();
+        pm.set_confirmer(Some(Arc::new(|r: ConfirmationRequest| {
+            Box::pin(async move { r.tool == "ok" })
+        })));
+        assert!(pm.require("ok", &json!({}), Risk::Write, "").await);
+        assert!(!pm.require("no", &json!({}), Risk::Write, "").await);
+    }
+}

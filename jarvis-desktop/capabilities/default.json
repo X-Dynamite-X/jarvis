@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The dashboard window talks to the local Jarvis API over HTTP, not to Tauri: no IPC permissions.",
+  "windows": ["main"],
+  "permissions": []
+}

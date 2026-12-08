@@ -1,0 +1,84 @@
+//! Jarvis desktop: the Jarvis dashboard in a native window.
+//!
+//! The core (models, tools, memory, permissions) runs inside this process; its API
+//! listens on 127.0.0.1 on a free port with a fresh token for this run only, and the
+//! window opens that page. Closing the window hides it to the tray; "Quit" ends it.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::sync::Arc;
+
+use jarvis::{config, runtime::Runtime, server};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+
+struct Backend {
+    url: String,
+    _runtime: Arc<Runtime>,
+}
+
+fn start_backend(rt: &tokio::runtime::Runtime) -> anyhow::Result<Backend> {
+    rt.block_on(async {
+        let settings = config::load(None)?;
+        let runtime = Runtime::new(settings).await?;
+        // Port 0: a free port each run, so it never collides with Jarvis or another copy.
+        let (addr, token, _task) = server::serve(runtime.clone(), "127.0.0.1", 0, None).await?;
+        Ok(Backend { url: format!("http://{addr}/?token={token}"), _runtime: runtime })
+    })
+}
+
+fn show(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_env("JARVIS_RS_LOG"))
+        .init();
+    // The core gets its own multi-threaded runtime; Tauri keeps the main thread for GTK.
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    let backend = start_backend(&rt)?;
+    let url: tauri::Url = backend.url.parse()?;
+
+    tauri::Builder::default()
+        .setup(move |app| {
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+                .title("Jarvis")
+                .inner_size(1360.0, 860.0)
+                .min_inner_size(900.0, 600.0)
+                .build()?;
+
+            let open = MenuItem::with_id(app, "open", "Open Jarvis", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &quit])?;
+            let mut tray = TrayIconBuilder::new()
+                .tooltip("Jarvis")
+                .menu(&menu)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => show(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing hides to the tray: reminders, timers and voice keep running.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .run(tauri::generate_context!())?;
+    drop(backend);
+    drop(rt);
+    Ok(())
+}

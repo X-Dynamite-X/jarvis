@@ -1,0 +1,375 @@
+//! Settings, read from `jarvis.toml` (same layout as Jarvis's `jarvis.toml`).
+//!
+//! Search order: `$JARVIS_RS_CONFIG`, `./config/jarvis.toml`, `~/.config/jarvis-rs/jarvis.toml`,
+//! then Jarvis's own file as a last resort. Secrets come from the environment or a `.env`
+//! next to the config folder, never from the file. Unknown sections are kept in `raw` so
+//! later phases can read them without breaking older configs.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use anyhow::{anyhow, Context, Result};
+use serde::{Deserialize, Serialize};
+
+pub const FALLBACK_PROMPT: &str = "You are Jarvis, a personal voice assistant running on the \
+user's own Linux machine.\nYou are calm, precise and practical. Reply in the language the user \
+just used (Arabic, English, or a natural mix). Keep spoken answers short unless asked for \
+detail. Never claim to have done something you did not do. Before destructive actions, ask for \
+confirmation unless permission mode is 'full'.";
+
+fn expand(path: &str) -> PathBuf {
+    if let Some(rest) = path.strip_prefix("~/") {
+        if let Some(home) = dirs::home_dir() {
+            return home.join(rest);
+        }
+    }
+    PathBuf::from(path)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppConfig {
+    pub name: String,
+    pub language: String,
+    pub data_dir: String,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            name: "Jarvis".into(),
+            language: "auto".into(),
+            data_dir: "~/.local/share/jarvis-rs".into(),
+        }
+    }
+}
+
+impl AppConfig {
+    pub fn data_path(&self) -> PathBuf {
+        expand(&self.data_dir)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProviderConfig {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub base_url: Option<String>,
+    pub api_key_env: Option<String>,
+    pub api_key: Option<String>,
+    pub headers: BTreeMap<String, String>,
+    pub timeout: f64,
+    pub models: Vec<String>,
+    pub default_model: String,
+    pub prompt_cache: bool,
+    pub think: Option<bool>,
+    pub keep_alive: Option<String>,
+    pub num_thread: Option<i64>,
+    pub num_ctx: Option<i64>,
+}
+
+impl Default for ProviderConfig {
+    fn default() -> Self {
+        Self {
+            kind: "openai".into(),
+            base_url: None,
+            api_key_env: None,
+            api_key: None,
+            headers: BTreeMap::new(),
+            timeout: 180.0,
+            models: vec![],
+            default_model: String::new(),
+            prompt_cache: true,
+            think: None,
+            keep_alive: None,
+            num_thread: None,
+            num_ctx: None,
+        }
+    }
+}
+
+impl ProviderConfig {
+    pub fn resolve_key(&self) -> Option<String> {
+        if let Some(key) = self.api_key.as_ref().filter(|k| !k.is_empty()) {
+            return Some(key.clone());
+        }
+        let name = self.api_key_env.as_ref()?;
+        std::env::var(name).ok().filter(|v| !v.trim().is_empty())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelsConfig {
+    pub default: String,
+    pub voice_fast: String,
+    pub voice_smart: String,
+    pub vision: String,
+    pub summary: String,
+    pub max_output_tokens: u32,
+}
+
+impl Default for ModelsConfig {
+    fn default() -> Self {
+        Self {
+            default: "ollama/qwen3:8b".into(),
+            voice_fast: "ollama/qwen3:8b".into(),
+            voice_smart: "ollama/qwen2.5:32b".into(),
+            vision: String::new(),
+            summary: String::new(),
+            max_output_tokens: 800,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PermissionsConfig {
+    pub mode: String,
+    pub confirm_timeout: f64,
+}
+
+impl Default for PermissionsConfig {
+    fn default() -> Self {
+        Self { mode: "balanced".into(), confirm_timeout: 90.0 }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolsConfig {
+    pub enabled: bool,
+    pub allow_shell: bool,
+    pub max_steps: u32,
+    pub profile: String,
+    pub allowed_roots: Vec<String>,
+    pub env_passthrough: Vec<String>,
+}
+
+impl Default for ToolsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            allow_shell: true,
+            max_steps: 6,
+            profile: "auto".into(),
+            allowed_roots: vec![],
+            env_passthrough: vec![],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MemoryConfig {
+    pub enabled: bool,
+    pub path: String,
+    pub max_history: usize,
+    pub restore_history: bool,
+    pub save_turns: bool,
+    pub auto_recall: bool,
+    pub recall_limit: usize,
+}
+
+impl Default for MemoryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            path: String::new(),
+            max_history: 20,
+            restore_history: true,
+            save_turns: true,
+            auto_recall: true,
+            recall_limit: 5,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerConfig {
+    pub host: String,
+    pub port: u16,
+    pub allowed_hosts: Vec<String>,
+    pub auth_token: String,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            host: "127.0.0.1".into(),
+            port: 8766,
+            allowed_hosts: vec!["127.0.0.1".into(), "localhost".into()],
+            auth_token: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LoggingConfig {
+    pub level: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub app: AppConfig,
+    pub providers: BTreeMap<String, ProviderConfig>,
+    pub models: ModelsConfig,
+    pub permissions: PermissionsConfig,
+    pub tools: ToolsConfig,
+    pub memory: MemoryConfig,
+    pub server: ServerConfig,
+    pub logging: LoggingConfig,
+    pub system_prompt: String,
+    pub security_prompt: String,
+    #[serde(skip)]
+    pub config_path: Option<PathBuf>,
+    /// Every section as written, for the parts later phases read (voice, mcp, hermes…).
+    #[serde(skip)]
+    pub raw: toml::Table,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            app: AppConfig::default(),
+            providers: BTreeMap::new(),
+            models: ModelsConfig::default(),
+            permissions: PermissionsConfig::default(),
+            tools: ToolsConfig::default(),
+            memory: MemoryConfig::default(),
+            server: ServerConfig::default(),
+            logging: LoggingConfig::default(),
+            system_prompt: FALLBACK_PROMPT.into(),
+            security_prompt: String::new(),
+            config_path: None,
+            raw: toml::Table::new(),
+        }
+    }
+}
+
+impl Settings {
+    /// `provider/model` → (its provider settings, the model part).
+    pub fn provider_for_ref(&self, reference: &str) -> Result<(&ProviderConfig, String)> {
+        let (name, model) = reference
+            .split_once('/')
+            .filter(|(p, m)| !p.is_empty() && !m.is_empty())
+            .ok_or_else(|| anyhow!("invalid model reference: {reference:?}"))?;
+        let cfg = self.providers.get(name).ok_or_else(|| {
+            let known: Vec<_> = self.providers.keys().cloned().collect();
+            anyhow!("unknown provider {name:?} (configured: {})", known.join(", "))
+        })?;
+        Ok((cfg, model.to_string()))
+    }
+
+    pub fn memory_path(&self) -> PathBuf {
+        if self.memory.path.is_empty() {
+            self.app.data_path().join("memory.db")
+        } else {
+            expand(&self.memory.path)
+        }
+    }
+
+    /// Parse a TOML document (no files touched): used by `load` and by tests.
+    pub fn from_toml(text: &str) -> Result<Self> {
+        let raw: toml::Table = toml::from_str(text).context("jarvis.toml is not valid TOML")?;
+        let mut settings: Settings = toml::Value::Table(raw.clone())
+            .try_into()
+            .context("jarvis.toml has a wrong value")?;
+        if settings.system_prompt.trim().is_empty() {
+            settings.system_prompt = FALLBACK_PROMPT.into();
+        }
+        settings.raw = raw;
+        for reference in [&settings.models.default, &settings.models.voice_fast] {
+            if !reference.contains('/') {
+                return Err(anyhow!("model reference {reference:?} must look like 'provider/model'"));
+            }
+        }
+        Ok(settings)
+    }
+}
+
+pub fn candidates(explicit: Option<&Path>) -> Vec<PathBuf> {
+    if let Some(path) = explicit {
+        return vec![path.to_path_buf()];
+    }
+    let mut out = vec![];
+    if let Ok(path) = std::env::var("JARVIS_RS_CONFIG") {
+        out.push(expand(&path));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        out.push(cwd.join("config").join("jarvis.toml"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        // Installed next to the program (…/jarvis/config/jarvis.toml).
+        for parent in exe.ancestors().skip(1).take(4) {
+            out.push(parent.join("config").join("jarvis.toml"));
+        }
+    }
+    out.push(expand("~/.config/jarvis-rs/jarvis.toml"));
+    out
+}
+
+/// Load the first config found, with its prompts and the `.env` beside it.
+pub fn load(explicit: Option<&Path>) -> Result<Settings> {
+    let tried = candidates(explicit);
+    let path = tried.iter().find(|p| p.is_file()).cloned().ok_or_else(|| {
+        let list: Vec<String> = tried.iter().map(|p| format!("  - {}", p.display())).collect();
+        anyhow!("no jarvis.toml found. Tried:\n{}", list.join("\n"))
+    })?;
+    let folder = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+    for env in [folder.join("..").join(".env"), PathBuf::from(".env")] {
+        if env.is_file() {
+            let _ = dotenvy::from_path(&env);
+        }
+    }
+    let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    let mut settings = Settings::from_toml(&text)?;
+    let prompts = folder.join("prompts");
+    for name in ["jarvis.md"] {
+        if let Ok(prompt) = std::fs::read_to_string(prompts.join(name)) {
+            if !settings.raw.contains_key("system_prompt") {
+                settings.system_prompt = prompt;
+            }
+            break;
+        }
+    }
+    if let Ok(security) = std::fs::read_to_string(prompts.join("security.md")) {
+        settings.security_prompt = security;
+    }
+    settings.config_path = Some(path);
+    Ok(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_jarvis_style_toml() {
+        let s = Settings::from_toml(
+            r#"
+            [app]
+            data_dir = "/tmp/x"
+            [providers.ollama]
+            type = "ollama"
+            base_url = "http://localhost:11434"
+            [models]
+            default = "ollama/qwen3:8b"
+            [voice]
+            wake_word = "hey_jarvis"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(s.app.data_path(), PathBuf::from("/tmp/x"));
+        let (cfg, model) = s.provider_for_ref("ollama/qwen3:8b").unwrap();
+        assert_eq!(cfg.kind, "ollama");
+        assert_eq!(model, "qwen3:8b");
+        assert!(s.raw.contains_key("voice"));
+        assert!(s.provider_for_ref("nope/x").is_err());
+        assert!(Settings::from_toml("[models]\ndefault = \"bad\"").is_err());
+    }
+}

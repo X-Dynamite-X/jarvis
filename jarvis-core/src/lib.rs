@@ -1,0 +1,18 @@
+//! The Rust core of Jarvis.
+//!
+//! The desktop app (Tauri) and the `jarvis` command both run this core: model providers,
+//! tools under the permission engine, memory, and the HTTP/WebSocket API the dashboard
+//! talks to (the same routes and events as Jarvis's Python server).
+
+pub mod config;
+pub mod events;
+pub mod memory;
+pub mod permissions;
+pub mod providers;
+pub mod textsim;
+pub mod tools;
+pub mod assistant;
+pub mod import;
+pub mod runtime;
+pub mod server;
+pub mod voice;

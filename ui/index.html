@@ -1,0 +1,1056 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="JARVIS command center: chat, voice, agents, tasks, memory and approvals for your local AI assistant.">
+  <meta name="jarvis-token" content="__JARVIS_TOKEN__">
+  <title>JARVIS — Command Center</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Ccircle cx='20' cy='20' r='18' fill='%23020812' stroke='%2322d3ee' stroke-width='2'/%3E%3Ccircle cx='20' cy='20' r='10' fill='none' stroke='%2338bdf8' stroke-width='2'/%3E%3Ccircle cx='20' cy='20' r='4.5' fill='%2367e8f9'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body data-state="idle">
+  <div class="hud-shell" id="hudShell">
+    <!-- ==================== LEFT SIDEBAR ==================== -->
+    <aside class="sidebar" id="sidebar" aria-label="Navigation">
+      <div class="brand" id="brandHome" role="button" tabindex="0">
+        <div class="brand-reactor" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="34" height="34">
+            <circle cx="20" cy="20" r="17" fill="none" stroke="rgba(34,211,238,0.28)" stroke-width="1.5" stroke-dasharray="6 3"/>
+            <circle cx="20" cy="20" r="11" fill="none" stroke="#22d3ee" stroke-width="1.8"/>
+            <circle cx="20" cy="20" r="4.5" fill="#67e8f9"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title">JARVIS</div>
+          <div class="brand-sub" data-i18n="brandSub">COMMAND CENTER</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="navList">
+        <div class="nav-group" data-i18n="navGroupMain">Main</div>
+        <button class="nav-item active" type="button" data-view="overview" aria-current="page">
+          <svg class="nav-ico" viewBox="0 0 20 20"><rect x="2.5" y="2.5" width="6" height="6" rx="1.2"/><rect x="11.5" y="2.5" width="6" height="6" rx="1.2"/><rect x="2.5" y="11.5" width="6" height="6" rx="1.2"/><rect x="11.5" y="11.5" width="6" height="6" rx="1.2"/></svg>
+          <span data-i18n="navOverview">Command Center</span>
+        </button>
+        <button class="nav-item" type="button" data-view="chat">
+          <svg class="nav-ico" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="2.5"/></svg>
+          <span data-i18n="navAiCore">AI Core</span>
+        </button>
+        <div class="nav-group" data-i18n="navGroupAuto">Automation</div>
+        <button class="nav-item" type="button" data-view="agents">
+          <svg class="nav-ico" viewBox="0 0 20 20"><rect x="4" y="6" width="12" height="9" rx="2"/><path d="M10 3v3M7.5 10.5h.01M12.5 10.5h.01M7 15v2M13 15v2"/></svg>
+          <span data-i18n="navAgents">Agents</span>
+          <span class="nav-badge hidden" id="agentsBadge">0</span>
+        </button>
+        <button class="nav-item" type="button" data-view="board">
+          <svg class="nav-ico" viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M7 3v14M3 8h4M3 13h4M10 7h4M10 11h4"/></svg>
+          <span data-i18n="navBoard">Task Center</span>
+          <span class="nav-badge hidden" id="boardBadge">0</span>
+        </button>
+        <div class="nav-group" data-i18n="navGroupPersonal">Personal</div>
+        <button class="nav-item" type="button" data-view="tasks">
+          <svg class="nav-ico" viewBox="0 0 20 20"><path d="M4 5h12M4 10h12M4 15h8"/><path d="M14.5 13.5l1.5 1.5 3-3"/></svg>
+          <span data-i18n="navTasks">Tasks</span>
+          <span class="nav-badge" id="tasksBadge">0</span>
+        </button>
+        <button class="nav-item" type="button" data-view="calendar">
+          <svg class="nav-ico" viewBox="0 0 20 20"><rect x="3" y="4.5" width="14" height="12.5" rx="2"/><path d="M6.5 2.5v3M13.5 2.5v3M3 8.5h14"/></svg>
+          <span data-i18n="navCalendar">Calendar</span>
+        </button>
+        <button class="nav-item" type="button" data-view="memory">
+          <svg class="nav-ico" viewBox="0 0 20 20"><ellipse cx="10" cy="5.5" rx="6" ry="2.5"/><path d="M4 5.5v9c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-9M4 10c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5"/></svg>
+          <span data-i18n="navMemory">Memory</span>
+        </button>
+        <button class="nav-item" type="button" data-view="conversations">
+          <svg class="nav-ico" viewBox="0 0 20 20"><path d="M3.5 5.5A2 2 0 015.5 3.5h9a2 2 0 012 2v7a2 2 0 01-2 2H8l-4.5 2.5V5.5z"/></svg>
+          <span data-i18n="navConversations">Conversations</span>
+          <span class="nav-badge" id="convBadge">0</span>
+        </button>
+        <button class="nav-item" type="button" data-view="knowledge">
+          <svg class="nav-ico" viewBox="0 0 20 20"><path d="M4 4h5a3 3 0 013 3v9a2.5 2.5 0 00-2.5-2.5H4V4zM16 4h-5a3 3 0 00-3 3v9a2.5 2.5 0 012.5-2.5H16V4z"/></svg>
+          <span data-i18n="navKnowledge">Knowledge Base</span>
+        </button>
+        <div class="nav-group" data-i18n="navGroupBuild">Build</div>
+        <button class="nav-item" type="button" data-view="tools">
+          <svg class="nav-ico" viewBox="0 0 20 20"><path d="M12.5 4.5a4 4 0 00-4.8 5.2L3.5 14a1.4 1.4 0 002 2l4.3-4.2a4 4 0 005.2-4.8l-2.2 2.2-2-2 2.2-2.2z"/></svg>
+          <span data-i18n="navTools">Tools &amp; Skills</span>
+          <span class="nav-badge" id="toolsBadge">0</span>
+        </button>
+        <button class="nav-item" type="button" data-view="workflows">
+          <svg class="nav-ico" viewBox="0 0 20 20"><circle cx="5" cy="5" r="2.2"/><circle cx="15" cy="5" r="2.2"/><circle cx="10" cy="15" r="2.2"/><path d="M7.2 5h5.6M6 7l3 6M14 7l-3 6"/></svg>
+          <span data-i18n="navWorkflows">Workflows</span>
+        </button>
+        <button class="nav-item" type="button" data-view="workspace">
+          <svg class="nav-ico" viewBox="0 0 20 20"><path d="M3 5.5A1.5 1.5 0 014.5 4h3.8l1.7 1.8h5.5A1.5 1.5 0 0117 7.3v7.2a1.5 1.5 0 01-1.5 1.5h-11A1.5 1.5 0 013 14.5v-9z"/></svg>
+          <span data-i18n="navWorkspace">Workspace</span>
+        </button>
+        <button class="nav-item" type="button" data-view="council">
+          <svg class="nav-ico" viewBox="0 0 20 20"><circle cx="10" cy="5.5" r="2.3"/><circle cx="4.8" cy="14" r="2.3"/><circle cx="15.2" cy="14" r="2.3"/><path d="M8.5 7.5L6.2 12M11.5 7.5l2.3 4.5M7.1 14h5.8"/></svg>
+          <span data-i18n="navCouncil">Council</span>
+        </button>
+        <div class="nav-group" data-i18n="navGroupSystem">System</div>
+        <button class="nav-item" type="button" data-view="proactive">
+          <svg class="nav-ico" viewBox="0 0 20 20"><path d="M10 2.8l2 4.2 4.6.6-3.3 3.2.8 4.6-4.1-2.2-4.1 2.2.8-4.6L3.4 7.6 8 7l2-4.2z"/></svg>
+          <span data-i18n="navProactive">Proactive &amp; Apps</span>
+        </button>
+        <button class="nav-item" type="button" data-view="inbox">
+          <svg class="nav-ico" viewBox="0 0 20 20"><rect x="2.5" y="4.5" width="15" height="11" rx="1.6"/><path d="M3 5.5l7 5.2 7-5.2"/></svg>
+          <span data-i18n="navInbox">Mail</span>
+        </button>
+        <button class="nav-item" type="button" data-view="security">
+          <svg class="nav-ico" viewBox="0 0 20 20"><path d="M10 2.5l6 2.3v4.6c0 3.9-2.6 6.6-6 8.1-3.4-1.5-6-4.2-6-8.1V4.8l6-2.3z"/><path d="M7.4 10l1.8 1.8 3.6-3.6"/></svg>
+          <span data-i18n="navSecurity">Security</span>
+          <span class="nav-badge hidden" id="securityBadge">!</span>
+        </button>
+      </nav>
+
+      <!-- VOICE STATUS PANEL -->
+      <section class="voice-card" id="voiceCard">
+        <div class="voice-card-head">
+          <span class="panel-label" data-i18n="voiceStatus">VOICE STATUS</span>
+          <span class="voice-card-tools">
+            <button class="icon-btn-sm" id="voiceCardCollapseBtn" type="button" aria-expanded="true" aria-controls="voiceCard" data-i18n-title="voiceCardToggle" title="Collapse">▾</button>
+            <button class="icon-btn-sm" id="openVoiceSettings" type="button" data-i18n-title="voiceSettingsTip" title="Voice Settings">›</button>
+          </span>
+        </div>
+        <div class="voice-bars" id="voiceBars" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span>
+        </div>
+        <div class="voice-state-text" id="voiceStateText" data-i18n="voiceStandby">Standby</div>
+        <button class="voice-orb-btn" id="voiceOrbBtn" type="button" data-i18n-aria="tapToSpeak" aria-label="Tap to Speak">
+          <span class="voice-orb-ring"></span>
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <rect x="9" y="3" width="6" height="11" rx="3"/>
+            <path d="M5 11a7 7 0 0014 0M12 18v3M9 21h6"/>
+          </svg>
+        </button>
+        <div class="voice-hint" id="voiceHint" data-i18n="tapToSpeak">Tap to Speak</div>
+        <button class="focus-btn" id="focusModeBtn" type="button">
+          <span aria-hidden="true">⚡</span>
+          <span data-i18n="focusMode">Focus Mode</span>
+        </button>
+      </section>
+    </aside>
+
+    <!-- ==================== RIGHT COLUMN (TOPBAR + MAIN + DOCK) ==================== -->
+    <div class="workspace-col">
+      <!-- TOP BAR -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn mobile-menu-btn" id="mobileMenuBtn" type="button" aria-label="Menu">☰</button>
+          <div class="status-pill" id="systemStatusPill">
+            <span class="status-key" data-i18n="systemStatus">SYSTEM STATUS</span>
+            <span class="status-dot optimal" id="systemStatusDot"></span>
+            <span class="status-val" id="systemStatusVal" data-i18n="statusOptimal">OPTIMAL</span>
+          </div>
+          <span class="incognito-pill hidden" id="incognitoBadge" data-i18n="incognitoOn">INCOGNITO</span>
+        </div>
+
+        <div class="topbar-center">
+          <div class="clock-date" id="clockDate">—</div>
+          <div class="clock-time" id="clockTime">00:00:00</div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="search-box">
+            <svg class="search-ico" viewBox="0 0 20 20" width="14" height="14"><circle cx="9" cy="9" r="6"/><path d="M14 14l4 4"/></svg>
+            <input id="globalSearchInput" type="search" data-i18n-ph="searchPh" placeholder="Search... (Ctrl+K)" autocomplete="off">
+          </div>
+          <button class="icon-btn" id="langToggleBtn" type="button" title="Language">AR</button>
+          <button class="icon-btn" id="fullscreenBtn" type="button" data-i18n-title="fullscreenTip" title="Fullscreen">⛶</button>
+          <button class="icon-btn" id="notifBtn" type="button" data-i18n-title="alertsTip" title="Approvals & Alerts">
+            <svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 3a5 5 0 00-5 5v3l-1.5 2h13L15 11V8a5 5 0 00-5-5zM8.5 16a1.5 1.5 0 003 0"/></svg>
+            <span class="notif-dot hidden" id="notifDot"></span>
+          </button>
+          <button class="icon-btn" id="settingsBtn" type="button" data-i18n-title="settingsTip" title="Settings">
+            <svg viewBox="0 0 20 20" width="16" height="16"><circle cx="10" cy="10" r="2.8"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/></svg>
+          </button>
+          <button class="operator-chip" id="operatorBtn" type="button">
+            <div class="operator-meta">
+              <span class="operator-name" id="operatorName" data-i18n="operatorDefault">Operator</span>
+              <span class="operator-role" id="operatorRole">Commander</span>
+            </div>
+            <div class="operator-avatar" aria-hidden="true">
+              <svg viewBox="0 0 20 20" width="16" height="16"><circle cx="10" cy="7" r="3"/><path d="M4.5 16.5a5.5 5.5 0 0111 0"/></svg>
+            </div>
+          </button>
+        </div>
+      </header>
+
+      <!-- LIVE MICROPHONE ACTIVE HUD ALERT BANNER -->
+      <div class="mic-active-banner hidden" id="micActiveBanner" role="status" aria-live="assertive">
+        <div class="mic-banner-left">
+          <span class="mic-dot" id="micBannerDot" aria-hidden="true"></span>
+          <div class="mic-banner-copy">
+            <strong id="micBannerText" data-i18n="micLiveListening">Microphone Active — Listening...</strong>
+            <span id="micBannerSub" class="mic-banner-sub"></span>
+          </div>
+        </div>
+        <div class="mic-banner-actions">
+          <button class="hud-btn sm danger mic-stop-btn" id="micBannerStopBtn" type="button" data-i18n="micStopBtn">Stop / Interrupt</button>
+        </div>
+      </div>
+
+      <!-- MAIN VIEWPORT -->
+      <main class="main-viewport" id="mainViewport">
+        <!-- ========== VIEW 1: COMMAND CENTER (OVERVIEW) ========== -->
+        <section class="view active" id="view-overview" data-view-panel="overview">
+          <!-- ROW 1: AI CORE OVERVIEW | HOLOGRAPHIC CORE | LIVE INTELLIGENCE FEED -->
+          <div class="hud-row hud-row-top">
+            <!-- AI CORE OVERVIEW -->
+            <article class="hud-panel">
+              <header class="panel-head">
+                <h2 class="panel-title" data-i18n="aiCoreOverview">AI CORE OVERVIEW</h2>
+              </header>
+              <div class="overview-list" id="overviewList">
+                <button class="ov-item" type="button" data-jump="chat">
+                  <span class="ov-ico cyan">◎</span>
+                  <div class="ov-info">
+                    <span class="ov-name" data-i18n="ovAiCore">AI Core</span>
+                    <span class="ov-sub ok" id="ovCoreState">Active</span>
+                  </div>
+                </button>
+                <button class="ov-item" type="button" data-jump="memory">
+                  <span class="ov-ico blue">⛁</span>
+                  <div class="ov-info">
+                    <span class="ov-name" data-i18n="ovMemory">Memory</span>
+                    <span class="ov-sub" id="ovMemoryVal">0 Stored</span>
+                  </div>
+                </button>
+                <button class="ov-item" type="button" id="ovVoiceJump">
+                  <span class="ov-ico teal">🎙</span>
+                  <div class="ov-info">
+                    <span class="ov-name" data-i18n="ovVoice">Voice</span>
+                    <span class="ov-sub" id="ovVoiceVal">Standby</span>
+                  </div>
+                </button>
+                <button class="ov-item" type="button" data-jump="agents">
+                  <span class="ov-ico violet">◈</span>
+                  <div class="ov-info">
+                    <span class="ov-name" data-i18n="ovAgents">Agents</span>
+                    <span class="ov-sub" id="ovAgentsVal">0 Running</span>
+                  </div>
+                </button>
+                <button class="ov-item" type="button" id="ovLlmJump">
+                  <span class="ov-ico amber">✦</span>
+                  <div class="ov-info">
+                    <span class="ov-name" data-i18n="ovLlms">LLMs</span>
+                    <span class="ov-sub warn" id="ovLlmsVal">0 Connected</span>
+                  </div>
+                </button>
+                <button class="ov-item" type="button" data-jump="tools">
+                  <span class="ov-ico green">🛡</span>
+                  <div class="ov-info">
+                    <span class="ov-name" data-i18n="ovSystem">System</span>
+                    <span class="ov-sub ok" id="ovSystemVal">Optimal</span>
+                  </div>
+                </button>
+              </div>
+            </article>
+
+            <!-- HERO HOLOGRAPHIC CORE (PURE LIGHTWEIGHT SVG + CSS, ZERO WEBGL) -->
+            <article class="hud-panel core-stage" id="coreStage">
+              <div class="core-orb-wrap" id="coreOrbWrap" role="button" tabindex="0" data-i18n-title="openAiCoreTip" title="Open AI Core Chat">
+                <svg class="core-svg" viewBox="0 0 360 250" aria-hidden="true">
+                  <defs>
+                    <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
+                      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.34"/>
+                      <stop offset="55%" stop-color="#0284c7" stop-opacity="0.14"/>
+                      <stop offset="100%" stop-color="#030914" stop-opacity="0"/>
+                    </radialGradient>
+                    <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stop-color="#67e8f9" stop-opacity="0.9"/>
+                      <stop offset="50%" stop-color="#22d3ee" stop-opacity="0.2"/>
+                      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.85"/>
+                    </linearGradient>
+                  </defs>
+                  <!-- Ambient radial glow -->
+                  <circle cx="180" cy="122" r="112" fill="url(#coreGlow)"/>
+                  <!-- Base projection rings -->
+                  <ellipse cx="180" cy="218" rx="108" ry="15" fill="none" stroke="rgba(34,211,238,0.22)" stroke-width="1" stroke-dasharray="3 4"/>
+                  <ellipse cx="180" cy="218" rx="76" ry="10" fill="none" stroke="rgba(34,211,238,0.34)" stroke-width="1"/>
+                  <!-- Orbital rings -->
+                  <g class="orbit-ring orbit-1">
+                    <ellipse cx="180" cy="122" rx="134" ry="34" fill="none" stroke="rgba(56,189,248,0.28)" stroke-width="1"/>
+                    <circle cx="314" cy="122" r="3" fill="#67e8f9"/>
+                  </g>
+                  <g class="orbit-ring orbit-2">
+                    <ellipse cx="180" cy="122" rx="116" ry="28" fill="none" stroke="rgba(34,211,238,0.22)" stroke-width="1" transform="rotate(-14 180 122)"/>
+                    <circle cx="66" cy="108" r="2.5" fill="#38bdf8"/>
+                  </g>
+                  <!-- Wireframe sphere (lightweight geometric SVG) -->
+                  <g class="sphere-mesh">
+                    <circle cx="180" cy="122" r="82" fill="rgba(8,26,48,0.45)" stroke="url(#ringGrad)" stroke-width="1.6"/>
+                    <circle cx="180" cy="122" r="88" fill="none" stroke="rgba(34,211,238,0.18)" stroke-width="1" stroke-dasharray="4 6"/>
+                    <ellipse cx="180" cy="122" rx="82" ry="26" fill="none" stroke="rgba(34,211,238,0.22)" stroke-width="0.9"/>
+                    <ellipse cx="180" cy="122" rx="82" ry="54" fill="none" stroke="rgba(34,211,238,0.16)" stroke-width="0.8"/>
+                    <ellipse cx="180" cy="122" rx="30" ry="82" fill="none" stroke="rgba(34,211,238,0.2)" stroke-width="0.9"/>
+                    <ellipse cx="180" cy="122" rx="58" ry="82" fill="none" stroke="rgba(34,211,238,0.16)" stroke-width="0.8"/>
+                    <!-- Constellation vertices -->
+                    <circle cx="122" cy="84" r="2.2" fill="#67e8f9"/>
+                    <circle cx="240" cy="88" r="2.2" fill="#67e8f9"/>
+                    <circle cx="136" cy="166" r="2" fill="#38bdf8"/>
+                    <circle cx="228" cy="164" r="2.2" fill="#67e8f9"/>
+                    <circle cx="180" cy="40" r="2.2" fill="#a5f3fc"/>
+                    <circle cx="180" cy="204" r="2" fill="#38bdf8"/>
+                  </g>
+                </svg>
+                <div class="core-label">
+                  <div class="core-title">JARVIS</div>
+                  <div class="core-sub" data-i18n="coreSub">AI CORE</div>
+                  <div class="core-ver" id="coreModelBadge">v3.0.0</div>
+                </div>
+              </div>
+              <!-- Live compact response / stream ticker on Command Center -->
+              <div class="core-ticker hidden" id="coreTicker">
+                <div class="core-ticker-head">
+                  <span class="ticker-tag" id="coreTickerTag">JARVIS</span>
+                  <div class="row-actions">
+                    <button class="text-link" type="button" data-jump="chat" data-i18n="openFullChat">Open Chat ›</button>
+                    <button class="icon-btn-sm" id="coreTickerClose" type="button" aria-label="Close">✕</button>
+                  </div>
+                </div>
+                <div class="core-ticker-body" id="coreTickerBody"></div>
+              </div>
+            </article>
+
+            <!-- LIVE INTELLIGENCE FEED -->
+            <article class="hud-panel">
+              <header class="panel-head">
+                <h2 class="panel-title" data-i18n="liveFeed">LIVE INTELLIGENCE FEED</h2>
+                <span class="live-pill"><span class="live-dot"></span><span data-i18n="live">LIVE</span></span>
+              </header>
+              <div class="feed-list" id="liveFeedList"></div>
+              <footer class="panel-foot">
+                <button class="text-link" type="button" data-jump="tools" data-i18n="viewAllIntel">View All Intelligence ›</button>
+              </footer>
+            </article>
+          </div>
+
+          <!-- ROW 2: ACTIVE AGENTS | MISSION TIMELINE | QUICK COMMANDS -->
+          <div class="hud-row hud-row-mid">
+            <!-- ACTIVE AGENTS -->
+            <article class="hud-panel">
+              <header class="panel-head">
+                <h2 class="panel-title" data-i18n="activeAgents">ACTIVE AGENTS</h2>
+                <button class="text-link" type="button" data-jump="agents" data-i18n="viewAll">View All ›</button>
+              </header>
+              <div class="agents-grid" id="overviewAgentsGrid"></div>
+            </article>
+
+            <!-- MISSION TIMELINE -->
+            <article class="hud-panel">
+              <header class="panel-head">
+                <h2 class="panel-title" data-i18n="missionTimeline">MISSION TIMELINE</h2>
+                <span class="panel-meta" data-i18n="today">Today</span>
+              </header>
+              <div class="timeline-list" id="missionTimelineList"></div>
+              <footer class="panel-foot">
+                <button class="text-link" type="button" data-jump="calendar" data-i18n="viewSchedule">View Full Schedule ›</button>
+              </footer>
+            </article>
+
+            <!-- QUICK COMMANDS -->
+            <article class="hud-panel">
+              <header class="panel-head">
+                <h2 class="panel-title" data-i18n="quickCommands">QUICK COMMANDS</h2>
+              </header>
+              <div class="quick-cmds">
+                <button class="cmd-btn" type="button" id="qcNewTask"><span class="cmd-ico">+</span><span data-i18n="qcNewTask">Start New Task</span></button>
+                <button class="cmd-btn" type="button" id="qcCalendar"><span class="cmd-ico">📅</span><span data-i18n="qcCalendar">Open Calendar</span></button>
+                <button class="cmd-btn" type="button" id="qcVoice"><span class="cmd-ico">🎙</span><span data-i18n="qcVoice">Start Voice Chat</span></button>
+                <button class="cmd-btn" type="button" id="qcWorkflow"><span class="cmd-ico">▶</span><span data-i18n="qcWorkflow">Run Workflow</span></button>
+              </div>
+            </article>
+          </div>
+
+          <!-- ROW 3: SYSTEM MONITOR | MEMORY INSIGHTS | LLM STATUS -->
+          <div class="hud-row hud-row-bot">
+            <!-- SYSTEM MONITOR -->
+            <article class="hud-panel">
+              <header class="panel-head">
+                <h2 class="panel-title" data-i18n="systemMonitor">SYSTEM MONITOR</h2>
+              </header>
+              <div class="gauges-row">
+                <div class="gauge-box">
+                  <svg class="gauge-svg" viewBox="0 0 80 80">
+                    <circle class="gauge-bg" cx="40" cy="40" r="32"/>
+                    <circle class="gauge-arc" id="gaugeCpuArc" cx="40" cy="40" r="32" stroke-dasharray="201.06" stroke-dashoffset="201.06"/>
+                  </svg>
+                  <div class="gauge-val">
+                    <span class="gauge-lbl">CPU</span>
+                    <strong id="gaugeCpuVal">0%</strong>
+                  </div>
+                </div>
+                <div class="gauge-box">
+                  <svg class="gauge-svg" viewBox="0 0 80 80">
+                    <circle class="gauge-bg" cx="40" cy="40" r="32"/>
+                    <circle class="gauge-arc" id="gaugeRamArc" cx="40" cy="40" r="32" stroke-dasharray="201.06" stroke-dashoffset="201.06"/>
+                  </svg>
+                  <div class="gauge-val">
+                    <span class="gauge-lbl">RAM</span>
+                    <strong id="gaugeRamVal">0%</strong>
+                  </div>
+                </div>
+                <div class="gauge-box">
+                  <svg class="gauge-svg" viewBox="0 0 80 80">
+                    <circle class="gauge-bg" cx="40" cy="40" r="32"/>
+                    <circle class="gauge-arc" id="gaugeDiskArc" cx="40" cy="40" r="32" stroke-dasharray="201.06" stroke-dashoffset="201.06"/>
+                  </svg>
+                  <div class="gauge-val">
+                    <span class="gauge-lbl" data-i18n="diskLbl">Disk</span>
+                    <strong id="gaugeDiskVal">0%</strong>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- MEMORY INSIGHTS -->
+            <article class="hud-panel">
+              <header class="panel-head">
+                <h2 class="panel-title" data-i18n="memoryInsights">MEMORY INSIGHTS</h2>
+              </header>
+              <div class="mem-insights-body">
+                <svg class="mem-mini-graph" id="memMiniGraph" viewBox="0 0 180 86" aria-hidden="true"></svg>
+                <div class="mem-stats">
+                  <div class="mem-stat"><span data-i18n="memoriesLbl">Memories</span><strong id="statMemories">0</strong></div>
+                  <div class="mem-stat"><span data-i18n="sessionTurns">Session Turns</span><strong id="statTurns">0</strong></div>
+                  <div class="mem-stat"><span data-i18n="toolCalls">Tool Calls</span><strong id="statToolCalls">0</strong></div>
+                </div>
+              </div>
+              <footer class="panel-foot">
+                <button class="text-link" type="button" data-jump="memory" data-i18n="viewMemoryMap">View Memory Map ›</button>
+              </footer>
+            </article>
+
+            <!-- LLM STATUS -->
+            <article class="hud-panel">
+              <header class="panel-head">
+                <h2 class="panel-title" data-i18n="llmStatus">LLM STATUS</h2>
+                <span class="panel-meta ok" id="llmConnectedCount">0 Connected</span>
+              </header>
+              <div class="llm-grid" id="llmStatusGrid"></div>
+              <footer class="panel-foot">
+                <button class="text-link" type="button" id="manageProvidersBtn" data-i18n="manageProviders">Manage Providers ›</button>
+              </footer>
+            </article>
+          </div>
+        </section>
+
+        <!-- ========== VIEW 2: AI CORE (CHAT & STREAMING) ========== -->
+        <section class="view" id="view-chat" data-view-panel="chat">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navAiCore">AI Core</h1>
+              <p class="subview-sub" id="chatModelSubtitle">—</p>
+            </div>
+            <div class="subview-actions">
+              <select class="hud-select" id="chatModelSelect" aria-label="Model"></select>
+              <select id="cliSubmodel" class="hud-select hidden" aria-label="CLI Submodel"></select>
+              <button class="hud-btn" id="chatModelSettingsBtn" type="button" data-i18n="modelSettingsBtn">AI Settings</button>
+              <button class="hud-btn" id="chatSpeakToggle" type="button" data-i18n="autoSpeakOff">Auto-Speak: Off</button>
+              <button class="hud-btn" id="chatNewConvBtn" type="button" data-i18n="newChat">+ New Chat</button>
+            </div>
+          </div>
+          <div class="chat-messages" id="chatMessages"></div>
+          <form class="chat-composer" id="chatForm">
+            <input class="hud-input" id="chatInput" type="text" data-i18n-ph="chatInputPh" placeholder="Message JARVIS AI Core..." autocomplete="off">
+            <button class="hud-btn primary" type="submit" data-i18n="sendBtn">Send</button>
+          </form>
+        </section>
+
+        <!-- ========== VIEW 3: AGENTS ========== -->
+        <section class="view" id="view-agents" data-view-panel="agents">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navAgents">Agents</h1>
+              <p class="subview-sub" data-i18n="agentsSub">Spawn and orchestrate parallel autonomous agents</p>
+            </div>
+            <button class="hud-btn" id="refreshAgentsBtn" type="button" data-i18n="refreshBtn">Refresh</button>
+          </div>
+          <div class="row-sub warn hidden" id="agentProviderWarn">
+            <span data-i18n="agentNeedsProvider">Connect at least one AI provider before launching an agent.</span>
+            <button class="hud-btn sm primary" type="button" id="agentConnectBtn" data-i18n="connectProvider">Connect a provider</button>
+          </div>
+          <form class="inline-form hud-panel" id="spawnAgentForm">
+            <input class="hud-input" id="agentNameInput" type="text" data-i18n-ph="agentNamePh" placeholder="Agent name (optional)">
+            <input class="hud-input flex-2" id="agentTaskInput" type="text" data-i18n-ph="agentTaskPh" placeholder="Describe the task for the new agent..." required>
+            <input class="hud-input" id="agentModelInput" type="text" list="agentModelOptions" dir="ltr" autocomplete="off" spellcheck="false" data-i18n-ph="agentModelPh" placeholder="Model (default: current)">
+            <datalist id="agentModelOptions"></datalist>
+            <button class="hud-btn primary" type="submit" data-i18n="spawnAgentBtn">Launch Agent</button>
+          </form>
+          <div class="cards-grid" id="agentsFullList"></div>
+        </section>
+
+        <!-- ========== VIEW 4: TASKS ========== -->
+        <section class="view" id="view-tasks" data-view-panel="tasks">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navTasks">Tasks</h1>
+              <p class="subview-sub" data-i18n="tasksSub">Track active missions and deliverables</p>
+            </div>
+          </div>
+          <form class="inline-form hud-panel" id="addTaskForm">
+            <input class="hud-input flex-2" id="taskTextInput" type="text" data-i18n-ph="taskTextPh" placeholder="New mission or task..." required>
+            <input class="hud-input" id="taskDueInput" type="text" data-i18n-ph="taskDuePh" placeholder="Due (e.g. Today 18:00)">
+            <button class="hud-btn primary" type="submit" data-i18n="addTaskBtn">+ Add Task</button>
+          </form>
+          <div class="list-stack" id="tasksFullList"></div>
+        </section>
+
+        <!-- ========== VIEW 5: CALENDAR / REMINDERS ========== -->
+        <section class="view" id="view-calendar" data-view-panel="calendar">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navCalendar">Calendar</h1>
+              <p class="subview-sub" data-i18n="calendarSub">Scheduled reminders and timed briefings</p>
+            </div>
+          </div>
+          <form class="inline-form hud-panel" id="addReminderForm">
+            <input class="hud-input flex-2" id="reminderSentenceInput" type="text" data-i18n-ph="reminderPh" placeholder="e.g. Remind me in 30 minutes to review pull requests" required>
+            <select class="hud-select" id="reminderRepeatSelect" aria-label="Repeat">
+              <option value="" data-i18n="repeatOnce">Once</option>
+              <option value="daily" data-i18n="repeatDaily">Daily</option>
+              <option value="weekly" data-i18n="repeatWeekly">Weekly</option>
+            </select>
+            <button class="hud-btn primary" type="submit" data-i18n="addReminderBtn">+ Schedule</button>
+          </form>
+          <div class="list-stack" id="remindersFullList"></div>
+        </section>
+
+        <!-- ========== VIEW 6: MEMORY ========== -->
+        <section class="view" id="view-memory" data-view-panel="memory">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navMemory">Memory</h1>
+              <p class="subview-sub" id="memoryStatsSub" data-i18n="memorySub">Long-term semantic facts &amp; knowledge graph</p>
+            </div>
+            <div class="subview-actions">
+              <input class="hud-input" id="memorySearchInput" type="search" data-i18n-ph="searchMemoryPh" placeholder="Search memory...">
+              <button class="hud-btn danger" id="clearMemoryBtn" type="button" data-i18n="clearMemoryBtn">Clear All</button>
+            </div>
+          </div>
+          <form class="inline-form hud-panel" id="addMemoryForm">
+            <input class="hud-input flex-2" id="memoryTextInput" type="text" data-i18n-ph="memoryTextPh" placeholder="Store a new persistent fact..." required>
+            <input class="hud-input" id="memoryTagsInput" type="text" data-i18n-ph="memoryTagsPh" placeholder="Tags (comma separated)">
+            <button class="hud-btn primary" type="submit" data-i18n="saveMemoryBtn">Store Fact</button>
+          </form>
+          <div class="split-2">
+            <article class="hud-panel">
+              <header class="panel-head"><h2 class="panel-title" data-i18n="storedFacts">STORED FACTS</h2></header>
+              <div class="list-stack" id="memoryFactsList"></div>
+            </article>
+            <article class="hud-panel">
+              <header class="panel-head"><h2 class="panel-title" data-i18n="memoryMapTitle">MEMORY CONSTELLATION</h2></header>
+              <svg class="mem-full-graph" id="memFullGraph" viewBox="0 0 500 340"></svg>
+              <div class="memory-node-detail muted" id="memoryNodeDetail"></div>
+            </article>
+          </div>
+        </section>
+
+        <!-- ========== VIEW 7: CONVERSATIONS ========== -->
+        <section class="view" id="view-conversations" data-view-panel="conversations">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navConversations">Conversations</h1>
+              <p class="subview-sub" data-i18n="conversationsSub">Switch, export, or archive session histories</p>
+            </div>
+            <div class="subview-actions">
+              <input class="hud-input" id="convSearchInput" type="search" data-i18n-ph="searchConvPh" placeholder="Search conversations...">
+              <button class="hud-btn" id="toggleIncognitoBtn" type="button" data-i18n="incognitoToggle">Incognito Mode</button>
+              <button class="hud-btn primary" id="createConvBtn" type="button" data-i18n="newChat">+ New Chat</button>
+            </div>
+          </div>
+          <div class="list-stack" id="conversationsFullList"></div>
+        </section>
+
+        <!-- ========== VIEW 8: KNOWLEDGE BASE (NOTES) ========== -->
+        <section class="view" id="view-knowledge" data-view-panel="knowledge">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navKnowledge">Knowledge Base</h1>
+              <p class="subview-sub" data-i18n="knowledgeSub">Workspace notes and quick documents</p>
+            </div>
+            <input class="hud-input" id="notesSearchInput" type="search" data-i18n-ph="searchNotesPh" placeholder="Filter notes...">
+          </div>
+          <div class="split-2">
+            <article class="hud-panel">
+              <header class="panel-head"><h2 class="panel-title" data-i18n="notesListTitle">NOTES</h2></header>
+              <div class="list-stack" id="notesList"></div>
+            </article>
+            <article class="hud-panel">
+              <header class="panel-head"><h2 class="panel-title" data-i18n="noteEditorTitle">NOTE EDITOR</h2></header>
+              <form class="stack-form" id="saveNoteForm">
+                <input class="hud-input" id="noteTitleInput" type="text" data-i18n-ph="noteTitlePh" placeholder="Note title..." required>
+                <textarea class="hud-textarea" id="noteBodyInput" rows="10" data-i18n-ph="noteBodyPh" placeholder="Write markdown notes..."></textarea>
+                <div class="form-row-end">
+                  <button class="hud-btn danger hidden" id="deleteNoteBtn" type="button" data-i18n="deleteBtn">Delete</button>
+                  <button class="hud-btn primary" type="submit" data-i18n="saveNoteBtn">Save Note</button>
+                </div>
+              </form>
+            </article>
+          </div>
+        </section>
+
+        <!-- ========== VIEW 9: TOOLS & SKILLS + PERMISSIONS + AUDIT ========== -->
+        <section class="view" id="view-tools" data-view-panel="tools">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navTools">Tools &amp; Skills</h1>
+              <p class="subview-sub" data-i18n="toolsSub">Registered capabilities, MCP servers, permissions &amp; audit trail</p>
+            </div>
+            <div class="subview-actions">
+              <select class="hud-select" id="permissionModeSelect" aria-label="Permission Mode">
+                <option value="strict" data-i18n="permStrict">Strict</option>
+                <option value="balanced" data-i18n="permBalanced">Balanced</option>
+                <option value="full" data-i18n="permFull">Full</option>
+              </select>
+              <button class="hud-btn" id="reloadMcpBtn" type="button" data-i18n="reloadMcpBtn">Reload MCP</button>
+            </div>
+          </div>
+          <div class="split-2 skills-split">
+            <article class="hud-panel">
+              <header class="panel-head">
+                <h2 class="panel-title" data-i18n="skTitle">MY SKILLS</h2>
+                <span style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button class="hud-btn sm" id="skillGithubBtn" type="button" data-i18n="skGithub">Install from GitHub</button>
+                  <button class="hud-btn sm primary" id="skillNewBtn" type="button" data-i18n="skNew">+ New skill</button>
+                </span>
+              </header>
+              <p class="row-sub" data-i18n="skHint" style="margin:0 0 10px"></p>
+              <div class="list-stack" id="skillsList"></div>
+            </article>
+            <article class="hud-panel">
+              <header class="panel-head"><h2 class="panel-title" data-i18n="mcpAddTitle">CONNECT AN APP (MCP)</h2></header>
+              <p class="row-sub" data-i18n="mcpAddHint" style="margin:0 0 10px"></p>
+              <div class="list-stack" id="mcpPresetList"></div>
+              <details style="margin-top:10px">
+                <summary class="row-title" data-i18n="mcpPasteTitle">Paste a config</summary>
+                <div style="display:grid;gap:8px;margin-top:8px">
+                  <textarea class="hud-input" id="mcpPasteInput" rows="6" dir="ltr" spellcheck="false" data-i18n-ph="mcpPastePh" aria-label="MCP JSON"></textarea>
+                  <div class="inline-form">
+                    <input class="hud-input flex-2" id="mcpPasteName" dir="ltr" data-i18n-ph="mcpNamePh" data-i18n-aria="mcpNamePh">
+                    <select class="hud-select" id="mcpPasteRisk" data-i18n-aria="skRisk">
+                      <option value="write" data-i18n="skRisk_write">Ask me first</option>
+                      <option value="safe" data-i18n="skRisk_safe">Never ask</option>
+                      <option value="danger" data-i18n="skRisk_danger">Always approve on screen</option>
+                    </select>
+                    <button class="hud-btn primary" id="mcpPasteBtn" type="button" data-i18n="mcpAdd">Add</button>
+                  </div>
+                  <div class="row-sub" data-i18n="mcpKeysNote"></div>
+                </div>
+              </details>
+            </article>
+          </div>
+          <div class="split-2">
+            <article class="hud-panel">
+              <header class="panel-head"><h2 class="panel-title" data-i18n="registeredTools">REGISTERED TOOLS</h2></header>
+              <div class="tools-grid" id="toolsFullList"></div>
+            </article>
+            <article class="hud-panel">
+              <header class="panel-head">
+                <h2 class="panel-title" data-i18n="auditLogTitle">SECURITY &amp; AUDIT LOG</h2>
+                <span class="feed-tag ok" id="auditIntegrityBadge"></span>
+              </header>
+              <div class="inline-form" style="margin-bottom:8px;">
+                <input class="hud-input flex-2" id="auditSearchInput" type="search" data-i18n-ph="auditSearchPh" placeholder="Filter audit log...">
+                <select class="hud-select" id="auditDecisionSelect" data-i18n-aria="auditDecisionLbl" aria-label="Decision">
+                  <option value="" data-i18n="auditAny">All decisions</option>
+                  <option value="allowed" data-i18n="auditAllowed">Allowed</option>
+                  <option value="denied" data-i18n="auditDenied">Denied</option>
+                  <option value="blocked" data-i18n="auditBlocked">Blocked</option>
+                </select>
+              </div>
+              <div class="list-stack" id="auditLogList"></div>
+            </article>
+          </div>
+          <div class="split-2">
+            <article class="hud-panel">
+              <header class="panel-head"><h2 class="panel-title" data-i18n="mcpServersTitle">MCP SERVERS</h2></header>
+              <div class="list-stack" id="mcpServersList"></div>
+            </article>
+            <article class="hud-panel">
+              <header class="panel-head"><h2 class="panel-title" data-i18n="mcpSnippetsTitle">MCP CLIENT CONFIG SNIPPETS</h2></header>
+              <div class="list-stack" id="mcpSnippetsList"></div>
+            </article>
+          </div>
+        </section>
+
+        <!-- ========== VIEW 10: WORKFLOWS (MODES & RUNS) ========== -->
+        <section class="view" id="view-workflows" data-view-panel="workflows">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navWorkflows">Workflows</h1>
+              <p class="subview-sub" data-i18n="workflowsSub">Automated modes, autonomous goal runs, and council debates</p>
+            </div>
+            <div class="subview-actions">
+              <button class="hud-btn" type="button" data-jump="council" data-i18n="openCouncilBtn">Open Council ›</button>
+            </div>
+          </div>
+          <form class="inline-form hud-panel" id="startRunForm">
+            <input class="hud-input flex-2" id="runGoalInput" type="text" data-i18n-ph="runGoalPh" placeholder="Start an autonomous background goal..." required>
+            <button class="hud-btn primary" type="submit" data-i18n="startRunBtn">Start Run</button>
+          </form>
+          <div class="split-2">
+            <article class="hud-panel">
+              <header class="panel-head"><h2 class="panel-title" data-i18n="savedModes">AUTOMATION MODES</h2></header>
+              <form class="inline-form" id="teachModeForm" style="margin-bottom:6px;">
+                <input class="hud-input flex-2" id="modeNameInput" type="text" autocomplete="off" data-i18n-ph="modeNamePh" placeholder="Mode name (e.g. Study)">
+                <button class="hud-btn sm primary" id="teachModeBtn" type="submit" data-i18n="teachModeBtn">Teach me</button>
+              </form>
+              <p class="row-sub muted" id="teachModeHint" data-i18n="teachModeHint">Press “Teach me”, ask Jarvis to open the apps and links you want, then press “Done”.</p>
+              <div class="list-stack" id="modesFullList"></div>
+            </article>
+            <article class="hud-panel">
+              <header class="panel-head"><h2 class="panel-title" data-i18n="activeRuns">AUTONOMOUS RUNS</h2></header>
+              <div class="list-stack" id="runsFullList"></div>
+            </article>
+          </div>
+        </section>
+
+        <!-- ========== VIEW 11: WORKSPACE (FILES & TERMINAL) ========== -->
+        <section class="view" id="view-workspace" data-view-panel="workspace">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navWorkspace">Workspace</h1>
+              <p class="subview-sub" data-i18n="workspaceSub">Browse workspace files, edit documents, and run safe terminal commands</p>
+            </div>
+          </div>
+          <div class="section-mount" id="workspaceSectionRoot"></div>
+        </section>
+
+        <!-- ========== VIEW 12: COUNCIL DEBATE ========== -->
+        <section class="view" id="view-council" data-view-panel="council">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navCouncil">Council</h1>
+              <p class="subview-sub" data-i18n="councilSub">Multi-model council debates, project critiques, and patch verification</p>
+            </div>
+          </div>
+          <div class="section-mount" id="councilSectionRoot"></div>
+        </section>
+
+        <!-- ========== VIEW 13: PROACTIVE & APPS ========== -->
+        <section class="view" id="view-proactive" data-view-panel="proactive">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navProactive">Proactive &amp; Apps</h1>
+              <p class="subview-sub" data-i18n="proactiveSub">Proactive assistant suggestions and installed desktop app launcher</p>
+            </div>
+          </div>
+          <div class="section-mount" id="proactiveAppsSectionRoot"></div>
+        </section>
+
+        <!-- ========== VIEW 14: TASK CENTER (HERMES · RUNS · AGENTS · COUNCIL) ========== -->
+        <section class="view" id="view-board" data-view-panel="board">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navBoard">Task Center</h1>
+              <p class="subview-sub" data-i18n="boardSub">Hermes · Jarvis tasks · agents · council</p>
+            </div>
+          </div>
+          <div class="section-mount" id="boardSectionRoot"></div>
+        </section>
+
+        <!-- ========== VIEW 15: MAIL ========== -->
+        <section class="view" id="view-inbox" data-view-panel="inbox">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navInbox">Mail</h1>
+              <p class="subview-sub" data-i18n="inboxSub">Reads Gmail and proposes tasks and reminders (read-only)</p>
+            </div>
+          </div>
+          <div class="section-mount" id="inboxSectionRoot"></div>
+        </section>
+
+        <!-- ========== VIEW 16: SECURITY ========== -->
+        <section class="view" id="view-security" data-view-panel="security">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navSecurity">Security</h1>
+              <p class="subview-sub" data-i18n="securitySub">Firewall, open ports and login attempts</p>
+            </div>
+          </div>
+          <div class="section-mount" id="securitySectionRoot"></div>
+        </section>
+      </main>
+
+      <!-- BOTTOM DOCK BAR -->
+      <footer class="bottom-dock">
+        <div class="dock-telemetry">
+          <div class="tele-chip">
+            <span class="tele-ico">◉</span>
+            <div>
+              <span class="tele-lbl" data-i18n="teleModel">Active Model</span>
+              <strong id="dockModelVal">—</strong>
+            </div>
+          </div>
+          <div class="tele-chip">
+            <span class="tele-ico">🛡</span>
+            <div>
+              <span class="tele-lbl" data-i18n="teleMode">Security</span>
+              <strong id="dockPermVal">Balanced</strong>
+            </div>
+          </div>
+          <div class="tele-chip">
+            <span class="tele-ico">⇅</span>
+            <div>
+              <span class="tele-lbl" data-i18n="teleNetwork">Network</span>
+              <strong class="ok" id="dockNetVal">Excellent</strong>
+            </div>
+          </div>
+        </div>
+
+        <form class="talk-pill" id="talkBarForm">
+          <button class="talk-mic-btn" id="talkMicBtn" type="button" data-i18n-aria="tapToSpeak" aria-label="Voice">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="9" y="3" width="6" height="11" rx="3"/>
+              <path d="M5 11a7 7 0 0014 0M12 18v3"/>
+            </svg>
+          </button>
+          <input class="talk-input" id="talkBarInput" type="text" data-i18n-ph="talkToJarvisPh" placeholder="TALK TO JARVIS — Ask anything or run a command..." autocomplete="off">
+          <button class="talk-send-btn" type="submit" aria-label="Send">↵</button>
+        </form>
+
+        <button class="briefing-btn" id="execBriefingBtn" type="button">
+          <span aria-hidden="true">▷</span>
+          <span data-i18n="execBriefing">Executive Briefing</span>
+        </button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- ==================== SETTINGS MODAL ==================== -->
+  <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal-card">
+      <header class="modal-head">
+        <h2 id="settingsModalTitle" data-i18n="settingsTitle">Command Center Settings</h2>
+        <button class="icon-btn" id="closeSettingsBtn" type="button" aria-label="Close">✕</button>
+      </header>
+      <div class="modal-tabs" id="settingsTabs">
+        <button class="tab-btn active" type="button" data-stab="voice" data-i18n="tabVoice">Voice &amp; Profile</button>
+        <button class="tab-btn" type="button" data-stab="providers" data-i18n="tabProviders">AI &amp; Providers</button>
+        <button class="tab-btn" type="button" data-stab="hermes" data-i18n="tabHermes">Hermes</button>
+        <button class="tab-btn" type="button" data-stab="approvals" data-i18n="tabApprovals">Pending Approvals</button>
+      </div>
+      <div class="modal-body">
+        <section class="stab-panel active" data-panel="voice">
+          <div class="settings-section-title" data-i18n="voiceProfileSec">Operator Profile &amp; Languages</div>
+          <div class="form-grid">
+            <label class="field">
+              <span data-i18n="profileNameAr">Name (Arabic)</span>
+              <input class="hud-input" id="profNameAr" type="text">
+            </label>
+            <label class="field">
+              <span data-i18n="profileNameEn">Name (English)</span>
+              <input class="hud-input" id="profNameEn" type="text">
+            </label>
+            <label class="field">
+              <span data-i18n="userGenderLbl">Gender</span>
+              <select class="hud-select" id="profUserGender">
+                <option value="unset" data-i18n="genderUnset">Unset</option>
+                <option value="male" data-i18n="genderMale">Male</option>
+                <option value="female" data-i18n="genderFemale">Female</option>
+              </select>
+            </label>
+            <label class="field">
+              <span data-i18n="voiceModeLbl">Voice Mode</span>
+              <select class="hud-select" id="profVoiceMode">
+                <option value="custom" data-i18n="voiceModeCustom">Custom</option>
+                <option value="jarvis" data-i18n="voiceModeJarvis">J.A.R.V.I.S. (Locked)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span data-i18n="replyLangLbl">Reply Language</span>
+              <select class="hud-select" id="profReplyLang">
+                <option value="auto" data-i18n="langAuto">Auto</option>
+                <option value="ar" data-i18n="langArabic">Arabic</option>
+                <option value="en" data-i18n="langEnglish">English</option>
+              </select>
+            </label>
+            <label class="field">
+              <span data-i18n="speechLangLbl">Speech Language</span>
+              <select class="hud-select" id="profSpeechLang">
+                <option value="auto" data-i18n="langAuto">Auto</option>
+                <option value="ar" data-i18n="langArabic">Arabic</option>
+                <option value="en" data-i18n="langEnglish">English</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="voice-lock-notice hidden" id="profLockNotice" data-i18n="voiceLockedHint">J.A.R.V.I.S. mode locks custom voice settings. Switch to Custom to edit dialects, voices, engine, or FX.</div>
+
+          <fieldset class="voice-fieldset" id="profCustomFieldset">
+            <legend class="settings-section-title" data-i18n="voiceCustomSec">Voice Synthesis &amp; Dialects</legend>
+            <div class="form-grid">
+              <label class="field">
+                <span data-i18n="assistantNameLbl">Assistant Name</span>
+                <input class="hud-input" id="profAssistantName" type="text">
+              </label>
+              <label class="field">
+                <span data-i18n="personaLbl">Persona</span>
+                <select class="hud-select" id="profPersona"></select>
+              </label>
+              <label class="field">
+                <span data-i18n="dialectArLbl">Arabic Dialect</span>
+                <select class="hud-select" id="profDialectAr"></select>
+              </label>
+              <label class="field">
+                <span data-i18n="voiceArLbl">Arabic Voice</span>
+                <select class="hud-select" id="profVoiceAr"></select>
+              </label>
+              <label class="field">
+                <span data-i18n="dialectEnLbl">English Dialect</span>
+                <select class="hud-select" id="profDialectEn"></select>
+              </label>
+              <label class="field">
+                <span data-i18n="voiceEnLbl">English Voice</span>
+                <select class="hud-select" id="profVoiceEn"></select>
+              </label>
+              <label class="field">
+                <span data-i18n="ttsEngineLbl">TTS Engine</span>
+                <select class="hud-select" id="profTtsEngine"></select>
+              </label>
+              <label class="field">
+                <span data-i18n="voiceFxLbl">Voice FX</span>
+                <select class="hud-select" id="profVoiceFx">
+                  <option value="off" data-i18n="fxOff">Off</option>
+                  <option value="jarvis" data-i18n="fxJarvis">J.A.R.V.I.S.</option>
+                </select>
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="settings-section-title" data-i18n="audioDevicesSec">Audio Devices &amp; Live Voice</div>
+          <div class="form-grid">
+            <label class="field">
+              <span data-i18n="inputDeviceLbl">Microphone Input</span>
+              <select class="hud-select" id="profInputDevice"></select>
+            </label>
+            <label class="field">
+              <span data-i18n="outputDeviceLbl">Speaker Output</span>
+              <select class="hud-select" id="profOutputDevice"></select>
+            </label>
+          </div>
+          <div class="form-row-end" style="justify-content:space-between;align-items:center;">
+            <span class="inline-status" id="voiceLoopStatus"></span>
+            <div class="row-actions">
+              <button class="hud-btn sm" id="refreshDevicesBtn" type="button" data-i18n="refreshDevicesBtn">Refresh Devices</button>
+              <button class="hud-btn sm" id="pttBtn" type="button" data-i18n="pttBtn">Push-to-Talk</button>
+              <button class="hud-btn sm danger" id="interruptSpeechBtn" type="button" data-i18n="interruptBtn">Interrupt</button>
+              <button class="hud-btn sm primary" id="toggleVoiceLoopBtn" type="button" data-i18n="startVoiceLoop">Start Voice Loop</button>
+            </div>
+          </div>
+
+          <div class="form-row-end" style="justify-content:space-between;align-items:center;">
+            <span class="inline-status" id="voiceTestStatus"></span>
+            <div class="row-actions">
+              <button class="hud-btn" id="testVoiceArBtn" type="button" data-i18n="testVoiceAr">Test Arabic</button>
+              <button class="hud-btn" id="testVoiceEnBtn" type="button" data-i18n="testVoiceEn">Test English</button>
+              <button class="hud-btn primary" id="saveProfileBtn" type="button" data-i18n="saveBtn">Save Changes</button>
+            </div>
+          </div>
+
+          <div class="settings-section-title" data-i18n="creditsAndAudarSec">ElevenLabs Credits &amp; Local Audar-TTS</div>
+          <div class="split-2">
+            <div class="credits-box">
+              <div class="panel-head">
+                <span class="panel-title" data-i18n="elevenCreditsTitle">ELEVENLABS CREDITS</span>
+                <button class="hud-btn sm" id="refreshCreditsBtn" type="button" data-i18n="refreshBtn">Refresh</button>
+              </div>
+              <div id="voiceCreditsBox" class="row-sub"></div>
+            </div>
+            <div class="audar-box">
+              <div class="panel-head">
+                <span class="panel-title" data-i18n="audarTitle">AUDAR-TTS ENGINE</span>
+                <button class="hud-btn sm" id="audarBootstrapBtn" type="button" data-i18n="audarBootstrapBtn">Bootstrap Voices</button>
+              </div>
+              <div id="audarStatusBox" class="row-sub"></div>
+              <div class="stack-form" style="margin-top:8px;">
+                <select class="hud-select" id="audarCloneVoice" aria-label="Clone Voice"></select>
+                <input class="hud-input" id="audarCloneFile" type="file" accept="audio/*">
+                <input class="hud-input" id="audarCloneTranscript" type="text" data-i18n-ph="audarTranscriptPh" placeholder="Reference clip transcript...">
+                <button class="hud-btn sm" id="audarCloneBtn" type="button" data-i18n="audarCloneBtn">Clone Voice Clip</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="stab-panel" data-panel="providers">
+          <div class="ai-summary-card" id="aiSettingsSummary"></div>
+          <div class="model-error-banner hidden" id="modelSwitchError"></div>
+
+          <div class="settings-section-title" data-i18n="modelSelectorSec">Active Model &amp; CLI Submodel</div>
+          <div class="form-grid">
+            <label class="field">
+              <span data-i18n="providerLbl">Provider</span>
+              <select class="hud-select" id="modelProviderSelect"></select>
+            </label>
+            <label class="field">
+              <span data-i18n="filterModelsLbl">Filter Models</span>
+              <input class="hud-input" id="modelSearchInput" type="search" data-i18n-ph="filterModelsPh" placeholder="Filter by model name...">
+            </label>
+            <label class="field">
+              <span data-i18n="modelLbl">Model</span>
+              <select class="hud-select" id="settingsModelSelect"></select>
+            </label>
+            <label class="field">
+              <span data-i18n="cliSubmodelLbl">CLI Submodel / Tier</span>
+              <select class="hud-select hidden" id="settingsCliSubmodel"></select>
+            </label>
+          </div>
+          <label class="checkbox-field">
+            <input type="checkbox" id="modelRememberCheck" checked>
+            <span data-i18n="rememberModelLbl">Remember selected model across restarts</span>
+          </label>
+
+          <div class="settings-section-title" data-i18n="fallbacksSec">Fallback Models</div>
+          <div class="list-stack" id="fallbacksList"></div>
+          <div class="inline-form" style="margin-top:8px;">
+            <select class="hud-select flex-2" id="fallbackModelSelect" aria-label="Fallback Model"></select>
+            <button class="hud-btn sm primary" id="addFallbackBtn" type="button" data-i18n="addFallbackBtn">+ Add Fallback</button>
+          </div>
+          <label class="checkbox-field" style="margin-top:6px;">
+            <input type="checkbox" id="allowCloudFallbackCheck">
+            <span data-i18n="allowCloudFallbackLbl">Allow cloud fallback when local model fails</span>
+          </label>
+
+          <div class="settings-section-title" data-i18n="providersStatusSec">Connected Providers</div>
+          <div class="providers-list" id="settingsProvidersList"></div>
+          <div class="form-row-end">
+            <button class="hud-btn" id="refreshModelsBtn" type="button" data-i18n="refreshBtn">Refresh</button>
+            <button class="hud-btn danger" id="resetAiSettingsBtn" type="button" data-i18n="resetAiBtn">Reset AI Defaults</button>
+          </div>
+        </section>
+
+        <section class="stab-panel" data-panel="hermes">
+          <div class="section-mount" id="hermesSettingsRoot"></div>
+        </section>
+
+        <section class="stab-panel" data-panel="approvals">
+          <div class="list-stack" id="pendingApprovalsList"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST CONTAINER -->
+  <div class="approval-dock hidden" id="approvalDock" aria-live="assertive"></div>
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script src="/static/i18n.js" defer></script>
+  <script src="/static/ui.js" defer></script>
+  <script src="/static/views.js" defer></script>
+  <script src="/static/voice-model.js" defer></script>
+  <script src="/static/sections.js" defer></script>
+  <script src="/static/extras.js" defer></script>
+  <script src="/static/skills.js" defer></script>
+  <script src="/static/calendar.js" defer></script>
+  <script src="/static/research.js" defer></script>
+  <script src="/static/voice-web.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

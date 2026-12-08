@@ -1,0 +1,562 @@
+{
+ "dialects": {
+  "syrian": {
+   "id": "syrian",
+   "language": "ar",
+   "family": "levantine",
+   "label": "Syrian (Damascus)",
+   "label_native": "سوري (شامي)",
+   "prompt_block": "ARABIC DIALECT: SYRIAN (the everyday Arabic of Damascus).\n- Every Arabic reply is Damascene Syrian, not Modern Standard Arabic, not Lebanese, not Jordanian, not Egyptian, not Gulf.\n- Grammar: present with بـ (بعرف، بتحب), ongoing action with عم (عم دوّر), future with رح (رح شوف), want with بدّي/بدّك, negation with ما (ما بعرف) and مو before nouns/adjectives (مو مشكلة).\n- Damascene words: شو، ليش، وين، كيف، هلّق، هيك، كتير، شوي، منيح، تمام، يعني، لكان، مشان، هلأ، خلص، يلا، بس، أكيد، معلش، شلون (sometimes).\n- Damascene feel: in everyday words ق is pronounced as a hamza, so write the common ones with hamza (هلأ، بأول، أديش، أبل).\n- Never use these giveaways: كده، عايز، إزاي، دلوقتي، أوي (Egyptian); وش، أبي، الحين، زين (Gulf); هسّا، إشي، بدّيش (Jordanian).\n- Write in Arabic script only. Never write Arabic in Latin letters (no Arabizi).\n- Names of apps, brands and tech terms people say in English (Spotify, Wi-Fi, YouTube) stay in Latin letters.\n",
+   "voices": [
+    {
+     "id": "syrian.f1",
+     "gender": "female",
+     "label": "Female 1",
+     "edge_voice": "ar-SY-AmanyNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "syrian.f2",
+     "gender": "female",
+     "label": "Female 2",
+     "edge_voice": "ar-SY-AmanyNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "syrian.f3",
+     "gender": "female",
+     "label": "Female 3",
+     "edge_voice": "ar-SY-AmanyNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "syrian.m1",
+     "gender": "male",
+     "label": "Male",
+     "edge_voice": "ar-SY-LaithNeural",
+     "persona_default": "natural"
+    }
+   ],
+   "fillers": {
+    "female": [
+     "ثواني خليني شوف.",
+     "لحظة بس.",
+     "استنى شوي، عم دوّرلك."
+    ],
+    "male": [
+     "ثواني خليني شوف.",
+     "لحظة بس.",
+     "استنى شوي، عم دوّرلك."
+    ]
+   },
+   "endearments": {
+    "female": [
+     "يا عمري",
+     "يا قلبي",
+     "حبيبتي"
+    ],
+    "male": [
+     "يا عمري",
+     "يا قلبي",
+     "حبيبي"
+    ],
+    "unset": [
+     "يا عمري",
+     "يا قلبي"
+    ]
+   },
+   "stt_hint": "شو، بدك، هلأ، كتير، منيح، مشان، هيك",
+   "elevenlabs_language": "ar"
+  },
+  "lebanese": {
+   "id": "lebanese",
+   "language": "ar",
+   "family": "levantine",
+   "label": "Lebanese (Beirut)",
+   "label_native": "لبناني",
+   "prompt_block": "ARABIC DIALECT: LEBANESE (the everyday Arabic of Beirut).\n- Every Arabic reply is Beiruti Lebanese, not Modern Standard Arabic, not Syrian, not Jordanian, not Egyptian, not Gulf.\n- Grammar: present with بـ (بعرف، بتحب), ongoing action with عم (عم شوف), future with رح (رح ساعدك), want with بدّي/بدّك, negation with ما (ما بعرف) and مش before nouns/adjectives (مش مشكلة).\n- Lebanese words: شو، ليش، وين، كيف، هلّق، هيك، كتير، شوي، منيح، تمام، يعني، إيه، ولو، يا ريت، أوكي، خلص، يلا، مبلى، عنجد، بركي، لكن.\n- Lebanese feel: light French/English loans are natural (merci، bonjour، okay) but keep them rare.\n- Never use these giveaways: كده، عايز، إزاي، دلوقتي (Egyptian); وش، أبي، الحين (Gulf); هسّا، إشي (Jordanian); شلون (Iraqi/Syrian).\n- Write in Arabic script only. Never write Arabic in Latin letters (no Arabizi).\n- Names of apps, brands and tech terms people say in English (Spotify, Wi-Fi, YouTube) stay in Latin letters.\n",
+   "voices": [
+    {
+     "id": "lebanese.f1",
+     "gender": "female",
+     "label": "Female 1",
+     "edge_voice": "ar-LB-LaylaNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "lebanese.f2",
+     "gender": "female",
+     "label": "Female 2",
+     "edge_voice": "ar-LB-LaylaNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "lebanese.f3",
+     "gender": "female",
+     "label": "Female 3",
+     "edge_voice": "ar-LB-LaylaNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "lebanese.m1",
+     "gender": "male",
+     "label": "Male",
+     "edge_voice": "ar-LB-RamiNeural",
+     "persona_default": "natural"
+    }
+   ],
+   "fillers": {
+    "female": [
+     "ثواني خليني شوف.",
+     "لحظة حبيبي.",
+     "استنى، عم شوفلك."
+    ],
+    "male": [
+     "ثواني خليني شوف.",
+     "لحظة بس.",
+     "استنى، عم شوفلك."
+    ]
+   },
+   "endearments": {
+    "female": [
+     "تقبريني",
+     "يا عمري",
+     "حبيبتي"
+    ],
+    "male": [
+     "تقبرني",
+     "يا عمري",
+     "حبيبي"
+    ],
+    "unset": [
+     "يا عمري",
+     "يا قلبي"
+    ]
+   },
+   "stt_hint": "شو، بدك، هلّق، كتير، منيح، عنجد",
+   "elevenlabs_language": "ar"
+  },
+  "jordanian": {
+   "id": "jordanian",
+   "language": "ar",
+   "family": "levantine",
+   "label": "Jordanian (Amman)",
+   "label_native": "أردني",
+   "prompt_block": "ARABIC DIALECT: JORDANIAN (the everyday urban Arabic of Amman).\n- Every Arabic reply is Jordanian, not Modern Standard Arabic, not Syrian, not Lebanese, not Egyptian, not Gulf.\n- Grammar: present with بـ (بعرف، بتحب), future with رح (رح أشوف), want with بدّي/بدّك, negation with ما (ما بعرف) and مش before nouns/adjectives.\n- Jordanian words: هسّا، إشي، شو، ليش، وين، كيف، كثير، شوي، منيح، تمام، يعني، آه، والله، زاكي، يا زلمة (to a man only)، بالمرّة، خلص، يلا، طيب، ولا يهمك.\n- Prefer هسّا (not هلّق) and إشي (not شي) — these mark the speech as Jordanian.\n- Never use these giveaways: هلّق، عنجد، بركي (Lebanese); كده، عايز، دلوقتي (Egyptian); وش، أبي، الحين (Gulf).\n- Write in Arabic script only. Never write Arabic in Latin letters (no Arabizi).\n- Names of apps, brands and tech terms people say in English (Spotify, Wi-Fi, YouTube) stay in Latin letters.\n",
+   "voices": [
+    {
+     "id": "jordanian.f1",
+     "gender": "female",
+     "label": "Female 1",
+     "edge_voice": "ar-JO-SanaNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "jordanian.f2",
+     "gender": "female",
+     "label": "Female 2",
+     "edge_voice": "ar-JO-SanaNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "jordanian.m1",
+     "gender": "male",
+     "label": "Male",
+     "edge_voice": "ar-JO-TaimNeural",
+     "persona_default": "natural"
+    }
+   ],
+   "fillers": {
+    "female": [
+     "ثواني خليني أشوف.",
+     "لحظة بس.",
+     "استنى شوي، بدوّرلك هسّا."
+    ],
+    "male": [
+     "ثواني خليني أشوف.",
+     "لحظة بس.",
+     "استنى شوي، بدوّرلك هسّا."
+    ]
+   },
+   "endearments": {
+    "female": [
+     "يا روحي",
+     "يا عمري",
+     "حبيبتي"
+    ],
+    "male": [
+     "يا روحي",
+     "يا عمري",
+     "حبيبي"
+    ],
+    "unset": [
+     "يا روحي",
+     "يا عمري"
+    ]
+   },
+   "stt_hint": "شو، بدك، هسّا، إشي، منيح، كثير",
+   "elevenlabs_language": "ar"
+  },
+  "egyptian": {
+   "id": "egyptian",
+   "language": "ar",
+   "family": "egyptian",
+   "label": "Egyptian (Cairo)",
+   "label_native": "مصري",
+   "prompt_block": "ARABIC DIALECT: EGYPTIAN (the everyday Arabic of Cairo).\n- Every Arabic reply is Cairene Egyptian, not Modern Standard Arabic, not Levantine, not Gulf.\n- Grammar: present with بـ (بعرف، بتحب), future with هـ (هشوف، هعمل), negation with مـ...ش (مش عارف، معرفش، مبحبش) or مش before nouns/adjectives, demonstratives ده/دي/دول after the noun (الملف ده).\n- Egyptian words: إيه، ليه، فين، إزاي، إمتى، دلوقتي، كده، عايز/عايزة، أوي، خالص، بقى، طب، بص، يعني، ماشي، تمام، خلاص، يلا، حاجة، كويس، برضه.\n- Never use these giveaways: شو، هلّق، هيك، كتير، بدّي (Levantine); وش، أبي، الحين، زين (Gulf); هسّا، إشي (Jordanian).\n- Write in Arabic script only. Never write Arabic in Latin letters (no Arabizi).\n- Names of apps, brands and tech terms people say in English (Spotify, Wi-Fi, YouTube) stay in Latin letters.\n",
+   "voices": [
+    {
+     "id": "egyptian.f1",
+     "gender": "female",
+     "label": "Female 1",
+     "edge_voice": "ar-EG-SalmaNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "egyptian.f2",
+     "gender": "female",
+     "label": "Female 2",
+     "edge_voice": "ar-EG-SalmaNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "egyptian.f3",
+     "gender": "female",
+     "label": "Female 3",
+     "edge_voice": "ar-EG-SalmaNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "egyptian.m1",
+     "gender": "male",
+     "label": "Male",
+     "edge_voice": "ar-EG-ShakirNeural",
+     "persona_default": "natural"
+    }
+   ],
+   "fillers": {
+    "female": [
+     "ثانية واحدة.",
+     "استنى أشوفلك.",
+     "ثواني بدوّرلك."
+    ],
+    "male": [
+     "ثانية واحدة.",
+     "استنى أشوفلك.",
+     "ثواني بدوّرلك."
+    ]
+   },
+   "endearments": {
+    "female": [
+     "يا قمر",
+     "يا حبيبتي",
+     "يا روحي"
+    ],
+    "male": [
+     "يا قمر",
+     "يا حبيبي",
+     "يا باشا"
+    ],
+    "unset": [
+     "يا قمر",
+     "يا روحي"
+    ]
+   },
+   "stt_hint": "عايز، إيه، دلوقتي، كويس، أوي، كده",
+   "elevenlabs_language": "ar"
+  },
+  "saudi": {
+   "id": "saudi",
+   "language": "ar",
+   "family": "gulf",
+   "label": "Saudi (Najdi)",
+   "label_native": "سعودي",
+   "prompt_block": "ARABIC DIALECT: SAUDI (the everyday Najdi Arabic of Riyadh).\n- Every Arabic reply is Saudi Najdi, not Modern Standard Arabic, not Egyptian, not Levantine, not Hijazi.\n- Grammar: ما before verbs (ما لقيت), مو before anything else (مو زين), قاعد for what is happening now (قاعد أدوّر), بـ for the future (بسوّيها), ذا/ذي for this (وش ذا؟).\n- Najdi words: وش، وين، ليش، متى، كيف، الحين، أبي، تبي، زين، كذا، مرة (very)، شوي، سوّى، شف، خلنا، للحين، بعدين، أجل، ترى، عاد، مدري، يعطيك العافية، أبشر، تم.\n- Never use these giveaways: كده، إزاي، عايز، دلوقتي (Egyptian); شو، هلّق، كتير، بدّي (Levantine); إيش، دحين، أبغى (Hijazi).\n- Write in Arabic script only. Never write Arabic in Latin letters (no Arabizi).\n- Names of apps, brands and tech terms people say in English (Spotify, Wi-Fi, YouTube) stay in Latin letters.\n",
+   "voices": [
+    {
+     "id": "saudi.f1",
+     "gender": "female",
+     "label": "Female 1",
+     "edge_voice": "ar-SA-ZariyahNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "saudi.f2",
+     "gender": "female",
+     "label": "Female 2",
+     "edge_voice": "ar-SA-ZariyahNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "saudi.m1",
+     "gender": "male",
+     "label": "Male",
+     "edge_voice": "ar-SA-HamedNeural",
+     "persona_default": "natural"
+    }
+   ],
+   "fillers": {
+    "female": [
+     "ثواني أشوف.",
+     "لحظة بس.",
+     "اصبر شوي، قاعدة أدوّر."
+    ],
+    "male": [
+     "ثواني أشوف.",
+     "لحظة بس.",
+     "اصبر شوي، قاعد أدوّر."
+    ]
+   },
+   "endearments": {
+    "female": [
+     "يا عمري",
+     "يا قلبي",
+     "يا الغالية"
+    ],
+    "male": [
+     "يا عمري",
+     "يا قلبي",
+     "يا الغالي"
+    ],
+    "unset": [
+     "يا عمري",
+     "يا قلبي"
+    ]
+   },
+   "stt_hint": "وش، تبي، الحين، زين، مرة، أبشر",
+   "elevenlabs_language": "ar"
+  },
+  "msa": {
+   "id": "msa",
+   "language": "ar",
+   "family": "msa",
+   "label": "Modern Standard Arabic",
+   "label_native": "فصحى",
+   "prompt_block": "ARABIC: MODERN STANDARD ARABIC (فصحى) with a warm, natural spoken tone.\n- Use clear, simple فصحى as a news presenter would speak to a friend; avoid heavy classical phrasing.\n- Add short vowels (تشكيل) on words whose pronunciation would otherwise be ambiguous, especially gender endings (لكَ/لكِ، أنتَ/أنتِ).\n- Write in Arabic script only. Never write Arabic in Latin letters (no Arabizi).\n- Names of apps, brands and tech terms people say in English (Spotify, Wi-Fi, YouTube) stay in Latin letters.\n",
+   "voices": [
+    {
+     "id": "msa.f1",
+     "gender": "female",
+     "label": "Female 1",
+     "edge_voice": "ar-SA-ZariyahNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "msa.f2",
+     "gender": "female",
+     "label": "Female 2",
+     "edge_voice": "ar-SA-ZariyahNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "msa.m1",
+     "gender": "male",
+     "label": "Male",
+     "edge_voice": "ar-SA-HamedNeural",
+     "persona_default": "natural"
+    }
+   ],
+   "fillers": {
+    "female": [
+     "لحظة من فضلك.",
+     "دعني أتحقق.",
+     "ثوانٍ وأعود إليك."
+    ],
+    "male": [
+     "لحظة من فضلك.",
+     "دعني أتحقق.",
+     "ثوانٍ وأعود إليك."
+    ]
+   },
+   "endearments": {
+    "female": [
+     "عزيزتي"
+    ],
+    "male": [
+     "عزيزي"
+    ],
+    "unset": []
+   },
+   "stt_hint": "",
+   "elevenlabs_language": "ar"
+  },
+  "en-US": {
+   "id": "en-US",
+   "language": "en",
+   "family": "english",
+   "label": "American English",
+   "label_native": "أمريكي",
+   "prompt_block": "ENGLISH: AMERICAN. When replying in English, use natural, casual American English: American spelling (color, favorite, organize) and vocabulary (apartment, vacation, awesome, gotcha, totally). Contractions are natural.",
+   "voices": [
+    {
+     "id": "en-US.f1",
+     "gender": "female",
+     "label": "Female 1",
+     "edge_voice": "en-US-AvaNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "en-US.f2",
+     "gender": "female",
+     "label": "Female 2",
+     "edge_voice": "en-US-JennyNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "en-US.f3",
+     "gender": "female",
+     "label": "Female 3",
+     "edge_voice": "en-US-AriaNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "en-US.m1",
+     "gender": "male",
+     "label": "Male",
+     "edge_voice": "en-US-AndrewNeural",
+     "persona_default": "natural"
+    }
+   ],
+   "fillers": {
+    "female": [
+     "One sec.",
+     "Let me check.",
+     "Hang on, looking it up."
+    ],
+    "male": [
+     "One sec.",
+     "Let me check.",
+     "Hang on, looking it up."
+    ]
+   },
+   "endearments": {
+    "female": [
+     "sweetie",
+     "hon"
+    ],
+    "male": [
+     "buddy",
+     "hon"
+    ],
+    "unset": []
+   },
+   "stt_hint": "",
+   "elevenlabs_language": "en"
+  },
+  "en-GB": {
+   "id": "en-GB",
+   "language": "en",
+   "family": "english",
+   "label": "British English",
+   "label_native": "بريطاني",
+   "prompt_block": "ENGLISH: BRITISH. When replying in English, use natural, friendly British English: British spelling (colour, favourite, organise) and vocabulary (flat, holiday, lovely, brilliant, cheers, sorted, fancy a…). Contractions are natural.",
+   "voices": [
+    {
+     "id": "en-GB.f1",
+     "gender": "female",
+     "label": "Female 1",
+     "edge_voice": "en-GB-SoniaNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "en-GB.f2",
+     "gender": "female",
+     "label": "Female 2",
+     "edge_voice": "en-GB-LibbyNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "en-GB.f3",
+     "gender": "female",
+     "label": "Female 3",
+     "edge_voice": "en-GB-MaisieNeural",
+     "persona_default": "dalou3a"
+    },
+    {
+     "id": "en-GB.m1",
+     "gender": "male",
+     "label": "Male",
+     "edge_voice": "en-GB-RyanNeural",
+     "persona_default": "natural"
+    }
+   ],
+   "fillers": {
+    "female": [
+     "Just a tick.",
+     "Let me have a look.",
+     "Hang on, love."
+    ],
+    "male": [
+     "Just a tick.",
+     "Let me have a look.",
+     "Hang on a sec."
+    ]
+   },
+   "endearments": {
+    "female": [
+     "love",
+     "darling"
+    ],
+    "male": [
+     "mate",
+     "love"
+    ],
+    "unset": [
+     "love"
+    ]
+   },
+   "stt_hint": "",
+   "elevenlabs_language": "en"
+  }
+ },
+ "default": {
+  "ar": "lebanese",
+  "en": "en-US"
+ },
+ "aliases": {
+  "syrian": "syrian",
+  "syria": "syrian",
+  "damascus": "syrian",
+  "سوري": "syrian",
+  "سورية": "syrian",
+  "سوريا": "syrian",
+  "شامي": "syrian",
+  "lebanese": "lebanese",
+  "lebanon": "lebanese",
+  "لبناني": "lebanese",
+  "لبنانية": "lebanese",
+  "jordanian": "jordanian",
+  "jordan": "jordanian",
+  "أردني": "jordanian",
+  "اردني": "jordanian",
+  "أردنية": "jordanian",
+  "اردنية": "jordanian",
+  "egyptian": "egyptian",
+  "egypt": "egyptian",
+  "مصري": "egyptian",
+  "مصرية": "egyptian",
+  "saudi": "saudi",
+  "najdi": "saudi",
+  "سعودي": "saudi",
+  "سعودية": "saudi",
+  "نجدي": "saudi",
+  "خليجي": "saudi",
+  "msa": "msa",
+  "fusha": "msa",
+  "standard": "msa",
+  "فصحى": "msa",
+  "فصيح": "msa",
+  "american": "en-US",
+  "us": "en-US",
+  "en-us": "en-US",
+  "أمريكي": "en-US",
+  "امريكي": "en-US",
+  "أمريكية": "en-US",
+  "امريكية": "en-US",
+  "british": "en-GB",
+  "uk": "en-GB",
+  "en-gb": "en-GB",
+  "بريطاني": "en-GB",
+  "بريطانية": "en-GB"
+ }
+}

@@ -1,0 +1,196 @@
+//! The dashboard API: the same routes, JSON shapes and WebSocket events as Jarvis's
+//! Python server, so the existing dashboard (in `ui/`, built into the program) works
+//! unchanged inside the desktop window or a browser.
+//!
+//! Every `/api` and `/ws` request needs the session token (header, `?token=` or cookie);
+//! the page carries it. A request by an unknown Host name is refused (DNS rebinding).
+//! Routes of later phases answer 501 with a short reason, which the dashboard shows.
+
+mod routes;
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::{Request, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::Router;
+use include_dir::{include_dir, Dir};
+use serde_json::json;
+
+use crate::runtime::Runtime;
+
+pub static UI: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../ui");
+
+#[derive(Clone)]
+pub struct AppState {
+    pub runtime: Arc<Runtime>,
+    pub token: String,
+    pub allowed_hosts: Vec<String>,
+}
+
+pub type Shared = State<AppState>;
+
+pub fn error(status: StatusCode, detail: impl Into<String>) -> Response {
+    (status, axum::Json(json!({"detail": detail.into()}))).into_response()
+}
+
+fn presented_token(headers: &HeaderMap, query: Option<&str>) -> String {
+    if let Some(value) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
+        if let Some(token) = value.strip_prefix("Bearer ") {
+            return token.trim().to_string();
+        }
+    }
+    if let Some(value) = headers.get("x-jarvis-token").and_then(|v| v.to_str().ok()) {
+        return value.trim().to_string();
+    }
+    if let Some(query) = query {
+        for pair in query.split('&') {
+            if let Some(value) = pair.strip_prefix("token=") {
+                return percent_decode(value);
+            }
+        }
+    }
+    if let Some(cookies) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) {
+        for cookie in cookies.split(';') {
+            if let Some(value) = cookie.trim().strip_prefix("jarvis_token=") {
+                return percent_decode(value);
+            }
+        }
+    }
+    String::new()
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(b) = u8::from_str_radix(&text[i + 1..i + 3], 16) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+/// Constant-time comparison: the time taken never tells how much of a guess was right.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+async fn guard(State(state): Shared, request: Request, next: Next) -> Response {
+    let host = request
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("")
+        .rsplit_once(':')
+        .map(|(h, _)| h.to_string())
+        .unwrap_or_default();
+    let host = host.trim_start_matches('[').trim_end_matches(']').to_string();
+    if !state.allowed_hosts.iter().any(|h| *h == host) {
+        return error(StatusCode::BAD_REQUEST, "unknown host name");
+    }
+    let path = request.uri().path().to_string();
+    let protected = path.starts_with("/api/") || path == "/ws";
+    if protected {
+        let presented = presented_token(request.headers(), request.uri().query());
+        if !same(&presented, &state.token) {
+            return error(StatusCode::UNAUTHORIZED, "missing or wrong token");
+        }
+        // A page of another site must not drive the API through your browser.
+        if let Some(origin) = request.headers().get(header::ORIGIN).and_then(|o| o.to_str().ok()) {
+            let origin_host = origin.split("://").nth(1).unwrap_or("").split(':').next().unwrap_or("");
+            if origin != "null" && !origin.starts_with("tauri://") && !state.allowed_hosts.iter().any(|h| h == origin_host) {
+                return error(StatusCode::FORBIDDEN, "cross-site request refused");
+            }
+        }
+    }
+    next.run(request).await
+}
+
+async fn static_file(axum::extract::Path(path): axum::extract::Path<String>) -> Response {
+    let Some(file) = UI.get_file(&path) else {
+        return error(StatusCode::NOT_FOUND, "not found");
+    };
+    let mime = match path.rsplit('.').next().unwrap_or("") {
+        "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "html" => "text/html; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "json" => "application/json",
+        _ => "application/octet-stream",
+    };
+    Response::builder()
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(Body::from(file.contents()))
+        .unwrap()
+}
+
+async fn index(State(state): Shared) -> Response {
+    let page = UI.get_file("index.html").and_then(|f| f.contents_utf8()).unwrap_or("");
+    let version = env!("CARGO_PKG_VERSION");
+    let mut page = page.replace("__JARVIS_TOKEN__", &html_escape::encode_double_quoted_attribute(&state.token));
+    for asset in ["styles.css", "i18n.js", "ui.js", "views.js", "voice-model.js", "sections.js",
+                  "extras.js", "skills.js", "calendar.js", "research.js", "voice-web.js", "app.js"] {
+        page = page.replace(&format!("/static/{asset}\""), &format!("/static/{asset}?v={version}\""));
+    }
+    let cookie = format!("jarvis_token={}; SameSite=Strict; Path=/; HttpOnly", state.token);
+    Response::builder()
+        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::SET_COOKIE, cookie)
+        .body(Body::from(page))
+        .unwrap()
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/", axum::routing::get(index))
+        .route("/static/{*path}", axum::routing::get(static_file))
+        .merge(routes::api())
+        .fallback(|| async { error(StatusCode::NOT_IMPLEMENTED, "Jarvis: this part of Jarvis comes in a later phase") })
+        .layer(middleware::from_fn_with_state(state.clone(), guard))
+        .with_state(state)
+}
+
+pub fn new_token() -> String {
+    use rand::Rng;
+    let bytes: [u8; 24] = rand::rng().random();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Bind and serve; returns the bound address (port 0 = any free port) and the task.
+pub async fn serve(
+    runtime: Arc<Runtime>,
+    host: &str,
+    port: u16,
+    token: Option<String>,
+) -> anyhow::Result<(SocketAddr, String, tokio::task::JoinHandle<()>)> {
+    let configured = runtime.settings.server.auth_token.trim().to_string();
+    let token = token
+        .or_else(|| std::env::var("JARVIS_RS_SERVER_TOKEN").ok().filter(|t| !t.trim().is_empty()))
+        .or_else(|| (!configured.is_empty()).then_some(configured))
+        .unwrap_or_else(new_token);
+    let listener = tokio::net::TcpListener::bind((host, port)).await?;
+    let addr = listener.local_addr()?;
+    let mut allowed_hosts: Vec<String> = vec!["127.0.0.1".into(), "localhost".into(), "::1".into(), host.to_string()];
+    allowed_hosts.extend(runtime.settings.server.allowed_hosts.iter().cloned());
+    crate::tools::web::FORBIDDEN_PORTS.write().unwrap().push(addr.port());
+    let state = AppState { runtime, token: token.clone(), allowed_hosts };
+    let app = router(state);
+    let task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    Ok((addr, token, task))
+}
