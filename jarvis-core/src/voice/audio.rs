@@ -4,10 +4,11 @@
 //! `[voice] input_device` / `output_device` choose the devices.
 
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::mpsc;
 
 pub const RATE: u32 = 16_000;
@@ -18,6 +19,30 @@ fn device_args(device: &str) -> Vec<String> {
     if device.trim().is_empty() { vec![] } else { vec![format!("--device={}", device.trim())] }
 }
 
+fn spawn_pacat(rate: u32, device: &str) -> std::io::Result<Child> {
+    Command::new(crate::tools::exec::resolve_binary("pacat"))
+        .args(["--raw", "--format=s16le", "--channels=1", &format!("--rate={rate}"), "--latency-msec=60"])
+        .args(device_args(device))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+}
+
+/// Keeps incoming PCM byte chunks aligned to 2-byte `s16le` sample frames.
+fn align_s16le_chunk(carry: &mut Option<u8>, chunk: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(chunk.len() + usize::from(carry.is_some()));
+    if let Some(prev) = carry.take() {
+        out.push(prev);
+    }
+    out.extend_from_slice(chunk);
+    if out.len() % 2 == 1 {
+        *carry = out.pop();
+    }
+    out
+}
+
 /// A running microphone: frames arrive on `frames` until it is dropped or stopped.
 pub struct Mic {
     child: Child,
@@ -26,7 +51,7 @@ pub struct Mic {
 
 impl Mic {
     pub fn start(device: &str) -> std::io::Result<Self> {
-        let mut command = Command::new("parec");
+        let mut command = Command::new(crate::tools::exec::resolve_binary("parec"));
         command
             .args(["--raw", "--format=s16le", "--rate=16000", "--channels=1", "--latency-msec=40"])
             .args(device_args(device))
@@ -67,7 +92,84 @@ impl Mic {
 pub struct Player {
     current: Arc<Mutex<Option<u32>>>,
     pub device: String,
-    playing: Arc<std::sync::atomic::AtomicBool>,
+    playing: Arc<AtomicBool>,
+    interrupted: Arc<AtomicBool>,
+}
+
+/// Incremental `pacat` playback stream for real-time PCM synthesis.
+pub struct PlayerStream {
+    child: Option<Child>,
+    stdin: Option<ChildStdin>,
+    carry: Option<u8>,
+    current: Arc<Mutex<Option<u32>>>,
+    playing: Arc<AtomicBool>,
+    interrupted: Arc<AtomicBool>,
+}
+
+impl PlayerStream {
+    /// Writes raw `s16le` PCM bytes to the active `pacat` pipe, preserving 2-byte framing.
+    pub async fn write_pcm_bytes(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        if bytes.is_empty() && self.carry.is_none() {
+            return Ok(());
+        }
+        let aligned = align_s16le_chunk(&mut self.carry, bytes);
+        if aligned.is_empty() {
+            return Ok(());
+        }
+        let Some(stdin) = self.stdin.as_mut() else {
+            return if self.interrupted.load(Ordering::Relaxed) {
+                Ok(())
+            } else {
+                Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "pacat stdin already closed"))
+            };
+        };
+        match stdin.write_all(&aligned).await {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe && self.interrupted.load(Ordering::Relaxed) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Closes stdin so `pacat` drains queued audio and checks its exit status.
+    pub async fn finish(mut self) -> std::io::Result<()> {
+        drop(self.stdin.take());
+        let child = self.child.take();
+        let pid = child.as_ref().and_then(|c| c.id());
+        let output = if let Some(child) = child {
+            child.wait_with_output().await?
+        } else {
+            self.playing.store(false, Ordering::Relaxed);
+            return Ok(());
+        };
+        self.playing.store(false, Ordering::Relaxed);
+        let mut current = self.current.lock().unwrap();
+        if *current == pid {
+            *current = None;
+        }
+        drop(current);
+        if !output.status.success() && !self.interrupted.load(Ordering::Relaxed) {
+            let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(std::io::Error::other(if err.is_empty() {
+                format!("pacat failed ({})", output.status)
+            } else {
+                format!("pacat failed ({}): {err}", output.status)
+            }));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for PlayerStream {
+    fn drop(&mut self) {
+        drop(self.stdin.take());
+        self.playing.store(false, Ordering::Relaxed);
+        if let Some(pid) = self.child.as_ref().and_then(|c| c.id()) {
+            let mut current = self.current.lock().unwrap();
+            if *current == Some(pid) {
+                *current = None;
+            }
+        }
+    }
 }
 
 impl Player {
@@ -76,35 +178,95 @@ impl Player {
     }
 
     pub fn playing(&self) -> bool {
-        self.playing.load(std::sync::atomic::Ordering::Relaxed)
+        self.playing.load(Ordering::Relaxed)
+    }
+
+    /// Starts a streaming `pacat` process, stopping any currently playing clip first.
+    pub fn start_stream(&self, rate: u32) -> std::io::Result<PlayerStream> {
+        self.stop();
+        self.interrupted.store(false, Ordering::Relaxed);
+        let mut child = match spawn_pacat(rate, &self.device) {
+            Ok(c) => c,
+            Err(err) if !self.device.trim().is_empty() => {
+                tracing::warn!("pacat failed on device {:?} ({err}); retrying system default sink", self.device);
+                spawn_pacat(rate, "")?
+            }
+            Err(err) => return Err(err),
+        };
+        let stdin = child.stdin.take();
+        *self.current.lock().unwrap() = child.id();
+        self.playing.store(true, Ordering::Relaxed);
+        Ok(PlayerStream {
+            child: Some(child),
+            stdin,
+            carry: None,
+            current: self.current.clone(),
+            playing: self.playing.clone(),
+            interrupted: self.interrupted.clone(),
+        })
+    }
+
+    async fn play_with_device(&self, bytes: &[u8], rate: u32, device: &str) -> std::io::Result<()> {
+        self.stop();
+        self.interrupted.store(false, Ordering::Relaxed);
+        let mut child = spawn_pacat(rate, device)?;
+        let pid = child.id();
+        *self.current.lock().unwrap() = pid;
+        self.playing.store(true, Ordering::Relaxed);
+        let write_res = if let Some(mut stdin) = child.stdin.take() {
+            let res = stdin.write_all(bytes).await;
+            drop(stdin); // end of clip: pacat drains and exits
+            res
+        } else {
+            Ok(())
+        };
+        let output = child.wait_with_output().await?;
+        self.playing.store(false, Ordering::Relaxed);
+        let mut current = self.current.lock().unwrap();
+        if *current == pid {
+            *current = None;
+        }
+        drop(current);
+        if self.interrupted.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        if let Err(err) = write_res {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(std::io::Error::other(if stderr.is_empty() {
+                format!("pacat write failed: {err}")
+            } else {
+                format!("pacat write failed: {err} ({stderr})")
+            }));
+        }
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(std::io::Error::other(if stderr.is_empty() {
+                format!("pacat failed ({})", output.status)
+            } else {
+                format!("pacat failed ({}): {stderr}", output.status)
+            }));
+        }
+        Ok(())
     }
 
     pub async fn play(&self, samples: &[i16], rate: u32) -> std::io::Result<()> {
         if samples.is_empty() {
             return Ok(());
         }
-        let mut child = Command::new("pacat")
-            .args(["--raw", "--format=s16le", "--channels=1", &format!("--rate={rate}"), "--latency-msec=60"])
-            .args(device_args(&self.device))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()?;
-        *self.current.lock().unwrap() = child.id();
-        self.playing.store(true, std::sync::atomic::Ordering::Relaxed);
         let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(&bytes).await;
-            drop(stdin); // end of clip: pacat drains and exits
+        match self.play_with_device(&bytes, rate, &self.device).await {
+            Ok(()) => Ok(()),
+            Err(err) if !self.device.trim().is_empty() && !self.interrupted.load(Ordering::Relaxed) => {
+                tracing::warn!("playback on {:?} failed ({err}); retrying system default sink", self.device);
+                self.play_with_device(&bytes, rate, "").await
+            }
+            Err(err) => Err(err),
         }
-        let _ = child.wait().await;
-        self.playing.store(false, std::sync::atomic::Ordering::Relaxed);
-        *self.current.lock().unwrap() = None;
-        Ok(())
     }
 
     pub fn stop(&self) {
+        self.interrupted.store(true, Ordering::Relaxed);
+        self.playing.store(false, Ordering::Relaxed);
         if let Some(pid) = self.current.lock().unwrap().take() {
             // SAFETY: only sends a signal to the pacat we started.
             unsafe {
@@ -119,7 +281,7 @@ impl Player {
 /// channel counts.
 pub async fn list_devices() -> serde_json::Value {
     async fn names(kind: &str, input: bool) -> Vec<serde_json::Value> {
-        let Ok(out) = Command::new("pactl").args(["list", "short", kind]).output().await else { return vec![] };
+        let Ok(out) = Command::new(crate::tools::exec::resolve_binary("pactl")).args(["list", "short", kind]).output().await else { return vec![] };
         String::from_utf8_lossy(&out.stdout)
             .lines()
             .filter_map(|line| {
@@ -190,5 +352,16 @@ mod tests {
         assert!(rms(&[16384; 10]) > 0.49);
         assert_eq!(chime().len(), 1760);
         assert!(device_args("").is_empty());
+    }
+
+    #[test]
+    fn align_s16le_preserves_odd_chunk_boundaries() {
+        let mut carry = None;
+        let a = align_s16le_chunk(&mut carry, &[1, 2, 3]);
+        assert_eq!(a, vec![1, 2]);
+        assert_eq!(carry, Some(3));
+        let b = align_s16le_chunk(&mut carry, &[4, 5, 6]);
+        assert_eq!(b, vec![3, 4, 5, 6]);
+        assert_eq!(carry, None);
     }
 }

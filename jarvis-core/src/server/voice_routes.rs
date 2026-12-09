@@ -482,10 +482,9 @@ async fn test(State(s): Shared, Json(req): Json<TestRequest>) -> Response {
     };
     let voice = pipeline(&s);
     let started = std::time::Instant::now();
-    match voice.tts.synthesize(&text, Some(lang), &id, "").await {
+    match voice.tts.synthesize_and_play(&text, Some(lang), &id, "", &voice.player).await {
         Ok(clip) => {
-            let seconds = clip.samples.len() as f64 / clip.rate as f64;
-            let _ = voice.player.play(&clip.samples, clip.rate).await;
+            let seconds = clip.samples as f64 / f64::from(clip.rate.max(1));
             Json(json!({"ok": true, "text": text, "requested_engine": id.tts_engine, "engine": clip.engine,
                         "voice": speech.voice.id, "engine_voice": clip.voice, "rate": clip.rate,
                         "seconds": (seconds * 100.0).round() / 100.0,

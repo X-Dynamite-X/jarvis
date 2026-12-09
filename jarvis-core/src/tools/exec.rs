@@ -39,10 +39,26 @@ fn allowed(name: &str) -> bool {
         || (BASE_PREFIXES.iter().any(|p| name.starts_with(p)) && !SECRET.is_match(name))
 }
 
+/// Drops dead `PATH` directories returning `EIO` (e.g., an unmounted or shutdown drive)
+/// so `execvp` in child shells never aborts before reaching `/usr/bin`.
+fn sanitize_path_env(raw: &str) -> String {
+    let kept: Vec<PathBuf> = std::env::split_paths(raw)
+        .filter(|dir| match std::fs::read_dir(dir) {
+            Err(e) if e.raw_os_error() == Some(libc::EIO) => false,
+            _ => true,
+        })
+        .collect();
+    std::env::join_paths(kept)
+        .map(|os| os.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| raw.to_string())
+}
+
 /// The allowed variables of this process, plus `extra`.
 pub fn safe_env(extra: &[(&str, String)]) -> HashMap<String, String> {
-    let mut env: HashMap<String, String> =
-        std::env::vars().filter(|(k, _)| allowed(k)).collect();
+    let mut env: HashMap<String, String> = std::env::vars()
+        .filter(|(k, _)| allowed(k))
+        .map(|(k, v)| if k == "PATH" { (k.clone(), sanitize_path_env(&v)) } else { (k, v) })
+        .collect();
     for (k, v) in extra {
         env.insert((*k).to_string(), v.clone());
     }
@@ -74,7 +90,8 @@ pub async fn run(
     let Some((program, args)) = argv.split_first() else {
         return Output { code: 127, stdout: String::new(), stderr: "empty command".into() };
     };
-    let mut command = Command::new(program);
+    let resolved = resolve_binary(program);
+    let mut command = Command::new(&resolved);
     command
         .args(args)
         .env_clear()
@@ -251,6 +268,23 @@ pub fn which(name: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+/// Resolves a binary safely by absolute path without failing on `EIO` directories in `PATH`.
+pub fn resolve_binary(program: &str) -> PathBuf {
+    if program.contains(std::path::MAIN_SEPARATOR) || program.contains('/') {
+        return PathBuf::from(program);
+    }
+    if let Some(found) = which(program) {
+        return found;
+    }
+    for dir in ["/usr/bin", "/bin", "/usr/local/bin"] {
+        let candidate = Path::new(dir).join(program);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    PathBuf::from(program)
+}
+
 // ------------------------------------------------------------------- the sandbox
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -365,5 +399,13 @@ mod tests {
             Duration::from_secs(5), None, Some("piped"), None).await;
         assert_eq!(out.stdout, "piped"); // the key was not there, stdin was
         assert_eq!(run(&["no-such-program-x".into()], Duration::from_secs(1), None, None, None).await.code, 127);
+    }
+
+    #[test]
+    fn resolve_binary_finds_system_tools_and_keeps_explicit_paths() {
+        let sh = resolve_binary("sh");
+        assert!(sh.is_absolute(), "expected absolute path for sh, got {sh:?}");
+        assert!(sh.is_file(), "expected resolved sh to exist, got {sh:?}");
+        assert_eq!(resolve_binary("/usr/bin/custom-tool"), PathBuf::from("/usr/bin/custom-tool"));
     }
 }

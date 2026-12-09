@@ -391,7 +391,34 @@ impl VoicePipeline {
         if !rest.trim().is_empty() {
             sentences.push(rest);
         }
+        self.player.stop();
         self.interrupted.store(false, Ordering::Relaxed);
+        if identity.tts_engine == "gemini_live" {
+            let mut previous = String::new();
+            let mut reported = false;
+            for sentence in sentences {
+                if self.interrupted.load(Ordering::Relaxed) {
+                    break;
+                }
+                match self
+                    .tts
+                    .synthesize_and_play(&sentence, language, &identity, &previous, &self.player)
+                    .await
+                {
+                    Ok(clip) => {
+                        let seconds = clip.samples as f64 / f64::from(clip.rate.max(1));
+                        tracing::info!("say: {} ({}) {seconds:.1} s", clip.engine, clip.voice);
+                    }
+                    Err(e) if !reported => {
+                        reported = true;
+                        self.bus.publish("error", json!({"message": e.to_string()}));
+                    }
+                    Err(_) => {}
+                }
+                previous = sentence;
+            }
+            return;
+        }
         let (clips_tx, mut clips_rx) = mpsc::channel(2);
         let producer = {
             let tts = self.tts.clone();
@@ -418,6 +445,10 @@ impl VoicePipeline {
                     tracing::info!("say: {} ({}) {seconds:.1} s", clip.engine, clip.voice);
                     if let Err(e) = self.player.play(&clip.samples, clip.rate).await {
                         tracing::warn!("say: playing failed: {e}");
+                        if !reported {
+                            reported = true;
+                            self.bus.publish("error", json!({"message": format!("audio playback: {e}")}));
+                        }
                     }
                 }
                 // One card for a message, not one per sentence.

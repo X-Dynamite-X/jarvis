@@ -17,6 +17,7 @@ use regex::Regex;
 use serde_json::json;
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as WsMsg};
 
+use super::audio::{Player, PlayerStream};
 use super::edge_token;
 use super::grammar;
 use super::identity::{Identity, Speech};
@@ -32,6 +33,15 @@ pub struct AudioClip {
     pub voice: String,
 }
 
+/// Metadata for a synthesized clip that was streamed or played directly to `Player`.
+#[derive(Debug, Clone)]
+pub struct PlayedClip {
+    pub engine: String,
+    pub voice: String,
+    pub rate: u32,
+    pub samples: usize,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum TtsError {
     /// Not configured or switched off for this session: try the next engine quietly.
@@ -39,6 +49,9 @@ pub enum TtsError {
     Unavailable(String),
     #[error("{0}")]
     Failed(String),
+    /// Synthesis succeeded, but playing the audio locally failed (do not switch TTS engines).
+    #[error("audio playback: {0}")]
+    Playback(String),
 }
 
 fn re(p: &str) -> Regex {
@@ -560,7 +573,17 @@ fn live_audio_limit(text: &str) -> Duration {
     Duration::from_secs_f64((20.0 + 0.2 * text.chars().count() as f64).min(600.0))
 }
 
-async fn gemini_live_once(
+enum LiveAudioTarget<'a> {
+    Buffer,
+    Play(&'a Player),
+}
+
+enum LiveAudioOutcome {
+    Buffered(AudioClip),
+    Played(PlayedClip),
+}
+
+async fn gemini_live_once_inner(
     host: &str,
     key: &str,
     model: &str,
@@ -568,7 +591,8 @@ async fn gemini_live_once(
     language: &str,
     clean: &str,
     voice_name: &str,
-) -> Result<AudioClip, TtsError> {
+    target: LiveAudioTarget<'_>,
+) -> Result<LiveAudioOutcome, TtsError> {
     let url = format!(
         "wss://{host}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={key}"
     );
@@ -596,6 +620,9 @@ async fn gemini_live_once(
         while let Some(frame) = read.next().await {
             match frame {
                 Ok(WsMsg::Close(frame)) => return Err(TtsError::Failed(closed_because(frame.as_ref(), "before setupComplete"))),
+                Ok(WsMsg::Ping(payload)) => {
+                    let _ = write.send(WsMsg::Pong(payload)).await;
+                }
                 Ok(msg @ (WsMsg::Text(_) | WsMsg::Binary(_))) => {
                     if let Some(val) = parse_ws_json(msg) {
                         if let Some(err_msg) = val["error"]["message"].as_str() {
@@ -629,6 +656,11 @@ async fn gemini_live_once(
 
     let mut pcm_bytes: Vec<u8> = vec![];
     let mut mime = "audio/pcm;rate=24000".to_string();
+    let mut stream: Option<PlayerStream> = None;
+    let mut stream_rate = 24_000u32;
+    let mut streamed_bytes = 0usize;
+    let mut riff_fallback = false;
+
     // Live speaks in real time: a reply of 30 s takes about 30 s to arrive. So the limit is
     // a silence between frames, plus a ceiling that grows with the text.
     let deadline = tokio::time::Instant::now() + live_audio_limit(clean);
@@ -643,10 +675,13 @@ async fn gemini_live_once(
             Err(_) => return Err(TtsError::Failed(format!("no audio for {} s", LIVE_IDLE.as_secs()))),
         };
         match frame {
-            Ok(WsMsg::Close(frame)) if pcm_bytes.is_empty() => {
+            Ok(WsMsg::Close(frame)) if pcm_bytes.is_empty() && streamed_bytes == 0 => {
                 return Err(TtsError::Failed(closed_because(frame.as_ref(), "before any audio")));
             }
             Ok(WsMsg::Close(_)) => break,
+            Ok(WsMsg::Ping(payload)) => {
+                let _ = write.send(WsMsg::Pong(payload)).await;
+            }
             Ok(msg @ (WsMsg::Text(_) | WsMsg::Binary(_))) => {
                 if let Some(val) = parse_ws_json(msg) {
                     if let Some(err_msg) = val["error"]["message"].as_str() {
@@ -654,9 +689,36 @@ async fn gemini_live_once(
                     }
                     let (chunks, turn_complete) = extract_live_audio_chunks(&val);
                     for (bytes, chunk_mime) in chunks {
-                        pcm_bytes.extend_from_slice(&bytes);
                         if !chunk_mime.is_empty() {
                             mime = chunk_mime;
+                        }
+                        if bytes.is_empty() {
+                            continue;
+                        }
+                        match target {
+                            LiveAudioTarget::Play(player) if !riff_fallback => {
+                                if stream.is_none() && streamed_bytes == 0 && bytes.starts_with(b"RIFF") {
+                                    riff_fallback = true;
+                                    pcm_bytes.extend_from_slice(&bytes);
+                                    continue;
+                                }
+                                if stream.is_none() {
+                                    stream_rate = parse_pcm_rate(&mime);
+                                    stream = Some(
+                                        player
+                                            .start_stream(stream_rate)
+                                            .map_err(|e| TtsError::Playback(e.to_string()))?,
+                                    );
+                                }
+                                if let Some(active) = stream.as_mut() {
+                                    active
+                                        .write_pcm_bytes(&bytes)
+                                        .await
+                                        .map_err(|e| TtsError::Playback(e.to_string()))?;
+                                    streamed_bytes += bytes.len();
+                                }
+                            }
+                            _ => pcm_bytes.extend_from_slice(&bytes),
                         }
                     }
                     if turn_complete {
@@ -670,19 +732,53 @@ async fn gemini_live_once(
     }
 
     let _ = write.close().await;
+    if let Some(active) = stream {
+        active
+            .finish()
+            .await
+            .map_err(|e| TtsError::Playback(e.to_string()))?;
+        return Ok(LiveAudioOutcome::Played(PlayedClip {
+            engine: "gemini_live".into(),
+            voice: voice_name.into(),
+            rate: stream_rate,
+            samples: streamed_bytes / 2,
+        }));
+    }
     if pcm_bytes.is_empty() {
         return Err(TtsError::Failed("returned no audio".into()));
     }
     let (samples, rate) = decode_gemini_audio(&pcm_bytes, &mime)?;
-    Ok(AudioClip {
+    let clip = AudioClip {
         samples,
         rate,
         engine: "gemini_live".into(),
         voice: voice_name.into(),
-    })
+    };
+    match target {
+        LiveAudioTarget::Buffer => Ok(LiveAudioOutcome::Buffered(clip)),
+        LiveAudioTarget::Play(player) => {
+            let count = clip.samples.len();
+            player
+                .play(&clip.samples, clip.rate)
+                .await
+                .map_err(|e| TtsError::Playback(e.to_string()))?;
+            Ok(LiveAudioOutcome::Played(PlayedClip {
+                engine: clip.engine,
+                voice: clip.voice,
+                rate: clip.rate,
+                samples: count,
+            }))
+        }
+    }
 }
 
-async fn gemini_live_tts(settings: &Settings, speech: &Speech, language: &str, text: &str) -> Result<AudioClip, TtsError> {
+async fn gemini_live_tts_with_target(
+    settings: &Settings,
+    speech: &Speech,
+    language: &str,
+    text: &str,
+    target: LiveAudioTarget<'_>,
+) -> Result<LiveAudioOutcome, TtsError> {
     let key = std::env::var("GEMINI_API_KEY")
         .ok()
         .filter(|k| !k.trim().is_empty())
@@ -696,13 +792,37 @@ async fn gemini_live_tts(settings: &Settings, speech: &Speech, language: &str, t
     let voice_name = gemini_voice_for(&speech.voice.id, &speech.voice.gender);
     let mut errors: Vec<String> = vec![];
     for model in candidates {
-        match gemini_live_once(&host, &key, &model, speech, language, &clean, voice_name).await {
-            Ok(clip) => return Ok(clip),
-            Err(e @ TtsError::Unavailable(_)) => return Err(e),
+        let model_target = match target {
+            LiveAudioTarget::Buffer => LiveAudioTarget::Buffer,
+            LiveAudioTarget::Play(player) => LiveAudioTarget::Play(player),
+        };
+        match gemini_live_once_inner(&host, &key, &model, speech, language, &clean, voice_name, model_target).await {
+            Ok(outcome) => return Ok(outcome),
+            Err(e @ (TtsError::Unavailable(_) | TtsError::Playback(_))) => return Err(e),
             Err(TtsError::Failed(reason)) => errors.push(format!("{model}: {reason}")),
         }
     }
     Err(TtsError::Failed(format!("Gemini Live: {}", errors.join("; "))))
+}
+
+async fn gemini_live_tts(settings: &Settings, speech: &Speech, language: &str, text: &str) -> Result<AudioClip, TtsError> {
+    match gemini_live_tts_with_target(settings, speech, language, text, LiveAudioTarget::Buffer).await? {
+        LiveAudioOutcome::Buffered(clip) => Ok(clip),
+        LiveAudioOutcome::Played(_) => unreachable!("buffer target only returns buffered clips"),
+    }
+}
+
+async fn gemini_live_play_tts(
+    settings: &Settings,
+    speech: &Speech,
+    language: &str,
+    text: &str,
+    player: &Player,
+) -> Result<PlayedClip, TtsError> {
+    match gemini_live_tts_with_target(settings, speech, language, text, LiveAudioTarget::Play(player)).await? {
+        LiveAudioOutcome::Played(played) => Ok(played),
+        LiveAudioOutcome::Buffered(_) => unreachable!("play target only returns played clips"),
+    }
 }
 
 const GEMINI_DEFAULT_TTS_MODEL: &str = "gemini-3.8-flash-tts";
@@ -1154,6 +1274,47 @@ impl TtsEngine {
     }
 
     pub async fn synthesize(&self, text: &str, language: Option<&str>, identity: &Identity, previous: &str) -> Result<AudioClip, TtsError> {
+        self.synthesize_with_player(text, language, identity, previous, None).await.map(|outcome| match outcome {
+            LiveAudioOutcome::Buffered(clip) => clip,
+            LiveAudioOutcome::Played(_) => unreachable!("buffer path never yields played outcome"),
+        })
+    }
+
+    /// Synthesizes `text` and plays it on `player`, streaming Gemini Live chunks as they arrive.
+    pub async fn synthesize_and_play(
+        &self,
+        text: &str,
+        language: Option<&str>,
+        identity: &Identity,
+        previous: &str,
+        player: &Player,
+    ) -> Result<PlayedClip, TtsError> {
+        match self.synthesize_with_player(text, language, identity, previous, Some(player)).await? {
+            LiveAudioOutcome::Played(played) => Ok(played),
+            LiveAudioOutcome::Buffered(clip) => {
+                let count = clip.samples.len();
+                player
+                    .play(&clip.samples, clip.rate)
+                    .await
+                    .map_err(|e| TtsError::Playback(e.to_string()))?;
+                Ok(PlayedClip {
+                    engine: clip.engine,
+                    voice: clip.voice,
+                    rate: clip.rate,
+                    samples: count,
+                })
+            }
+        }
+    }
+
+    async fn synthesize_with_player(
+        &self,
+        text: &str,
+        language: Option<&str>,
+        identity: &Identity,
+        previous: &str,
+        player: Option<&Player>,
+    ) -> Result<LiveAudioOutcome, TtsError> {
         let language = guess_language(text, language);
         let speech = identity.speech(&language).clone();
         let spoken = self.prepare(text, &language, identity);
@@ -1167,24 +1328,41 @@ impl TtsEngine {
             if language == "ar" && (name == "edge" || name == "piper") {
                 said = arabize_latin(&strip_audio_tags(&said), &speech.dialect.family);
             }
-            let result = match name.as_str() {
-                "gemini_live" => gemini_live_tts(&self.settings, &speech, &language, &said).await,
-                "gemini" => gemini_tts(&self.settings, &speech, &language, &said).await,
+            let result: Result<LiveAudioOutcome, TtsError> = match name.as_str() {
+                "gemini_live" => match player {
+                    Some(p) => gemini_live_play_tts(&self.settings, &speech, &language, &said, p)
+                        .await
+                        .map(LiveAudioOutcome::Played),
+                    None => gemini_live_tts(&self.settings, &speech, &language, &said)
+                        .await
+                        .map(LiveAudioOutcome::Buffered),
+                },
+                "gemini" => gemini_tts(&self.settings, &speech, &language, &said)
+                    .await
+                    .map(LiveAudioOutcome::Buffered),
                 "edge" => {
                     let legacy = voice_cfg_str(&self.settings, if language == "ar" { "tts_voice_ar" } else { "tts_voice_en" });
                     let voice = if legacy.is_empty() { speech.voice.edge_voice.clone() } else { legacy };
                     let (rate, pitch) = edge_prosody(&speech, &self.settings, &language);
-                    edge(&said, &voice, &rate, &pitch).await
+                    edge(&said, &voice, &rate, &pitch).await.map(LiveAudioOutcome::Buffered)
                 }
-                "elevenlabs" => elevenlabs(&self.settings, &speech, &said, previous).await,
-                "piper" => piper(&self.settings, &language, &said).await,
+                "elevenlabs" => elevenlabs(&self.settings, &speech, &said, previous)
+                    .await
+                    .map(LiveAudioOutcome::Buffered),
+                "piper" => piper(&self.settings, &language, &said)
+                    .await
+                    .map(LiveAudioOutcome::Buffered),
                 other => Err(TtsError::Unavailable(format!("unknown engine {other}"))),
             };
             // Gemini TTS hands over to Gemini Live (same key, its own quota) without a word:
             // a warning is only worth showing when Live cannot speak either.
             let quiet = name == "gemini" && self.live_comes_after(&order, &name);
             match result {
-                Ok(clip) => return Ok(clip),
+                Ok(outcome) => return Ok(outcome),
+                Err(e @ TtsError::Playback(_)) => {
+                    tracing::warn!("{e}");
+                    return Err(e);
+                }
                 Err(TtsError::Unavailable(reason)) => {
                     if quiet {
                         tracing::info!("tts gemini off, Gemini Live speaks instead: {reason}");
