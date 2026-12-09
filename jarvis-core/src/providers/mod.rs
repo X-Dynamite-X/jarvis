@@ -321,11 +321,16 @@ impl Catalog {
             let env = self.configs.get(name).and_then(|c| c.api_key_env.clone()).unwrap_or_default();
             async move {
                 if !configured {
+                    let hint = if env.is_empty() {
+                        format!("{name}: API key not configured")
+                    } else {
+                        format!("{name}: set {env} in .env")
+                    };
                     return ProviderModels {
                         name: name.clone(),
                         kind: provider.kind().into(),
                         models: vec![],
-                        error: Some(format!("{name}: set {env} in .env")),
+                        error: Some(hint),
                         configured: false,
                         details: provider.details(),
                     };
@@ -431,5 +436,59 @@ mod tests {
         assert!(text_tool_calls("Use {\"name\": \"list_dir\"} to list.", known).is_empty());
         assert!(text_tool_calls(r#"{"name": "rm_rf", "arguments": {}}"#, known).is_empty());
         assert!(text_tool_calls("```\n{\"name\": \"list_dir\"}", known).is_empty());
+    }
+
+    #[tokio::test]
+    async fn catalog_resolves_and_lists_openrouter_models_with_slashes() {
+        let settings = Settings::from_toml(
+            r#"
+            [providers.openrouter]
+            type = "openai"
+            base_url = "https://openrouter.ai/api/v1"
+            api_key = "test-or-key"
+            models = ["anthropic/claude-sonnet-4.5", "google/gemini-2.5-pro", "meta-llama/llama-3.3-70b-instruct:free"]
+
+            [providers.unconfigured_or]
+            type = "openai"
+            base_url = "https://openrouter.ai/api/v1"
+            api_key_env = "JARVIS_TEST_MISSING_OPENROUTER_KEY"
+
+            [models]
+            default = "openrouter/anthropic/claude-sonnet-4.5"
+            voice_fast = "openrouter/google/gemini-2.5-pro"
+            "#,
+        )
+        .unwrap();
+
+        let catalog = Catalog::new(&settings);
+        let (prov, model) = catalog.resolve("openrouter/anthropic/claude-sonnet-4.5").unwrap();
+        assert_eq!(prov.name(), "openrouter");
+        assert_eq!(model, "anthropic/claude-sonnet-4.5");
+
+        let (_, free_model) = catalog
+            .resolve("openrouter/meta-llama/llama-3.3-70b-instruct:free")
+            .unwrap();
+        assert_eq!(free_model, "meta-llama/llama-3.3-70b-instruct:free");
+
+        assert!(catalog.resolve("openrouter/").is_err());
+        assert!(catalog.resolve("openrouter").is_err());
+        assert!(catalog.is_configured("openrouter"));
+        assert!(!catalog.is_configured("unconfigured_or"));
+        assert!(!catalog.is_local("openrouter/anthropic/claude-sonnet-4.5"));
+
+        let listed = catalog.list_models().await;
+        let or = listed.iter().find(|p| p.name == "openrouter").unwrap();
+        assert!(or.configured);
+        assert!(or.error.is_none());
+        assert_eq!(or.models.len(), 3);
+
+        let missing = listed.iter().find(|p| p.name == "unconfigured_or").unwrap();
+        assert!(!missing.configured);
+        assert!(missing.models.is_empty());
+        assert!(missing
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("JARVIS_TEST_MISSING_OPENROUTER_KEY"));
     }
 }

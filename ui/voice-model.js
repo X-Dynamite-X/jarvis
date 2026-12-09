@@ -916,13 +916,15 @@
     const groups = [];
     const seen = new Set();
     const q = String(searchQuery || "").trim().toLowerCase();
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
 
     providers.forEach((p) => {
       if (!p.configured || p.error) return;
       if (filterProvider && filterProvider !== "all" && p.name !== filterProvider) return;
       const models = (p.models || []).filter((m) => {
-        if (!q) return true;
-        return `${p.name}/${m}`.toLowerCase().includes(q);
+        if (!tokens.length) return true;
+        const haystack = `${p.name}/${m}`.toLowerCase();
+        return tokens.every((tok) => haystack.includes(tok));
       });
       if (!models.length) return;
       const opts = models
@@ -932,11 +934,49 @@
           return `<option value="${esc(ref)}">${esc(m)}</option>`;
         })
         .join("");
-      const label = `${p.name}${p.type ? ` (${p.type})` : ""}`;
+      const label = `${p.name} (${models.length}${p.type ? ` · ${p.type}` : ""})`;
       groups.push(`<optgroup label="${esc(label)}">${opts}</optgroup>`);
     });
 
-    return { html: groups.join(""), seen };
+    return { html: groups.join(""), seen, count: seen.size };
+  }
+
+  function formatProviderStatus(p) {
+    if (!p) return "";
+    if (p.configured && !p.error) {
+      const n = (p.models || []).length;
+      return isAr() ? `${n} نموذج` : `${n} models`;
+    }
+    if (!p.configured) {
+      if (p.name === "openrouter") {
+        return isAr()
+          ? "أضف OPENROUTER_API_KEY في .env (من openrouter.ai/keys) ثم اضغط تحديث للوصول إلى 300+ نموذج"
+          : "Add OPENROUTER_API_KEY to .env (from openrouter.ai/keys), then click Refresh for 300+ models";
+      }
+      const rawErr = p.error ? `${p.error} — ` : "";
+      return isAr()
+        ? `${rawErr}أضف مفتاح API في .env ثم اضغط تحديث`
+        : `${rawErr}Set the API key in .env, then click Refresh`;
+    }
+    return String(p.error || (isAr() ? "خطأ في الاتصال بالمزود" : "Provider error"));
+  }
+
+  function pickQuickModel(p) {
+    const models = (p && p.models) || [];
+    if (!models.length) return "";
+    if (p.name === "openrouter") {
+      const preferred = [
+        "anthropic/claude-sonnet-4.5",
+        "anthropic/claude-3.5-sonnet",
+        "google/gemini-2.5-flash",
+        "google/gemini-2.5-pro",
+        "openai/gpt-4o",
+        "openai/gpt-5",
+      ];
+      const match = preferred.find((id) => models.includes(id));
+      if (match) return `${p.name}/${match}`;
+    }
+    return `${p.name}/${models[0]}`;
   }
 
   function renderAiSettingsSummary() {
@@ -977,21 +1017,77 @@
     }
   }
 
+  function populateSettingsModelSelect() {
+    const settingsSel = $("settingsModelSelect");
+    if (!settingsSel) return;
+    const provSel = $("modelProviderSelect");
+    const filter = provSel ? provSel.value : "all";
+    const searchQ = $("modelSearchInput") ? $("modelSearchInput").value : "";
+    const parsed = parseModelRef(vmState.currentModel);
+
+    if (filter && filter !== "all") {
+      const selectedProv = getProviders().find((p) => p.name === filter);
+      if (selectedProv && (!selectedProv.configured || selectedProv.error)) {
+        settingsSel.innerHTML = `<option value="" disabled selected>${esc(formatProviderStatus(selectedProv))}</option>`;
+        populateSubmodelSelect($("settingsCliSubmodel"), "", "");
+        return;
+      }
+    }
+
+    const { html, seen, count } = buildGroupedModelOptions(filter, searchQ);
+    let finalHtml = html;
+    let activeIncluded = Boolean(parsed.baseModel && seen.has(parsed.baseModel));
+
+    if (
+      !searchQ &&
+      parsed.baseModel &&
+      !seen.has(parsed.baseModel) &&
+      (filter === "all" || filter === parsed.provider)
+    ) {
+      finalHtml = `<option value="${esc(parsed.baseModel)}">${esc(parsed.baseModel)}</option>` + finalHtml;
+      activeIncluded = true;
+    }
+
+    if (!finalHtml) {
+      const noMatch = isAr() ? "لا توجد نماذج مطابقة" : "No matching models";
+      settingsSel.innerHTML = `<option value="" disabled selected>${esc(noMatch)}</option>`;
+    } else if (!activeIncluded) {
+      const prompt = isAr()
+        ? `اختر من ${count} نموذج مطابق...`
+        : `Select from ${count} matching models...`;
+      settingsSel.innerHTML = `<option value="" disabled selected>${esc(prompt)}</option>` + finalHtml;
+    } else {
+      settingsSel.innerHTML = finalHtml;
+      if (parsed.baseModel && Array.from(settingsSel.options).some((o) => o.value === parsed.baseModel)) {
+        settingsSel.value = parsed.baseModel;
+      }
+    }
+    populateSubmodelSelect($("settingsCliSubmodel"), settingsSel.value, parsed.submodel);
+  }
+
   function populateModelSelectors() {
     const providers = getProviders();
     const parsed = parseModelRef(vmState.currentModel);
 
-    // 1. Provider filter dropdown (optional, in Settings / AI Core)
+    // 1. Provider filter dropdown (in Settings / AI Core)
     const provSel = $("modelProviderSelect");
     if (provSel) {
       const prevProv = provSel.value;
       const configuredProvs = providers.filter((p) => p.configured && !p.error);
       provSel.innerHTML =
         `<option value="all">${esc(t("allProviders", "All Providers"))}</option>` +
-        configuredProvs
-          .map((p) => `<option value="${esc(p.name)}">${esc(p.name)} (${esc(p.type || "api")})</option>`)
+        providers
+          .map((p) => {
+            const ok = Boolean(p.configured && !p.error);
+            const suffix = ok
+              ? `${(p.models || []).length} · ${p.type || "api"}`
+              : p.configured
+                ? t("error", "Error")
+                : t("notLinked", "Not Linked");
+            return `<option value="${esc(p.name)}">${esc(p.name)} (${esc(suffix)})</option>`;
+          })
           .join("");
-      if (prevProv && (prevProv === "all" || configuredProvs.some((p) => p.name === prevProv))) {
+      if (prevProv && (prevProv === "all" || providers.some((p) => p.name === prevProv))) {
         provSel.value = prevProv;
       } else if (parsed.provider && configuredProvs.some((p) => p.name === parsed.provider)) {
         provSel.value = parsed.provider;
@@ -1013,27 +1109,8 @@
       populateSubmodelSelect($("cliSubmodel"), chatSel.value, parsed.submodel);
     }
 
-    // 3. Settings primary model dropdown (filtered by modelProviderSelect & modelSearchInput if present)
-    const settingsSel = $("settingsModelSelect");
-    if (settingsSel) {
-      const filter = provSel ? provSel.value : "all";
-      const searchQ = $("modelSearchInput") ? $("modelSearchInput").value : "";
-      const { html, seen } = buildGroupedModelOptions(filter, searchQ);
-      let finalHtml = html;
-      if (
-        !searchQ &&
-        parsed.baseModel &&
-        !seen.has(parsed.baseModel) &&
-        (filter === "all" || filter === parsed.provider)
-      ) {
-        finalHtml = `<option value="${esc(parsed.baseModel)}">${esc(parsed.baseModel)}</option>` + finalHtml;
-      }
-      settingsSel.innerHTML = finalHtml;
-      if (parsed.baseModel && Array.from(settingsSel.options).some((o) => o.value === parsed.baseModel)) {
-        settingsSel.value = parsed.baseModel;
-      }
-      populateSubmodelSelect($("settingsCliSubmodel"), settingsSel.value, parsed.submodel);
-    }
+    // 3. Settings primary model dropdown (filtered by modelProviderSelect & modelSearchInput)
+    populateSettingsModelSelect();
 
     // 4. Providers status list
     const sList = $("settingsProvidersList");
@@ -1041,13 +1118,14 @@
       sList.innerHTML = providers
         .map((p) => {
           const ok = Boolean(p.configured && !p.error);
-          const firstRef = ok && p.models && p.models.length ? `${p.name}/${p.models[0]}` : "";
+          const firstRef = ok ? pickQuickModel(p) : "";
           const isActive = parsed.provider === p.name;
+          const statusMsg = formatProviderStatus(p);
           return `
             <div class="row-card ${isActive ? "is-active" : ""}">
               <div class="row-main">
                 <div class="row-title">${esc(p.name)} <span class="muted">(${esc(p.type || "api")})</span></div>
-                <div class="row-sub">${esc(p.error || `${(p.models || []).length} models`)}</div>
+                <div class="row-sub ${!ok ? "warn-text" : ""}">${esc(statusMsg)}</div>
               </div>
               <div class="row-actions">
                 ${firstRef ? `<button class="hud-btn sm" type="button" data-quick-model="${esc(firstRef)}">${esc(isActive ? t("active", "Active") : t("useBtn", "Use"))}</button>` : ""}
@@ -1370,13 +1448,22 @@
 
     // Model switching: Settings provider filter + search + model + CLI submodel
     $("modelProviderSelect")?.addEventListener("change", () => {
-      populateModelSelectors();
+      populateSettingsModelSelect();
     });
+    let modelSearchTimer = null;
     $("modelSearchInput")?.addEventListener("input", () => {
-      populateModelSelectors();
+      clearTimeout(modelSearchTimer);
+      modelSearchTimer = setTimeout(() => {
+        populateSettingsModelSelect();
+      }, 60);
+    });
+    $("modelSearchInput")?.addEventListener("search", () => {
+      clearTimeout(modelSearchTimer);
+      populateSettingsModelSelect();
     });
     $("settingsModelSelect")?.addEventListener("change", () => {
       const base = $("settingsModelSelect").value;
+      if (!base) return;
       populateSubmodelSelect($("settingsCliSubmodel"), base, "");
       selectModel(base, $("settingsCliSubmodel")?.value || "");
     });

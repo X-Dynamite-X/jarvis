@@ -477,6 +477,25 @@ pub fn candidates(explicit: Option<&Path>) -> Vec<PathBuf> {
     out
 }
 
+/// Load `.env` entries from `path`, respecting already non-empty process env vars
+/// while allowing a later non-empty entry in `.env` to override an earlier empty one.
+fn load_dotenv_file(path: &Path) {
+    let Ok(iter) = dotenvy::from_path_iter(path) else {
+        return;
+    };
+    for (key, val) in iter.flatten() {
+        let existing_non_empty = std::env::var(&key)
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty());
+        if existing_non_empty {
+            continue;
+        }
+        if !val.trim().is_empty() || std::env::var_os(&key).is_none() {
+            std::env::set_var(&key, &val);
+        }
+    }
+}
+
 /// Load the first config found, with its prompts and the `.env` beside it.
 pub fn load(explicit: Option<&Path>) -> Result<Settings> {
     let tried = candidates(explicit);
@@ -487,7 +506,7 @@ pub fn load(explicit: Option<&Path>) -> Result<Settings> {
     let folder = path.parent().unwrap_or(Path::new(".")).to_path_buf();
     for env in [folder.join("..").join(".env"), PathBuf::from(".env")] {
         if env.is_file() {
-            let _ = dotenvy::from_path(&env);
+            load_dotenv_file(&env);
         }
     }
     let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
@@ -535,5 +554,49 @@ mod tests {
         assert!(s.raw.contains_key("voice"));
         assert!(s.provider_for_ref("nope/x").is_err());
         assert!(Settings::from_toml("[models]\ndefault = \"bad\"").is_err());
+    }
+
+    #[test]
+    fn dotenv_empty_then_set_overrides_empty_entry() {
+        let key = "JARVIS_TEST_DOTENV_EMPTY_THEN_SET";
+        std::env::remove_var(key);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), format!("{key}=\n{key}=sk-or-test-123\n")).unwrap();
+        load_dotenv_file(file.path());
+        assert_eq!(std::env::var(key).as_deref(), Ok("sk-or-test-123"));
+        std::env::remove_var(key);
+    }
+
+    #[test]
+    fn dotenv_set_then_empty_keeps_non_empty_entry() {
+        let key = "JARVIS_TEST_DOTENV_SET_THEN_EMPTY";
+        std::env::remove_var(key);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), format!("{key}=sk-or-keep\n{key}=\n")).unwrap();
+        load_dotenv_file(file.path());
+        assert_eq!(std::env::var(key).as_deref(), Ok("sk-or-keep"));
+        std::env::remove_var(key);
+    }
+
+    #[test]
+    fn dotenv_existing_non_empty_env_not_overridden() {
+        let key = "JARVIS_TEST_DOTENV_EXISTING_NON_EMPTY";
+        std::env::set_var(key, "from-process");
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), format!("{key}=\n{key}=from-file\n")).unwrap();
+        load_dotenv_file(file.path());
+        assert_eq!(std::env::var(key).as_deref(), Ok("from-process"));
+        std::env::remove_var(key);
+    }
+
+    #[test]
+    fn dotenv_existing_empty_env_is_populated_by_non_empty_entry() {
+        let key = "JARVIS_TEST_DOTENV_EXISTING_EMPTY";
+        std::env::set_var(key, "");
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), format!("{key}=from-file\n")).unwrap();
+        load_dotenv_file(file.path());
+        assert_eq!(std::env::var(key).as_deref(), Ok("from-file"));
+        std::env::remove_var(key);
     }
 }
