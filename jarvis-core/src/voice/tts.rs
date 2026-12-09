@@ -386,9 +386,8 @@ pub fn parse_pcm_rate(mime: &str) -> u32 {
     24_000
 }
 
-pub fn gemini_tts_prompt(speech: &Speech, language: &str, text: &str) -> String {
-    let clean = strip_audio_tags(text);
-    let delivery = match speech.persona.id.as_str() {
+pub fn persona_delivery_cue(persona_id: &str) -> &'static str {
+    match persona_id {
         "jaree2a" => "bold, confident, sultry, soft-spoken yet playfully teasing, low velvety breathy voice, warm intimate cadence, subtle affectionate pauses and alluring charm",
         "shaqiyya" => "playful, sassy, teasing, energetic and cheeky voice with spirited intonation, light playful exaggeration and quick rhythm",
         "dalou3a" => "sweet, soft, warm, charming and gently playful voice with affectionate melody and light smile",
@@ -396,7 +395,12 @@ pub fn gemini_tts_prompt(speech: &Speech, language: &str, text: &str) -> String 
         "calm" => "calm, poised, gentle, steady and reassuring voice with measured unhurried pacing",
         "jarvis" => "refined, composed, articulate, dignified and crisp voice with calm executive poise",
         _ => "natural, relaxed, genuine, warm and conversational everyday human voice",
-    };
+    }
+}
+
+pub fn gemini_tts_prompt(speech: &Speech, language: &str, text: &str) -> String {
+    let clean = strip_audio_tags(text);
+    let delivery = persona_delivery_cue(&speech.persona.id);
     let voice_trait = speech.voice.style_en.trim();
     let trait_clause = if voice_trait.is_empty() {
         String::new()
@@ -414,6 +418,263 @@ pub fn gemini_tts_prompt(speech: &Speech, language: &str, text: &str) -> String 
             speech.dialect.label, speech.persona.label
         )
     }
+}
+
+const GEMINI_LIVE_DEFAULT_MODEL: &str = "models/gemini-2.5-flash-native-audio-latest";
+const GEMINI_LIVE_FALLBACK_MODELS: &[&str] = &[
+    "models/gemini-2.5-flash-native-audio-latest",
+    "models/gemini-2.5-flash-native-audio-preview-12-2025",
+];
+
+/// Ensure a Gemini Live model name carries the required `models/` resource prefix.
+pub fn normalize_gemini_live_model(model: &str) -> String {
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        GEMINI_LIVE_DEFAULT_MODEL.to_string()
+    } else if trimmed.starts_with("models/") {
+        trimmed.to_string()
+    } else {
+        format!("models/{trimmed}")
+    }
+}
+
+/// Build the initial BidiGenerateContent `setup` frame for Gemini Live audio output.
+pub fn build_gemini_live_setup(model: &str, speech: &Speech, language: &str) -> serde_json::Value {
+    let voice_name = gemini_voice_for(&speech.voice.id, &speech.voice.gender);
+    let delivery = persona_delivery_cue(&speech.persona.id);
+    let voice_trait = speech.voice.style_en.trim();
+    let trait_clause = if voice_trait.is_empty() {
+        String::new()
+    } else {
+        format!(" with a {voice_trait} vocal timbre")
+    };
+    let lang_desc = if language == "ar" {
+        format!("authentic {} Arabic", speech.dialect.label)
+    } else {
+        speech.dialect.label.clone()
+    };
+    let instruction = format!(
+        "You are a pure text-to-speech voice reader. Speak like a real human (never robotic or news-anchor) in {lang_desc}{trait_clause}, using a {delivery} ({}). Speak ONLY the exact text sent by the user aloud word for word without adding, replying, or translating anything.",
+        speech.persona.label
+    );
+    json!({
+        "setup": {
+            "model": normalize_gemini_live_model(model),
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {
+                        "prebuiltVoiceConfig": {
+                            "voiceName": voice_name
+                        }
+                    }
+                }
+            },
+            "systemInstruction": {
+                "parts": [{"text": instruction}]
+            }
+        }
+    })
+}
+
+/// Extract base64-decoded `inlineData` audio chunks and `turnComplete` flag from a Live API frame.
+pub fn extract_live_audio_chunks(msg: &serde_json::Value) -> (Vec<(Vec<u8>, String)>, bool) {
+    let turn_complete = msg["serverContent"]["turnComplete"].as_bool().unwrap_or(false);
+    let mut chunks = vec![];
+    if let Some(parts) = msg["serverContent"]["modelTurn"]["parts"].as_array() {
+        for part in parts {
+            let Some(b64) = part["inlineData"]["data"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()) {
+                let mime = part["inlineData"]["mimeType"]
+                    .as_str()
+                    .unwrap_or("audio/pcm;rate=24000")
+                    .to_string();
+                chunks.push((bytes, mime));
+            }
+        }
+    }
+    (chunks, turn_complete)
+}
+
+fn parse_ws_json(msg: WsMsg) -> Option<serde_json::Value> {
+    match msg {
+        WsMsg::Text(t) => serde_json::from_str(&t).ok(),
+        WsMsg::Binary(b) => std::str::from_utf8(&b).ok().and_then(|s| serde_json::from_str(s).ok()),
+        _ => None,
+    }
+}
+
+fn sanitize_ws_err(err: impl std::fmt::Display, key: &str) -> String {
+    let raw = err.to_string();
+    if key.is_empty() {
+        raw
+    } else {
+        raw.replace(key, "[REDACTED]")
+    }
+}
+
+fn gemini_ws_host(settings: &Settings) -> String {
+    settings
+        .providers
+        .get("gemini")
+        .and_then(|p| p.base_url.as_deref())
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .and_then(|u| reqwest::Url::parse(u).ok().or_else(|| reqwest::Url::parse(&format!("https://{u}")).ok()))
+        .and_then(|u| u.host_str().map(String::from))
+        .unwrap_or_else(|| "generativelanguage.googleapis.com".to_string())
+}
+
+fn gemini_live_candidates(settings: &Settings) -> Vec<String> {
+    let mut candidates = vec![];
+    let configured = voice_cfg_str(settings, "gemini_live_model");
+    if !configured.trim().is_empty() {
+        candidates.push(normalize_gemini_live_model(&configured));
+    }
+    for &fallback in GEMINI_LIVE_FALLBACK_MODELS {
+        if !candidates.iter().any(|c| c == fallback) {
+            candidates.push(fallback.to_string());
+        }
+    }
+    candidates
+}
+
+async fn gemini_live_once(
+    host: &str,
+    key: &str,
+    model: &str,
+    speech: &Speech,
+    language: &str,
+    clean: &str,
+    voice_name: &str,
+) -> Result<AudioClip, TtsError> {
+    let url = format!(
+        "wss://{host}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={key}"
+    );
+    let (socket, _) = match tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async(url)).await {
+        Ok(Ok(conn)) => conn,
+        Ok(Err(tokio_tungstenite::tungstenite::Error::Http(resp))) => {
+            let status = resp.status().as_u16();
+            if status == 401 || status == 403 {
+                return Err(TtsError::Unavailable(format!("Gemini Live rejected API key ({status})")));
+            }
+            return Err(TtsError::Failed(format!("WS handshake HTTP {status}")));
+        }
+        Ok(Err(e)) => return Err(TtsError::Failed(sanitize_ws_err(e, key))),
+        Err(_) => return Err(TtsError::Failed("WS connect timeout".into())),
+    };
+
+    let (mut write, mut read) = socket.split();
+    let setup_payload = build_gemini_live_setup(model, speech, language).to_string();
+    write
+        .send(WsMsg::Text(setup_payload.into()))
+        .await
+        .map_err(|e| TtsError::Failed(sanitize_ws_err(e, key)))?;
+
+    let setup_ok = tokio::time::timeout(Duration::from_secs(15), async {
+        while let Some(frame) = read.next().await {
+            match frame {
+                Ok(WsMsg::Close(_)) => return Err(TtsError::Failed("WS closed before setupComplete".into())),
+                Ok(msg @ (WsMsg::Text(_) | WsMsg::Binary(_))) => {
+                    if let Some(val) = parse_ws_json(msg) {
+                        if let Some(err_msg) = val["error"]["message"].as_str() {
+                            return Err(TtsError::Failed(err_msg.to_string()));
+                        }
+                        if val.get("setupComplete").is_some() {
+                            return Ok(());
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => return Err(TtsError::Failed(sanitize_ws_err(e, key))),
+            }
+        }
+        Err(TtsError::Failed("WS ended before setupComplete".into()))
+    })
+    .await
+    .map_err(|_| TtsError::Failed("setupComplete timeout".into()))??;
+    let () = setup_ok;
+
+    let turn_payload = json!({
+        "clientContent": {
+            "turns": [{"role": "user", "parts": [{"text": clean}]}],
+            "turnComplete": true
+        }
+    })
+    .to_string();
+    write
+        .send(WsMsg::Text(turn_payload.into()))
+        .await
+        .map_err(|e| TtsError::Failed(sanitize_ws_err(e, key)))?;
+
+    let mut pcm_bytes: Vec<u8> = vec![];
+    let mut mime = "audio/pcm;rate=24000".to_string();
+    tokio::time::timeout(Duration::from_secs(25), async {
+        while let Some(frame) = read.next().await {
+            match frame {
+                Ok(WsMsg::Close(_)) => break,
+                Ok(msg @ (WsMsg::Text(_) | WsMsg::Binary(_))) => {
+                    if let Some(val) = parse_ws_json(msg) {
+                        if let Some(err_msg) = val["error"]["message"].as_str() {
+                            return Err(TtsError::Failed(err_msg.to_string()));
+                        }
+                        let (chunks, turn_complete) = extract_live_audio_chunks(&val);
+                        for (bytes, chunk_mime) in chunks {
+                            pcm_bytes.extend_from_slice(&bytes);
+                            if !chunk_mime.is_empty() {
+                                mime = chunk_mime;
+                            }
+                        }
+                        if turn_complete {
+                            break;
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => return Err(TtsError::Failed(sanitize_ws_err(e, key))),
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| TtsError::Failed("audio stream timeout".into()))??;
+
+    let _ = write.close().await;
+    if pcm_bytes.is_empty() {
+        return Err(TtsError::Failed("returned no audio".into()));
+    }
+    let (samples, rate) = decode_gemini_audio(&pcm_bytes, &mime)?;
+    Ok(AudioClip {
+        samples,
+        rate,
+        engine: "gemini_live".into(),
+        voice: voice_name.into(),
+    })
+}
+
+async fn gemini_live_tts(settings: &Settings, speech: &Speech, language: &str, text: &str) -> Result<AudioClip, TtsError> {
+    let key = std::env::var("GEMINI_API_KEY")
+        .ok()
+        .filter(|k| !k.trim().is_empty())
+        .ok_or_else(|| TtsError::Unavailable("GEMINI_API_KEY is not set".into()))?;
+    let clean = strip_audio_tags(text);
+    if clean.is_empty() {
+        return Err(TtsError::Failed("nothing to say".into()));
+    }
+    let host = gemini_ws_host(settings);
+    let candidates = gemini_live_candidates(settings);
+    let voice_name = gemini_voice_for(&speech.voice.id, &speech.voice.gender);
+    let mut errors: Vec<String> = vec![];
+    for model in candidates {
+        match gemini_live_once(&host, &key, &model, speech, language, &clean, voice_name).await {
+            Ok(clip) => return Ok(clip),
+            Err(e @ TtsError::Unavailable(_)) => return Err(e),
+            Err(TtsError::Failed(reason)) => errors.push(format!("{model}: {reason}")),
+        }
+    }
+    Err(TtsError::Failed(format!("Gemini Live: {}", errors.join("; "))))
 }
 
 const GEMINI_DEFAULT_TTS_MODEL: &str = "gemini-3.8-flash-tts";
@@ -793,6 +1054,9 @@ impl TtsEngine {
                 order.push(name.to_string());
             }
         }
+        if identity.tts_engine == "gemini" && !order.iter().any(|o| o == "gemini_live") {
+            order.insert(1, "gemini_live".to_string());
+        }
         order
     }
 
@@ -858,6 +1122,7 @@ impl TtsEngine {
                 said = arabize_latin(&strip_audio_tags(&said), &speech.dialect.family);
             }
             let result = match name.as_str() {
+                "gemini_live" => gemini_live_tts(&self.settings, &speech, &language, &said).await,
                 "gemini" => gemini_tts(&self.settings, &speech, &language, &said).await,
                 "edge" => {
                     let legacy = voice_cfg_str(&self.settings, if language == "ar" { "tts_voice_ar" } else { "tts_voice_en" });
@@ -971,7 +1236,82 @@ mod tests {
         .unwrap();
         let id = super::super::identity::resolve(&settings, &json!({}));
         let tts = TtsEngine::new(settings, None);
-        assert_eq!(tts.order(&id), vec!["gemini", "elevenlabs", "edge", "piper"]);
+        assert_eq!(tts.order(&id), vec!["gemini", "gemini_live", "elevenlabs", "edge", "piper"]);
+    }
+
+    #[test]
+    fn gemini_live_setup_and_parse() {
+        assert_eq!(normalize_gemini_live_model(""), GEMINI_LIVE_DEFAULT_MODEL);
+        assert_eq!(
+            normalize_gemini_live_model("  gemini-2.5-flash-native-audio-latest "),
+            "models/gemini-2.5-flash-native-audio-latest"
+        );
+        assert_eq!(
+            normalize_gemini_live_model("models/gemini-2.5-flash-native-audio-preview-12-2025"),
+            "models/gemini-2.5-flash-native-audio-preview-12-2025"
+        );
+
+        let settings = Settings::from_toml(
+            r#"
+            [models]
+            default = "ollama/qwen3:8b"
+            [voice]
+            tts_engine = "gemini_live"
+            tts_fallback = ["gemini", "elevenlabs", "edge", "piper"]
+            "#,
+        )
+        .unwrap();
+        let id = super::super::identity::resolve(
+            &settings,
+            &json!({"assistant": {"voice_mode": "custom", "dialect_ar": "jordanian", "voice_ar": "jordanian.Sulafat", "persona": "jaree2a"}}),
+        );
+        let setup = build_gemini_live_setup("gemini-2.5-flash-native-audio-latest", id.speech("ar"), "ar");
+        assert_eq!(setup["setup"]["model"], "models/gemini-2.5-flash-native-audio-latest");
+        assert_eq!(setup["setup"]["generationConfig"]["responseModalities"], json!(["AUDIO"]));
+        assert_eq!(
+            setup["setup"]["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"],
+            "Sulafat"
+        );
+        let instr = setup["setup"]["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
+        assert!(instr.contains("Jordanian") && instr.contains("Warm") && instr.contains("sultry") && instr.contains("ONLY"), "{instr}");
+
+        let pcm_raw: Vec<u8> = [120i16, -240i16].iter().flat_map(|s| s.to_le_bytes()).collect();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&pcm_raw);
+        let frame = json!({
+            "serverContent": {
+                "modelTurn": {
+                    "parts": [{
+                        "inlineData": {
+                            "mimeType": "audio/pcm;rate=24000",
+                            "data": b64
+                        }
+                    }]
+                },
+                "turnComplete": true
+            }
+        });
+        let (chunks, done) = extract_live_audio_chunks(&frame);
+        assert!(done);
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].0, pcm_raw);
+        assert_eq!(chunks[0].1, "audio/pcm;rate=24000");
+
+        let tts = TtsEngine::new(settings, None);
+        assert_eq!(tts.order(&id), vec!["gemini_live", "gemini", "elevenlabs", "edge", "piper"]);
+
+        let legacy_settings = Settings::from_toml(
+            r#"
+            [models]
+            default = "ollama/qwen3:8b"
+            [voice]
+            tts_engine = "gemini"
+            tts_fallback = ["elevenlabs", "edge"]
+            "#,
+        )
+        .unwrap();
+        let legacy_id = super::super::identity::resolve(&legacy_settings, &json!({}));
+        let legacy_tts = TtsEngine::new(legacy_settings, None);
+        assert_eq!(legacy_tts.order(&legacy_id), vec!["gemini", "gemini_live", "elevenlabs", "edge"]);
     }
 
     #[test]

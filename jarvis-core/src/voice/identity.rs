@@ -383,7 +383,7 @@ fn or(a: String, b: &str) -> String {
 }
 
 /// The engines Jarvis (Rust) can speak with; others in a saved profile fall back to edge.
-pub const RUST_ENGINES: &[&str] = &["gemini", "elevenlabs", "edge", "piper"];
+pub const RUST_ENGINES: &[&str] = &["gemini_live", "gemini", "elevenlabs", "edge", "piper"];
 
 pub fn resolve(settings: &Settings, profile: &Value) -> Identity {
     let primary = or(pick(profile, "user", "display_name"), &pick(profile, "user", "name"));

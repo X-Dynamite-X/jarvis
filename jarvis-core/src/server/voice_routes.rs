@@ -45,6 +45,15 @@ pub fn profile_payload(s: &AppState) -> Value {
         .map(|t| t.keys().cloned().collect()).unwrap_or_default();
     let has_gemini_key = std::env::var("GEMINI_API_KEY").ok().is_some_and(|k| !k.trim().is_empty());
     let has_eleven_key = std::env::var("ELEVENLABS_API_KEY").ok().is_some_and(|k| !k.trim().is_empty());
+    let gemini_live_model = settings
+        .raw
+        .get("voice")
+        .and_then(|v| v.get("gemini_live_model"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .unwrap_or("gemini-2.5-flash-native-audio-latest")
+        .to_string();
     let gemini_model = settings
         .raw
         .get("voice")
@@ -86,6 +95,7 @@ pub fn profile_payload(s: &AppState) -> Value {
         "voice_modes": ["jarvis", "custom"],
         "tts_engines": RUST_ENGINES,
         "voice_fx_modes": ["off"],
+        "gemini_live": {"configured": has_gemini_key, "model": gemini_live_model},
         "gemini_tts": {"configured": has_gemini_key, "model": gemini_model},
         "elevenlabs_configured": has_eleven_key,
         "kokoro": {"installed": false, "model": ""},

@@ -95,8 +95,9 @@ voice_ar = "msa.f1"          # <dialect>.f1 / f2 / f3 (female) · <dialect>.m1 (
 voice_en = "en-GB.m1"
 persona = "dalou3a"          # "" = follow the voice · jarvis · calm · natural · cheerful · dalou3a · shaqiyya · jaree2a
 
-tts_engine = "gemini"        # gemini (human AR dialects + EN) | elevenlabs (human) | edge (free) | piper (offline)
-tts_fallback = ["elevenlabs", "edge", "piper"] # used when the primary engine is unavailable
+tts_engine = "gemini_live"   # gemini_live (human WS) | gemini (human AR dialects + EN) | elevenlabs (human) | edge (free) | piper (offline)
+tts_fallback = ["gemini", "elevenlabs", "edge", "piper"] # used when the primary engine is unavailable
+gemini_live_model = "gemini-2.5-flash-native-audio-latest"
 gemini_tts_model = "gemini-3.8-flash-tts"
 voice_fx = "off"             # off | jarvis (cinematic holographic AI baritone studio polish)
 tts_chunk_chars = 180
