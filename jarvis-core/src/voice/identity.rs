@@ -21,7 +21,122 @@ pub struct VoiceOption {
     pub label: String,
     pub edge_voice: String,
     pub persona_default: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub style_en: String,
+    #[serde(default)]
+    pub style_ar: String,
 }
+
+#[derive(Debug, Clone, Copy)]
+pub struct GeminiVoiceSpec {
+    pub name: &'static str,
+    pub gender: &'static str,
+    pub style_en: &'static str,
+    pub style_ar: &'static str,
+}
+
+pub const GEMINI_VOICES: &[GeminiVoiceSpec] = &[
+    // Female (14) — ordered starting with warm, soft, smooth & expressive voices
+    GeminiVoiceSpec { name: "Sulafat", gender: "female", style_en: "Warm", style_ar: "دافئ وحنون" },
+    GeminiVoiceSpec { name: "Achernar", gender: "female", style_en: "Soft", style_ar: "ناعم ولطيف" },
+    GeminiVoiceSpec { name: "Despina", gender: "female", style_en: "Smooth", style_ar: "سلس وجذاب" },
+    GeminiVoiceSpec { name: "Vindemiatrix", gender: "female", style_en: "Gentle", style_ar: "رقيق وهادئ" },
+    GeminiVoiceSpec { name: "Aoede", gender: "female", style_en: "Breezy", style_ar: "طبيعي وعفوي" },
+    GeminiVoiceSpec { name: "Leda", gender: "female", style_en: "Youthful", style_ar: "شاب وحيوي" },
+    GeminiVoiceSpec { name: "Callirrhoe", gender: "female", style_en: "Easy-going", style_ar: "مريح وعفوي" },
+    GeminiVoiceSpec { name: "Laomedeia", gender: "female", style_en: "Upbeat", style_ar: "مرح ونشيط" },
+    GeminiVoiceSpec { name: "Zephyr", gender: "female", style_en: "Bright", style_ar: "مشرق وواضح" },
+    GeminiVoiceSpec { name: "Kore", gender: "female", style_en: "Firm", style_ar: "واثق وواضح" },
+    GeminiVoiceSpec { name: "Autonoe", gender: "female", style_en: "Bright", style_ar: "متألق" },
+    GeminiVoiceSpec { name: "Erinome", gender: "female", style_en: "Clear", style_ar: "صافٍ وواضح" },
+    GeminiVoiceSpec { name: "Gacrux", gender: "female", style_en: "Mature", style_ar: "ناضج ورزين" },
+    GeminiVoiceSpec { name: "Pulcherrima", gender: "female", style_en: "Forward", style_ar: "جريء وحيوي" },
+    // Male (16)
+    GeminiVoiceSpec { name: "Enceladus", gender: "male", style_en: "Breathy", style_ar: "هامس ودافئ" },
+    GeminiVoiceSpec { name: "Algieba", gender: "male", style_en: "Smooth", style_ar: "سلس وهادئ" },
+    GeminiVoiceSpec { name: "Puck", gender: "male", style_en: "Upbeat", style_ar: "مرح ونشيط" },
+    GeminiVoiceSpec { name: "Charon", gender: "male", style_en: "Informative", style_ar: "متزن وواضح" },
+    GeminiVoiceSpec { name: "Fenrir", gender: "male", style_en: "Excitable", style_ar: "متحمس وقوي" },
+    GeminiVoiceSpec { name: "Orus", gender: "male", style_en: "Firm", style_ar: "ثابت وواثق" },
+    GeminiVoiceSpec { name: "Iapetus", gender: "male", style_en: "Clear", style_ar: "صافٍ وواضح" },
+    GeminiVoiceSpec { name: "Umbriel", gender: "male", style_en: "Easy-going", style_ar: "مريح وهادئ" },
+    GeminiVoiceSpec { name: "Algenib", gender: "male", style_en: "Gravelly", style_ar: "عميق ورخيم" },
+    GeminiVoiceSpec { name: "Rasalgethi", gender: "male", style_en: "Informative", style_ar: "رزين وهادئ" },
+    GeminiVoiceSpec { name: "Alnilam", gender: "male", style_en: "Firm", style_ar: "قوي وحازم" },
+    GeminiVoiceSpec { name: "Schedar", gender: "male", style_en: "Even", style_ar: "متوازن" },
+    GeminiVoiceSpec { name: "Achird", gender: "male", style_en: "Friendly", style_ar: "ودود ودافئ" },
+    GeminiVoiceSpec { name: "Zubenelgenubi", gender: "male", style_en: "Casual", style_ar: "عفوي وبسيط" },
+    GeminiVoiceSpec { name: "Sadachbia", gender: "male", style_en: "Lively", style_ar: "حيوي ونشيط" },
+    GeminiVoiceSpec { name: "Sadaltager", gender: "male", style_en: "Knowledgeable", style_ar: "مثقف وهادئ" },
+];
+
+#[derive(Debug, Clone, Copy)]
+pub struct EdgeVoiceSpec {
+    pub short_name: &'static str,
+    pub gender: &'static str,
+    pub region_en: &'static str,
+    pub region_ar: &'static str,
+}
+
+pub const EDGE_AR_VOICES: &[EdgeVoiceSpec] = &[
+    // Female (16)
+    EdgeVoiceSpec { short_name: "ar-JO-SanaNeural", gender: "female", region_en: "Jordan", region_ar: "الأردن" },
+    EdgeVoiceSpec { short_name: "ar-LB-LaylaNeural", gender: "female", region_en: "Lebanon", region_ar: "لبنان" },
+    EdgeVoiceSpec { short_name: "ar-SY-AmanyNeural", gender: "female", region_en: "Syria", region_ar: "سوريا" },
+    EdgeVoiceSpec { short_name: "ar-EG-SalmaNeural", gender: "female", region_en: "Egypt", region_ar: "مصر" },
+    EdgeVoiceSpec { short_name: "ar-SA-ZariyahNeural", gender: "female", region_en: "Saudi", region_ar: "السعودية" },
+    EdgeVoiceSpec { short_name: "ar-AE-FatimaNeural", gender: "female", region_en: "UAE", region_ar: "الإمارات" },
+    EdgeVoiceSpec { short_name: "ar-QA-AmalNeural", gender: "female", region_en: "Qatar", region_ar: "قطر" },
+    EdgeVoiceSpec { short_name: "ar-KW-NouraNeural", gender: "female", region_en: "Kuwait", region_ar: "الكويت" },
+    EdgeVoiceSpec { short_name: "ar-BH-LailaNeural", gender: "female", region_en: "Bahrain", region_ar: "البحرين" },
+    EdgeVoiceSpec { short_name: "ar-OM-AyshaNeural", gender: "female", region_en: "Oman", region_ar: "عُمان" },
+    EdgeVoiceSpec { short_name: "ar-IQ-RanaNeural", gender: "female", region_en: "Iraq", region_ar: "العراق" },
+    EdgeVoiceSpec { short_name: "ar-YE-MaryamNeural", gender: "female", region_en: "Yemen", region_ar: "اليمن" },
+    EdgeVoiceSpec { short_name: "ar-TN-ReemNeural", gender: "female", region_en: "Tunisia", region_ar: "تونس" },
+    EdgeVoiceSpec { short_name: "ar-DZ-AminaNeural", gender: "female", region_en: "Algeria", region_ar: "الجزائر" },
+    EdgeVoiceSpec { short_name: "ar-MA-MounaNeural", gender: "female", region_en: "Morocco", region_ar: "المغرب" },
+    EdgeVoiceSpec { short_name: "ar-LY-ImanNeural", gender: "female", region_en: "Libya", region_ar: "ليبيا" },
+    // Male (16)
+    EdgeVoiceSpec { short_name: "ar-JO-TaimNeural", gender: "male", region_en: "Jordan", region_ar: "الأردن" },
+    EdgeVoiceSpec { short_name: "ar-LB-RamiNeural", gender: "male", region_en: "Lebanon", region_ar: "لبنان" },
+    EdgeVoiceSpec { short_name: "ar-SY-LaithNeural", gender: "male", region_en: "Syria", region_ar: "سوريا" },
+    EdgeVoiceSpec { short_name: "ar-EG-ShakirNeural", gender: "male", region_en: "Egypt", region_ar: "مصر" },
+    EdgeVoiceSpec { short_name: "ar-SA-HamedNeural", gender: "male", region_en: "Saudi", region_ar: "السعودية" },
+    EdgeVoiceSpec { short_name: "ar-AE-HamdanNeural", gender: "male", region_en: "UAE", region_ar: "الإمارات" },
+    EdgeVoiceSpec { short_name: "ar-QA-MoazNeural", gender: "male", region_en: "Qatar", region_ar: "قطر" },
+    EdgeVoiceSpec { short_name: "ar-KW-FahedNeural", gender: "male", region_en: "Kuwait", region_ar: "الكويت" },
+    EdgeVoiceSpec { short_name: "ar-BH-AliNeural", gender: "male", region_en: "Bahrain", region_ar: "البحرين" },
+    EdgeVoiceSpec { short_name: "ar-OM-AbdullahNeural", gender: "male", region_en: "Oman", region_ar: "عُمان" },
+    EdgeVoiceSpec { short_name: "ar-IQ-BasselNeural", gender: "male", region_en: "Iraq", region_ar: "العراق" },
+    EdgeVoiceSpec { short_name: "ar-YE-SalehNeural", gender: "male", region_en: "Yemen", region_ar: "اليمن" },
+    EdgeVoiceSpec { short_name: "ar-TN-HediNeural", gender: "male", region_en: "Tunisia", region_ar: "تونس" },
+    EdgeVoiceSpec { short_name: "ar-DZ-IsmaelNeural", gender: "male", region_en: "Algeria", region_ar: "الجزائر" },
+    EdgeVoiceSpec { short_name: "ar-MA-JamalNeural", gender: "male", region_en: "Morocco", region_ar: "المغرب" },
+    EdgeVoiceSpec { short_name: "ar-LY-OmarNeural", gender: "male", region_en: "Libya", region_ar: "ليبيا" },
+];
+
+pub const EDGE_EN_VOICES: &[EdgeVoiceSpec] = &[
+    // Female (8)
+    EdgeVoiceSpec { short_name: "en-US-AvaNeural", gender: "female", region_en: "US", region_ar: "أمريكي" },
+    EdgeVoiceSpec { short_name: "en-US-JennyNeural", gender: "female", region_en: "US", region_ar: "أمريكي" },
+    EdgeVoiceSpec { short_name: "en-US-AriaNeural", gender: "female", region_en: "US", region_ar: "أمريكي" },
+    EdgeVoiceSpec { short_name: "en-US-EmmaNeural", gender: "female", region_en: "US", region_ar: "أمريكي" },
+    EdgeVoiceSpec { short_name: "en-US-MichelleNeural", gender: "female", region_en: "US", region_ar: "أمريكي" },
+    EdgeVoiceSpec { short_name: "en-GB-SoniaNeural", gender: "female", region_en: "UK", region_ar: "بريطاني" },
+    EdgeVoiceSpec { short_name: "en-GB-LibbyNeural", gender: "female", region_en: "UK", region_ar: "بريطاني" },
+    EdgeVoiceSpec { short_name: "en-GB-MaisieNeural", gender: "female", region_en: "UK", region_ar: "بريطاني" },
+    // Male (8)
+    EdgeVoiceSpec { short_name: "en-US-AndrewNeural", gender: "male", region_en: "US", region_ar: "أمريكي" },
+    EdgeVoiceSpec { short_name: "en-US-GuyNeural", gender: "male", region_en: "US", region_ar: "أمريكي" },
+    EdgeVoiceSpec { short_name: "en-US-ChristopherNeural", gender: "male", region_en: "US", region_ar: "أمريكي" },
+    EdgeVoiceSpec { short_name: "en-US-BrianNeural", gender: "male", region_en: "US", region_ar: "أمريكي" },
+    EdgeVoiceSpec { short_name: "en-US-EricNeural", gender: "male", region_en: "US", region_ar: "أمريكي" },
+    EdgeVoiceSpec { short_name: "en-GB-RyanNeural", gender: "male", region_en: "UK", region_ar: "بريطاني" },
+    EdgeVoiceSpec { short_name: "en-GB-ThomasNeural", gender: "male", region_en: "UK", region_ar: "بريطاني" },
+    EdgeVoiceSpec { short_name: "en-AU-WilliamNeural", gender: "male", region_en: "AU", region_ar: "أسترالي" },
+];
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Dialect {
@@ -61,6 +176,9 @@ pub struct Persona {
     pub voice_settings: BTreeMap<String, f64>,
     #[serde(default = "one")]
     pub max_tags: u32,
+    /// Some character concepts are intentionally tied to an adult female voice.
+    #[serde(default)]
+    pub female_voice_only: bool,
 }
 
 fn one() -> u32 {
@@ -80,8 +198,67 @@ struct PersonaFile {
     aliases: BTreeMap<String, String>,
 }
 
-static DIALECTS: LazyLock<DialectFile> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../data/dialects.json")).expect("dialects.json"));
+static DIALECTS: LazyLock<DialectFile> = LazyLock::new(|| {
+    let mut file: DialectFile = serde_json::from_str(include_str!("../../data/dialects.json")).expect("dialects.json");
+    for d in file.dialects.values_mut() {
+        let default_f_edge = d
+            .voices
+            .iter()
+            .find(|v| v.gender == "female")
+            .or_else(|| d.voices.first())
+            .map(|v| v.edge_voice.clone())
+            .unwrap_or_default();
+        let default_m_edge = d
+            .voices
+            .iter()
+            .find(|v| v.gender == "male")
+            .or_else(|| d.voices.first())
+            .map(|v| v.edge_voice.clone())
+            .unwrap_or_default();
+        for gv in GEMINI_VOICES {
+            d.voices.push(VoiceOption {
+                id: format!("{}.{}", d.id, gv.name),
+                gender: gv.gender.into(),
+                label: format!("{} ({})", gv.name, gv.style_en),
+                edge_voice: if gv.gender == "male" {
+                    default_m_edge.clone()
+                } else {
+                    default_f_edge.clone()
+                },
+                persona_default: if gv.gender == "male" {
+                    "natural".into()
+                } else {
+                    "dalou3a".into()
+                },
+                source: "gemini".into(),
+                style_en: gv.style_en.into(),
+                style_ar: gv.style_ar.into(),
+            });
+        }
+        let edge_pool = if d.language == "ar" {
+            EDGE_AR_VOICES
+        } else {
+            EDGE_EN_VOICES
+        };
+        for ev in edge_pool {
+            d.voices.push(VoiceOption {
+                id: format!("{}.edge_{}", d.id, ev.short_name),
+                gender: ev.gender.into(),
+                label: format!("{} ({})", ev.short_name, ev.region_en),
+                edge_voice: ev.short_name.into(),
+                persona_default: if ev.gender == "male" {
+                    "natural".into()
+                } else {
+                    "dalou3a".into()
+                },
+                source: "edge".into(),
+                style_en: ev.region_en.into(),
+                style_ar: ev.region_ar.into(),
+            });
+        }
+    }
+    file
+});
 static PERSONAS: LazyLock<PersonaFile> =
     LazyLock::new(|| serde_json::from_str(include_str!("../../data/personas.json")).expect("personas.json"));
 
@@ -141,6 +318,13 @@ fn speech(dialect_id: &str, voice_id: &str, persona_id: &str, language: &str) ->
     }
     let voice = dialect.voice(voice_id);
     let persona = get_persona(if persona_id.is_empty() { &voice.persona_default } else { persona_id }, &voice.persona_default);
+    // Never apply a female-only character to a non-female synthesized voice. This
+    // guards old profiles and callers that bypass the settings UI.
+    let persona = if persona.female_voice_only && voice.gender != "female" {
+        get_persona("natural", "natural")
+    } else {
+        persona
+    };
     Speech { dialect, voice, persona }
 }
 
@@ -352,5 +536,60 @@ mod tests {
         assert!(p.contains("JORDANIAN") && p.contains("The user is a woman"), "{p}");
         let locked = resolve(&Settings::default(), &json!({"assistant": {"voice_mode": "jarvis"}}));
         assert_eq!(locked.ar.voice.id, "msa.m1");
+    }
+
+    #[test]
+    fn female_only_persona_is_not_applied_to_a_male_voice() {
+        let profile = json!({
+            "assistant": {
+                "voice_mode": "custom",
+                "dialect_ar": "jordanian",
+                "voice_ar": "jordanian.m1",
+                "persona": "jaree2a"
+            }
+        });
+        let id = resolve(&Settings::default(), &profile);
+        assert_eq!(id.ar.voice.gender, "male");
+        assert_eq!(id.ar.persona.id, "natural");
+
+        let female_profile = json!({
+            "assistant": {
+                "voice_mode": "custom",
+                "dialect_ar": "jordanian",
+                "voice_ar": "jordanian.f1",
+                "persona": "jaree2a"
+            }
+        });
+        assert_eq!(resolve(&Settings::default(), &female_profile).ar.persona.id, "jaree2a");
+    }
+
+    #[test]
+    fn full_gemini_and_edge_voice_catalogs_present_across_dialects() {
+        for d in dialects().values() {
+            let gem: Vec<_> = d.voices.iter().filter(|v| v.source == "gemini").collect();
+            assert_eq!(gem.len(), 30, "dialect {}", d.id);
+            assert_eq!(gem.iter().filter(|v| v.gender == "female").count(), 14);
+            assert_eq!(gem.iter().filter(|v| v.gender == "male").count(), 16);
+
+            let edge: Vec<_> = d.voices.iter().filter(|v| v.source == "edge").collect();
+            if d.language == "ar" {
+                assert_eq!(edge.len(), 32, "ar dialect {}", d.id);
+                assert_eq!(edge.iter().filter(|v| v.gender == "female").count(), 16);
+                assert_eq!(edge.iter().filter(|v| v.gender == "male").count(), 16);
+            } else {
+                assert_eq!(edge.len(), 16, "en dialect {}", d.id);
+                assert_eq!(edge.iter().filter(|v| v.gender == "female").count(), 8);
+                assert_eq!(edge.iter().filter(|v| v.gender == "male").count(), 8);
+            }
+        }
+        let s = find_voice("jordanian.Sulafat").unwrap();
+        assert_eq!(s.gender, "female");
+        assert_eq!(s.edge_voice, "ar-JO-SanaNeural");
+        let e = find_voice("en-US.Enceladus").unwrap();
+        assert_eq!(e.gender, "male");
+        assert_eq!(e.edge_voice, "en-US-AndrewNeural");
+        let edge_lb = find_voice("syrian.edge_ar-LB-LaylaNeural").unwrap();
+        assert_eq!(edge_lb.edge_voice, "ar-LB-LaylaNeural");
+        assert_eq!(edge_lb.gender, "female");
     }
 }

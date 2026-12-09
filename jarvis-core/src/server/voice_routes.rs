@@ -96,6 +96,9 @@ pub fn profile_payload(s: &AppState) -> Value {
                 "id": v.id,
                 "label": v.label,
                 "gender": v.gender,
+                "source": v.source,
+                "style_en": v.style_en,
+                "style_ar": v.style_ar,
                 "edge_voice": v.edge_voice,
                 "gemini_voice": crate::voice::tts::gemini_voice_for(&v.id, &v.gender),
                 "elevenlabs_custom": eleven.contains(&v.id),
@@ -104,7 +107,10 @@ pub fn profile_payload(s: &AppState) -> Value {
                 "audar": false,
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "personas": personas().values().map(|p| json!({"id": p.id, "label": p.label, "label_native": p.label_native})).collect::<Vec<_>>(),
+        "personas": personas().values().map(|p| json!({
+            "id": p.id, "label": p.label, "label_native": p.label_native,
+            "female_voice_only": p.female_voice_only,
+        })).collect::<Vec<_>>(),
     })
 }
 
@@ -361,14 +367,57 @@ struct TestRequest {
     persona: Option<String>,
 }
 
-fn dialect_test_phrase(dialect_id: &str, assistant_name: &str, dialect_native: &str) -> String {
-    match dialect_id {
-        "syrian" => format!("أهلين، أنا {assistant_name}. هيك صوتي بالشامي، شو حابب نعمل هلأ؟"),
-        "lebanese" => format!("أهلين، أنا {assistant_name}. هيك صوتي باللبناني، كيف بقدر ساعدك هلّق؟"),
-        "jordanian" => format!("أهلين، أنا {assistant_name}. هيك صوتي بالأردني، شو بدك نعمل هسّا؟"),
-        "egyptian" => format!("أهلاً بيك، أنا {assistant_name}. ده صوتي بالمصري، تحب نبدأ بإيه دلوقتي؟"),
-        "saudi" => format!("يا هلا، أنا {assistant_name}. هذا صوتي بالنجدي، وش ودك نسوّي الحين؟"),
+fn dialect_test_phrase(dialect_id: &str, persona_id: &str, assistant_name: &str, dialect_native: &str) -> String {
+    match (dialect_id, persona_id) {
+        ("syrian", "jaree2a") => format!("أهلين يا عمري، أنا {assistant_name}... قرّب شوي، هيك صوتي بالشامي لمّا كون جريئة ودافية بنفس الوقت، شو جاي على بالك هلأ؟"),
+        ("lebanese", "jaree2a") => format!("أهلين حبيبي، أنا {assistant_name}... هيك صوتي باللبناني، جريئة وناعمة وما بخاف قول شو ببالي."),
+        ("jordanian", "jaree2a") => format!("أهلين يا روحي، أنا {assistant_name}... هيك صوتي بالأردني، دافية وجريئة بس لإلك، شو حابب نعمل هسّا؟"),
+        ("egyptian", "jaree2a") => format!("أهلاً يا قمر، أنا {assistant_name}... ده صوتي بالمصري، جريئة وناعمة على الآخر عشانك."),
+        ("saudi", "jaree2a") => format!("يا هلا يا قلبي، أنا {assistant_name}... كذا صوتي بالنجدي، دافية وجريئة لما أسولف معك الحين."),
+        (_, "jaree2a") => format!("أهلاً بك، أنا {assistant_name}... هذا صوتي الدافئ والجريء باللهجة {dialect_native}."),
+
+        ("syrian", "shaqiyya") => format!("أهلين! أنا {assistant_name}، وهيك صوتي بالشامي لمّا كون شقية ومشاكسة، لا تعمل حالك بريء هلأ!"),
+        ("lebanese", "shaqiyya") => format!("ولووو، أنا {assistant_name}! هيك صوتي باللبناني، شقية ولساني طويل شوي، شو ناوي تعمل هلّق؟"),
+        ("jordanian", "shaqiyya") => format!("أهلين! أنا {assistant_name}، وهيك صوتي بالأردني لمّا كون شقية، بتراهن نخلص شغلنا بسرعة هسّا؟"),
+        ("egyptian", "shaqiyya") => format!("إيه يا سيدي، أنا {assistant_name}! ده صوتي بالمصري، شقية ولساني فالت شوية بس دمي خفيف!"),
+        ("saudi", "shaqiyya") => format!("هلا والله! أنا {assistant_name}، كذا صوتي بالنجدي وأنا شقية، لا تتأخر عليّ الحين!"),
+        (_, "shaqiyya") => format!("أهلاً! أنا {assistant_name}، وهذا صوتي باللهجة {dialect_native} بأسلوب شقي ومشاكس."),
+
+        ("syrian", "dalou3a") => format!("أهلين يا قلبي، أنا {assistant_name}. هيك صوتي بالشامي الناعم، شو حابب نعمل هلأ؟"),
+        ("lebanese", "dalou3a") => format!("أهلين حبيبي، أنا {assistant_name}. هيك صوتي باللبناني، كيف بقدر دلّلك وساعدك هلّق؟"),
+        ("jordanian", "dalou3a") => format!("أهلين يا عمري، أنا {assistant_name}. هيك صوتي بالأردني، شو بدك نعمل هسّا؟"),
+        ("egyptian", "dalou3a") => format!("أهلاً يا قمر، أنا {assistant_name}. ده صوتي بالمصري، تحب نبدأ بإيه دلوقتي؟"),
+        ("saudi", "dalou3a") => format!("يا هلا يا قلبي، أنا {assistant_name}. هذا صوتي بالنجدي، وش ودك نسوّي الحين؟"),
+        (_, "dalou3a") => format!("أهلاً عزيزي، أنا {assistant_name}. هذا صوتي اللطيف باللهجة {dialect_native}."),
+
+        ("syrian", "cheerful") => format!("أهلين وسهلين! أنا {assistant_name}، ومتحمسة كتير نشتغل سوا اليوم بالشامي!"),
+        ("lebanese", "cheerful") => format!("يا مية هلا! أنا {assistant_name}، كتير مبسوطة نبلّش سوا باللبناني!"),
+        ("jordanian", "cheerful") => format!("هلا والله! أنا {assistant_name}، متحمسة ننجز أشياء رهيبة مع بعض هسّا!"),
+        ("egyptian", "cheerful") => format!("أهلاً أهلاً! أنا {assistant_name}، يوم جميل وإن شاء الله نعمل شغل جامد دلوقتي!"),
+        ("saudi", "cheerful") => format!("يا هلا والله! أنا {assistant_name}، متحمسة نبدأ الحين وننجز كل شي بأفضل شكل!"),
+        (_, "cheerful") => format!("أهلاً بك! أنا {assistant_name}، سعيدة ومتحمسة جداً للعمل معك باللهجة {dialect_native}!"),
+
+        (_, "calm") => format!("مرحباً، أنا {assistant_name}. هذا صوتي الهادئ والمهني باللهجة {dialect_native}، تحت أمرك في أي وقت."),
+        (_, "jarvis") => format!("مرحباً سيدي، أنا {assistant_name}. الأنظمة جاهزة، وهذا صوتي الرسمي باللهجة {dialect_native}."),
+
+        ("syrian", _) => format!("أهلين، أنا {assistant_name}. هيك صوتي بالشامي، شو حابب نعمل هلأ؟"),
+        ("lebanese", _) => format!("أهلين، أنا {assistant_name}. هيك صوتي باللبناني، كيف بقدر ساعدك هلّق؟"),
+        ("jordanian", _) => format!("أهلين، أنا {assistant_name}. هيك صوتي بالأردني، شو بدك نعمل هسّا؟"),
+        ("egyptian", _) => format!("أهلاً بيك، أنا {assistant_name}. ده صوتي بالمصري، تحب نبدأ بإيه دلوقتي؟"),
+        ("saudi", _) => format!("يا هلا، أنا {assistant_name}. هذا صوتي بالنجدي، وش ودك نسوّي الحين؟"),
         _ => format!("مرحباً، أنا {assistant_name}. هذا صوتي باللهجة {dialect_native}."),
+    }
+}
+
+fn english_test_phrase(persona_id: &str, assistant_name: &str, dialect_label: &str) -> String {
+    match persona_id {
+        "jaree2a" => format!("Hey there, I'm {assistant_name}... come closer, this is my bold, warm, and alluring {dialect_label} voice. What are we getting into?"),
+        "shaqiyya" => format!("Oh look who's testing my voice! I'm {assistant_name}, and yes, I sound this playful in {dialect_label}."),
+        "dalou3a" => format!("Hey sweetie, I'm {assistant_name}. Here's my warm, charming {dialect_label} voice — what can I do for you?"),
+        "cheerful" => format!("Hi there! I'm {assistant_name}, super excited to help you out with my {dialect_label} voice!"),
+        "calm" => format!("Hello, I'm {assistant_name}. This is my calm, composed {dialect_label} voice, ready whenever you are."),
+        "jarvis" => format!("Good day, sir. I am {assistant_name}. Systems are nominal, speaking in {dialect_label}."),
+        _ => format!("Hello, I'm {assistant_name}. This is my {dialect_label} voice."),
     }
 }
 
@@ -413,9 +462,9 @@ async fn test(State(s): Shared, Json(req): Json<TestRequest>) -> Response {
     let speech = id.speech(lang);
     let text = if req.text.trim().is_empty() {
         if lang == "ar" {
-            dialect_test_phrase(&speech.dialect.id, &id.assistant_name, &speech.dialect.label_native)
+            dialect_test_phrase(&speech.dialect.id, &speech.persona.id, &id.assistant_name, &speech.dialect.label_native)
         } else {
-            format!("Hello, I'm {}. This is my {} voice.", id.assistant_name, speech.dialect.label)
+            english_test_phrase(&speech.persona.id, &id.assistant_name, &speech.dialect.label)
         }
     } else {
         req.text.trim().to_string()

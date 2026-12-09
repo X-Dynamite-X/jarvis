@@ -322,17 +322,16 @@
   }
 
   function formatVoiceOptionLabel(v, engine) {
-    const g = genderLabel(v.gender);
+    const trait = isAr() ? (v.style_ar || v.style_en || "") : (v.style_en || v.style_ar || "");
     if (engine === "gemini") {
       const voiceName = v.gemini_voice || v.label || v.id;
-      const parts = [g, "Gemini"].filter(Boolean);
-      return `${v.id} — ${voiceName} (${parts.join(" · ")})`;
+      return trait ? `${voiceName} — ${trait}` : voiceName;
     }
     if (engine === "edge") {
       const edgeName = v.edge_voice || v.label || v.id;
-      const parts = [g, "Edge"].filter(Boolean);
-      return `${v.id} — ${edgeName} (${parts.join(" · ")})`;
+      return trait ? `${edgeName} — ${trait}` : edgeName;
     }
+    const g = genderLabel(v.gender);
     if (engine === "elevenlabs") {
       const tag = v.elevenlabs_custom
         ? isAr()
@@ -352,23 +351,71 @@
     return g ? `${v.id} (${g})` : v.id;
   }
 
+  function filterVoicesForEngine(voices, engine) {
+    let list;
+    if (engine === "gemini") {
+      list = voices.filter((v) => v.source === "gemini");
+    } else if (engine === "edge") {
+      list = voices.filter((v) => v.source === "edge");
+    } else if (engine === "elevenlabs" || engine === "piper") {
+      list = voices.filter((v) => !v.source);
+    } else {
+      list = voices;
+    }
+    return list.length ? list : voices;
+  }
+
   function populateVoicesForDialect(lang, dialectId, preferredVoiceId) {
     const voiceSel = $(lang === "ar" ? "profVoiceAr" : "profVoiceEn");
     if (!voiceSel) return;
     const dialects = getDialectsByLang(lang);
     const dialect = dialects.find((d) => d.id === dialectId) || dialects[0];
-    const voices = (dialect && dialect.voices) || [];
+    const allVoices = (dialect && dialect.voices) || [];
     const engine = activeTtsEngine();
+    const filtered = filterVoicesForEngine(allVoices, engine);
     const keepCurrent = preferredVoiceId || voiceSel.value || "";
 
-    voiceSel.innerHTML = voices
-      .map((v) => `<option value="${esc(v.id)}">${esc(formatVoiceOptionLabel(v, engine))}</option>`)
-      .join("");
+    const females = filtered.filter((v) => v.gender === "female");
+    const males = filtered.filter((v) => v.gender === "male");
+    const others = filtered.filter((v) => v.gender !== "female" && v.gender !== "male");
+    const renderOpts = (list) =>
+      list.map((v) => `<option value="${esc(v.id)}">${esc(formatVoiceOptionLabel(v, engine))}</option>`).join("");
 
-    if (keepCurrent && voices.some((v) => v.id === keepCurrent)) {
+    const groups = [];
+    if (females.length) {
+      const label = isAr()
+        ? `أصوات نسائية (${females.length})`
+        : `Female Voices (${females.length})`;
+      groups.push(`<optgroup label="${esc(label)}">${renderOpts(females)}</optgroup>`);
+    }
+    if (males.length) {
+      const label = isAr()
+        ? `أصوات رجالية (${males.length})`
+        : `Male Voices (${males.length})`;
+      groups.push(`<optgroup label="${esc(label)}">${renderOpts(males)}</optgroup>`);
+    }
+    if (others.length) {
+      groups.push(renderOpts(others));
+    }
+    voiceSel.innerHTML = groups.join("");
+
+    if (keepCurrent && filtered.some((v) => v.id === keepCurrent)) {
       voiceSel.value = keepCurrent;
-    } else if (voices.length) {
-      voiceSel.value = voices[0].id;
+      return;
+    }
+    const orig = keepCurrent ? allVoices.find((v) => v.id === keepCurrent) : null;
+    if (orig) {
+      const mapped =
+        (engine === "gemini" && filtered.find((v) => v.gemini_voice === orig.gemini_voice)) ||
+        (engine === "edge" && filtered.find((v) => v.edge_voice === orig.edge_voice)) ||
+        filtered.find((v) => v.gender === orig.gender);
+      if (mapped) {
+        voiceSel.value = mapped.id;
+        return;
+      }
+    }
+    if (filtered.length) {
+      voiceSel.value = filtered[0].id;
     }
   }
 
@@ -392,6 +439,35 @@
     });
   }
 
+  function selectedVoiceIsFemale() {
+    const dialects = vmState.profileData?.dialects || [];
+    return ["ar", "en"].every((lang) => {
+      const voiceId = $(lang === "ar" ? "profVoiceAr" : "profVoiceEn")?.value;
+      if (!voiceId) return true;
+      return dialects.some((dialect) =>
+        (dialect.voices || []).some((voice) => voice.id === voiceId && voice.gender === "female")
+      );
+    });
+  }
+
+  function refreshPersonaAvailability() {
+    const personaSel = $("profPersona");
+    if (!personaSel) return;
+    const femaleVoices = selectedVoiceIsFemale();
+    const restricted = (vmState.profileData?.personas || []).filter((p) => p.female_voice_only);
+    restricted.forEach((persona) => {
+      const option = Array.from(personaSel.options).find((item) => item.value === persona.id);
+      if (!option) return;
+      option.disabled = !femaleVoices;
+      option.textContent = femaleVoices
+        ? option.dataset.label || option.textContent
+        : `${option.dataset.label || option.textContent} ${isAr() ? "(للأصوات النسائية فقط)" : "(female voices only)"}`;
+    });
+    if (!femaleVoices && restricted.some((persona) => persona.id === personaSel.value)) {
+      personaSel.value = "";
+    }
+  }
+
   function renderAudarStatus(data) {
     const box = $("audarStatusBox");
     const audar = (data && data.audar) || null;
@@ -410,6 +486,7 @@
       const opts = [];
       data.dialects.forEach((d) => {
         (d.voices || []).forEach((v) => {
+          if (v.source) return;
           const suffix = v.audar ? " ✓" : "";
           opts.push(
             `<option value="${esc(v.id)}">${esc(v.id)} — ${esc(d.label)}${suffix}</option>`
@@ -451,7 +528,7 @@
           data.personas
             .map((p) => {
               const lbl = isAr() && p.label_native ? p.label_native : p.label || p.id;
-              return `<option value="${esc(p.id)}">${esc(lbl)}</option>`;
+              return `<option value="${esc(p.id)}" data-label="${esc(lbl)}">${esc(lbl)}</option>`;
             })
             .join("");
         personaSel.value = eff.persona || "";
@@ -494,6 +571,7 @@
 
       // Dialects & voices (dynamically filtered per language and engine)
       populateDialectAndVoiceSelects(eff);
+      refreshPersonaAvailability();
 
       // Voice FX
       const fxSel = $("profVoiceFx");
@@ -1483,16 +1561,21 @@
     // Dynamic dialect & TTS engine -> voice list refresh
     $("profDialectAr")?.addEventListener("change", (e) => {
       populateVoicesForDialect("ar", e.target.value, "");
+      refreshPersonaAvailability();
     });
     $("profDialectEn")?.addEventListener("change", (e) => {
       populateVoicesForDialect("en", e.target.value, "");
+      refreshPersonaAvailability();
     });
     $("profTtsEngine")?.addEventListener("change", () => {
       const arSel = $("profDialectAr");
       const enSel = $("profDialectEn");
       if (arSel) populateVoicesForDialect("ar", arSel.value, $("profVoiceAr")?.value || "");
       if (enSel) populateVoicesForDialect("en", enSel.value, $("profVoiceEn")?.value || "");
+      refreshPersonaAvailability();
     });
+    $("profVoiceAr")?.addEventListener("change", refreshPersonaAvailability);
+    $("profVoiceEn")?.addEventListener("change", refreshPersonaAvailability);
 
     // Save profile, test voice, devices, credits, Audar
     $("saveProfileBtn")?.addEventListener("click", saveProfile);

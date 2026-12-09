@@ -206,13 +206,15 @@ fn edge_prosody(speech: &Speech, settings: &Settings, language: &str) -> (String
     let configured_rate = voice_cfg_str(settings, "tts_rate");
     let custom_rate = !configured_rate.is_empty() && configured_rate != "+0%" && configured_rate != "0%";
     let (default_rate, pitch) = match speech.persona.id.as_str() {
+        "jaree2a" => ("-6%", "-2Hz"),
+        "shaqiyya" => ("+4%", "+3Hz"),
+        "dalou3a" => ("+0%", "+3Hz"),
+        "cheerful" => ("+5%", "+3Hz"),
+        "calm" => ("-4%", "-2Hz"),
         "jarvis" => (
             if language == "ar" { "-5%" } else { "-4%" },
             if language == "ar" { "-5Hz" } else { "-4Hz" },
         ),
-        "calm" => ("-3%", "-1Hz"),
-        "cheerful" => ("+3%", "+2Hz"),
-        "dalou3a" | "shaqiyya" | "jaree2a" => ("+1%", "+2Hz"),
         _ => ("+0%", "+0Hz"),
     };
     let rate = if custom_rate { configured_rate } else { default_rate.to_string() };
@@ -328,6 +330,13 @@ pub async fn edge(text: &str, voice: &str, rate: &str, pitch: &str) -> Result<Au
 // ------------------------------------------------------------------ Gemini 2.5 Flash TTS
 
 pub fn gemini_voice_for(voice_id: &str, gender: &str) -> &'static str {
+    let suffix = voice_id.rsplit_once('.').map(|(_, s)| s).unwrap_or(voice_id).trim();
+    if let Some(spec) = super::identity::GEMINI_VOICES
+        .iter()
+        .find(|gv| gv.name.eq_ignore_ascii_case(suffix))
+    {
+        return spec.name;
+    }
     match voice_id {
         "syrian.f1" => "Aoede",
         "syrian.f2" => "Leda",
@@ -379,14 +388,29 @@ pub fn parse_pcm_rate(mime: &str) -> u32 {
 
 pub fn gemini_tts_prompt(speech: &Speech, language: &str, text: &str) -> String {
     let clean = strip_audio_tags(text);
+    let delivery = match speech.persona.id.as_str() {
+        "jaree2a" => "bold, confident, sultry, soft-spoken yet playfully teasing, low velvety breathy voice, warm intimate cadence, subtle affectionate pauses and alluring charm",
+        "shaqiyya" => "playful, sassy, teasing, energetic and cheeky voice with spirited intonation, light playful exaggeration and quick rhythm",
+        "dalou3a" => "sweet, soft, warm, charming and gently playful voice with affectionate melody and light smile",
+        "cheerful" => "bright, smiling, upbeat, enthusiastic and energetic voice with warm lively pacing",
+        "calm" => "calm, poised, gentle, steady and reassuring voice with measured unhurried pacing",
+        "jarvis" => "refined, composed, articulate, dignified and crisp voice with calm executive poise",
+        _ => "natural, relaxed, genuine, warm and conversational everyday human voice",
+    };
+    let voice_trait = speech.voice.style_en.trim();
+    let trait_clause = if voice_trait.is_empty() {
+        String::new()
+    } else {
+        format!(" with a {voice_trait} vocal timbre")
+    };
     if language == "ar" {
         format!(
-            "Speak warmly and naturally like a real human (never robotic or news-anchor) in authentic {} Arabic with a {} tone. Read ONLY the following text aloud, word for word, without adding or translating anything:\n\n{clean}",
+            "Speak like a real human (never robotic or news-anchor) in authentic {} Arabic{trait_clause}, using a {delivery} ({}). Read ONLY the exact text below aloud, word for word, without adding, translating, or explaining anything:\n\n{clean}",
             speech.dialect.label, speech.persona.label
         )
     } else {
         format!(
-            "Speak warmly and naturally like a real human in {} with a {} tone. Read ONLY the following text aloud:\n\n{clean}",
+            "Speak like a real human in {}{trait_clause}, using a {delivery} ({}). Read ONLY the exact text below aloud, word for word, without adding, translating, or explaining anything:\n\n{clean}",
             speech.dialect.label, speech.persona.label
         )
     }
@@ -893,6 +917,9 @@ mod tests {
 
     #[test]
     fn gemini_voices_and_pcm_rate() {
+        assert_eq!(gemini_voice_for("jordanian.Sulafat", "female"), "Sulafat");
+        assert_eq!(gemini_voice_for("en-US.Enceladus", "male"), "Enceladus");
+        assert_eq!(gemini_voice_for("syrian.Achernar", "female"), "Achernar");
         assert_ne!(gemini_voice_for("syrian.f1", "female"), gemini_voice_for("lebanese.f1", "female"));
         assert_ne!(gemini_voice_for("jordanian.f1", "female"), gemini_voice_for("saudi.f1", "female"));
         assert_eq!(gemini_voice_for("unknown.m1", "male"), "Orus");
@@ -959,6 +986,38 @@ mod tests {
             decode_gemini_audio(&raw_pcm, "audio/l16; rate=24000; channels=1").unwrap();
         assert_eq!(pcm_rate, 24_000);
         assert_eq!(pcm_samples, vec![500, -600]);
+    }
+
+    #[test]
+    fn persona_delivery_and_edge_prosody_differ_by_mood() {
+        let settings = Settings::from_toml("[models]\ndefault = \"ollama/qwen3:8b\"").unwrap();
+        let make = |persona: &str| {
+            super::super::identity::resolve(
+                &settings,
+                &json!({"assistant": {"voice_mode": "custom", "dialect_ar": "jordanian", "voice_ar": "jordanian.Sulafat", "persona": persona}}),
+            )
+        };
+        assert!(!super::super::identity::personas().contains_key("sexe"));
+        assert_eq!(super::super::identity::get_persona("sexe", "natural").id, "jaree2a");
+
+        let jaree2a = make("jaree2a");
+        let via_sexe = make("sexe");
+        let shaqiyya = make("shaqiyya");
+        let calm = make("calm");
+
+        assert_eq!(via_sexe.speech("ar").persona.id, "jaree2a");
+
+        let p_jaree2a = gemini_tts_prompt(jaree2a.speech("ar"), "ar", "أهلين");
+        let p_shaqiyya = gemini_tts_prompt(shaqiyya.speech("ar"), "ar", "أهلين");
+        let p_calm = gemini_tts_prompt(calm.speech("ar"), "ar", "أهلين");
+
+        assert!(p_jaree2a.contains("sultry") && p_jaree2a.contains("Warm vocal timbre"), "{p_jaree2a}");
+        assert!(p_shaqiyya.contains("cheeky"), "{p_shaqiyya}");
+        assert!(p_calm.contains("calm, poised"), "{p_calm}");
+        assert_ne!(p_jaree2a, p_shaqiyya);
+
+        assert_eq!(edge_prosody(jaree2a.speech("ar"), &settings, "ar"), ("-6%".into(), "-2Hz".into()));
+        assert_eq!(edge_prosody(shaqiyya.speech("ar"), &settings, "ar"), ("+4%".into(), "+3Hz".into()));
     }
 
     /// Talks to Microsoft: run with `cargo test -- --ignored edge_speaks`.
