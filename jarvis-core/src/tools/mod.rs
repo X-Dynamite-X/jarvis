@@ -65,6 +65,8 @@ pub struct Tool {
     pub timeout: Option<Duration>,
     /// Reads or keeps personal context: off in incognito mode.
     pub private: bool,
+    /// Words that bring the tool to a lean model's attention (your skills' own words).
+    pub triggers: Vec<String>,
 }
 
 impl Tool {
@@ -84,6 +86,7 @@ impl Tool {
             untrusted_output: false,
             timeout: Some(DEFAULT_TIMEOUT),
             private: false,
+            triggers: vec![],
         }
     }
 
@@ -109,6 +112,10 @@ impl Tool {
     }
     pub fn timeout(mut self, timeout: Option<Duration>) -> Self {
         self.timeout = timeout;
+        self
+    }
+    pub fn triggers(mut self, words: Vec<String>) -> Self {
+        self.triggers = words;
         self
     }
 
@@ -171,7 +178,10 @@ impl Later {
 
 #[derive(Clone)]
 pub struct Registry {
+    /// The built-in tools, fixed once the registry is shared.
     pub tools: BTreeMap<String, Tool>,
+    /// Tools that come and go while Jarvis runs (your skills, MCP servers), by group tag.
+    added: Arc<std::sync::RwLock<BTreeMap<String, Tool>>>,
     pub permissions: PermissionManager,
     pub bus: Option<EventBus>,
     pub incognito: Arc<std::sync::atomic::AtomicBool>,
@@ -183,6 +193,7 @@ impl Registry {
     pub fn new(permissions: PermissionManager, bus: Option<EventBus>) -> Self {
         Self {
             tools: BTreeMap::new(),
+            added: Arc::default(),
             permissions,
             bus,
             incognito: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -220,29 +231,55 @@ impl Registry {
         self.tools.insert(tool.name.clone(), tool);
     }
 
+    /// Put `tools` in place of the added tools tagged `group`. A name a built-in tool
+    /// already has is passed over; those names are returned.
+    pub fn replace_added(&self, group: &str, tools: Vec<Tool>) -> Vec<String> {
+        let mut added = self.added.write().unwrap();
+        added.retain(|_, tool| !tool.tags.contains(&group));
+        let mut taken = vec![];
+        for tool in tools {
+            if self.tools.contains_key(&tool.name) || added.contains_key(&tool.name) {
+                taken.push(tool.name);
+            } else {
+                added.insert(tool.name.clone(), tool);
+            }
+        }
+        taken
+    }
+
+    /// A tool by name: built in, or added while Jarvis runs.
+    pub fn tool(&self, name: &str) -> Option<Tool> {
+        self.tools.get(name).cloned().or_else(|| self.added.read().unwrap().get(name).cloned())
+    }
+
+    /// Every tool, the built-in ones first.
+    pub fn all(&self) -> Vec<Tool> {
+        let added = self.added.read().unwrap();
+        self.tools.values().chain(added.values()).cloned().collect()
+    }
+
     pub fn len(&self) -> usize {
-        self.tools.len()
+        self.tools.len() + self.added.read().unwrap().len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.tools.is_empty()
+        self.len() == 0
     }
 
     pub fn specs(&self) -> Vec<ToolSpec> {
-        self.tools.values().map(Tool::spec).collect()
+        self.all().iter().map(Tool::spec).collect()
     }
 
     /// Schemas for one request: all of them, or the lean set trimmed by the request.
     pub fn specs_for(&self, profile: &str, query: Option<&str>) -> Vec<ToolSpec> {
-        hints::select(self.tools.keys(), profile, query)
-            .iter()
-            .filter_map(|name| self.tools.get(name).map(Tool::spec))
-            .collect()
+        let tools = self.all();
+        let chosen = hints::select(&tools, profile, query);
+        tools.iter().filter(|t| chosen.contains(&t.name)).map(Tool::spec).collect()
     }
 
     pub fn describe(&self) -> Vec<Value> {
-        self.tools
-            .values()
+        self.all()
+            .iter()
             .map(|t| {
                 let risk = (t.assess)(&json!({})).risk;
                 json!({"name": t.name, "description": t.description, "risk": risk.as_str(),
@@ -252,7 +289,7 @@ impl Registry {
     }
 
     pub async fn execute(&self, name: &str, arguments: Value) -> ToolResult {
-        let Some(tool) = self.tools.get(name).cloned() else {
+        let Some(tool) = self.tool(name) else {
             return ToolResult { ok: false, output: format!("unknown tool {name:?}"), untrusted: false };
         };
         let arguments = if arguments.is_object() { arguments } else { json!({}) };

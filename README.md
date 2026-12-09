@@ -69,8 +69,8 @@ permissions, the assistant loop and import.
 | 1 Core | window, chat, 4 providers, streaming, permissions, files, shell, system, web, memory, conversations, import | **done** |
 | 2 Voice | identity (8 dialects, 7 personas, gender agreement, Arabic numbers, Latin words in Arabic letters), wake word, whisper.cpp / Groq / ElevenLabs speech-to-text, edge / ElevenLabs / Piper voices, the voice loop, spoken confirmations, profile and voice routes | **done** (see below for what is left) |
 | 3 Life | reminders, notes and tasks, modes, calendar, Gmail inbox, morning digest, proactive offers, asking files, fact checks, the quick-ask popup, desktop routes | **done** (the quick ask's agent mode waits for phase 4 runs; `fact_check` from the screen waits for the phase 5 screen tools) |
-| 4 Agents | task runs, scheduler, council, agent pool, research, page monitor, coding-agent connectors and the `cli` provider, Hermes, router, learned skills, custom skills, MCP client and server, knowledge index | in progress: everything up to the router and Hermes is done; learned and custom skills, MCP and the knowledge index are next |
-| 5 Rest | security tools, screen and AT-SPI control, embedded browser, Telegram, Twring, audit log, backup, usage and budget, evals, `.deb` | |
+| 4 Agents | task runs, scheduler, council, agent pool, research, page monitor, coding-agent connectors and the `cli` provider, Hermes, router, learned skills, custom skills, MCP client and server, knowledge index | **done** (`jarvis index eval` comes with the phase 5 evals) |
+| 5 Rest | evals (including `jarvis index eval`), security tools, screen and AT-SPI control, embedded browser, Telegram, Twring, audit log, backup, usage and budget, evals, `.deb` | |
 
 A route of a later phase answers `501` with a short reason. The dashboard shows that
 reason in the section and keeps working.
@@ -123,3 +123,16 @@ Still to do in the voice:
   ported. Sharing Jarvis's memory with Hermes, opening the apps it asks for, counting
   its tokens in Jarvis's usage, and the `jarvis hermes` commands (update, rollback,
   skills) come with phase 5.
+- **MCP:** Jarvis's own JSON-RPC client and server instead of the MCP SDK; Rust's SDK
+  (`rmcp`) has no client for the older HTTP + SSE transport. Stdio, Streamable HTTP and
+  HTTP + SSE servers all work.
+  - `/mcp` answers each request in its own response, with no session and no server
+    stream.
+  - It takes a client token (`jarvis mcp token add`) or the dashboard's token. With no
+    token, it answers only while Jarvis listens on this computer alone.
+  - `jarvis mcp-server` is stdio only; over HTTP, use `/mcp` of the running Jarvis.
+- **MCP tool names over 64 characters:** they end in part of a SHA-256 hash, not SHA-1.
+- **The knowledge index:** the same `knowledge.db`, so either version reads it. Folders
+  are checked every `rescan_seconds` (at most every ten minutes on battery), with no
+  inotify. A saved file can therefore take up to a minute to become searchable, not a few
+  seconds.

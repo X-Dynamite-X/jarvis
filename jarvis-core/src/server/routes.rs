@@ -455,6 +455,7 @@ mod tests {
             runtime,
             token: "test".into(),
             allowed_hosts: vec!["127.0.0.1".into()],
+            local: true,
         };
         let resp = chat(
             State(state),

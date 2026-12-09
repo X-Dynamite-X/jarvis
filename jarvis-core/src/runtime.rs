@@ -14,13 +14,40 @@ use crate::agents::{self, pool::AgentPool, research::Researcher, runs::TaskRunne
 use crate::assistant::Assistant;
 use crate::config::Settings;
 use crate::events::EventBus;
+use crate::knowledge::KnowledgeIndex;
 use crate::life::digest::Renderer;
 use crate::life::{Life, Needs};
+use crate::mcp::{manager::McpManager, server::JarvisMcp};
 use crate::memory::MemoryStore;
 use crate::permissions::{mode_label, PermissionManager};
 use crate::providers::{Catalog, Message};
 use crate::quick::QuickModel;
+use crate::skills::{learn::SkillLearner, store::SkillManager, tools::Skills};
 use crate::tools::{self, meta::Meta, Registry};
+
+/// Weekly, and only while no task runs: archive learned skills nobody uses any more.
+fn start_curator(runs: Arc<TaskRunner>, learner: Arc<SkillLearner>) {
+    tokio::spawn(async move {
+        let mut hourly = tokio::time::interval(std::time::Duration::from_secs(3600));
+        loop {
+            hourly.tick().await;
+            let at = crate::events::now();
+            if runs.active().is_some() || !learner.due(at) {
+                continue;
+            }
+            let curator = learner.clone();
+            match tokio::task::spawn_blocking(move || curator.curate(at)).await.map_err(|e| e.to_string()) {
+                Ok(Ok(found)) => {
+                    let any = |key: &str| found[key].as_array().is_some_and(|list| !list.is_empty());
+                    if any("archived") || any("similar") {
+                        tracing::info!("skill curator: {found}");
+                    }
+                }
+                Ok(Err(e)) | Err(e) => tracing::warn!("skill curator failed: {e}"),
+            }
+        }
+    });
+}
 
 /// `<data>/profile.json`: the dashboard's saved choices (Jarvis's file layout).
 #[derive(Clone)]
@@ -91,6 +118,14 @@ pub struct Runtime {
     pub monitor: Arc<Monitor>,
     pub council: Arc<Council>,
     pub hermes: Arc<HermesRuns>,
+    pub skills: Arc<Skills>,
+    pub learner: Arc<SkillLearner>,
+    /// The MCP servers Jarvis uses.
+    pub mcp: Arc<McpManager>,
+    /// Jarvis's own MCP server (who may call it).
+    pub mcp_server: JarvisMcp,
+    /// The folders of your documents, searchable.
+    pub knowledge: Arc<KnowledgeIndex>,
     pub profile: ProfileStore,
     pub life: Life,
     pub quick: Arc<QuickModel>,
@@ -190,8 +225,18 @@ impl Runtime {
         if settings.tools.enabled {
             crate::connectors::hermes::runs::register(&hermes, &mut registry);
         }
+        let skills = Skills::new(SkillManager::new(data.join("skills"), &settings.skills.external_dirs), &registry);
+        skills.load_into(&registry);
+        crate::skills::tools::register(&skills, &mut registry);
+        let mcp = McpManager::new(&settings.mcp, &data, &registry);
+        crate::mcp::manager::register(&mcp, &mut registry);
+        let knowledge = crate::knowledge::build(&settings).map_err(|e| anyhow::anyhow!("knowledge index: {e}"))?;
+        crate::knowledge::register(&knowledge, &mut registry);
         let runs = TaskRunner::new(&data, catalog.clone(), &registry, &settings.models.default, settings.models.max_output_tokens);
         agents::runs::register(&runs, quick.clone(), &mut registry);
+        let learner = SkillLearner::new(data.clone(), catalog.clone(), skills.clone(), &registry);
+        runs.set_learner(learner.learner());
+        crate::skills::learn::register(&learner, &mut registry);
         let scheduler = Scheduler::new(&data, runs.clone(), bus.clone());
         agents::scheduler::register(&scheduler, &mut registry);
         let pool = AgentPool::new(settings.clone(), catalog.clone(), bus.clone(), registry.later(), memory.clone());
@@ -207,6 +252,7 @@ impl Runtime {
         life.start(&tools);
         scheduler.start();
         monitor.start();
+        start_curator(runs.clone(), learner.clone());
 
         let assistant = Arc::new(Assistant::new(
             settings.clone(), catalog.clone(), bus.clone(), tools.clone(), memory.clone(), "web", Some(model),
@@ -236,6 +282,11 @@ impl Runtime {
             monitor,
             council,
             hermes,
+            skills,
+            learner,
+            mcp,
+            mcp_server: JarvisMcp::new(&data),
+            knowledge,
             profile,
             life,
             quick,
@@ -252,6 +303,19 @@ impl Runtime {
         self.monitor.close();
         self.runs.close().await;
         self.hermes.close().await;
+        self.mcp.stop().await;
+        self.knowledge.stop();
+    }
+
+    /// What a long-running Jarvis keeps doing in the background: connect the MCP servers
+    /// (their tools arrive when they are ready) and keep the document index fresh.
+    pub fn start_services(&self) {
+        let mcp = self.mcp.clone();
+        tokio::spawn(async move {
+            mcp.reload().await;
+        });
+        let every = std::time::Duration::from_secs(self.settings.knowledge.rescan_seconds.max(10));
+        self.knowledge.start_watch(every);
     }
 
     /// The voice loop (made on first use; it loads nothing until started).

@@ -1,0 +1,416 @@
+{
+ "parse": {
+  "plain": {
+   "ok": true,
+   "skill": {
+    "name": "plain_notes",
+    "description": "Keep notes tidy.",
+    "kind": "instructions",
+    "command": [],
+    "cwd": "",
+    "env": {},
+    "request": null,
+    "params": {},
+    "risk": "write",
+    "timeout": 120.0,
+    "enabled": true,
+    "origin": "user",
+    "triggers": [
+     "notes",
+     "daily log"
+    ],
+    "instructions": "Write them short."
+   }
+  },
+  "claude": {
+   "ok": true,
+   "skill": {
+    "name": "pdf_helper",
+    "description": "Work with PDFs",
+    "kind": "instructions",
+    "command": [],
+    "cwd": "",
+    "env": {},
+    "request": null,
+    "params": {},
+    "risk": "write",
+    "timeout": 120.0,
+    "enabled": true,
+    "origin": "user",
+    "triggers": [],
+    "instructions": "# PDF\nUse {dir}/tool.py"
+   }
+  },
+  "cmd": {
+   "ok": true,
+   "skill": {
+    "name": "convert",
+    "description": "Convert media",
+    "kind": "command",
+    "command": [
+     "ffmpeg",
+     "-i",
+     "{input}",
+     "{output}",
+     "-b:v",
+     "{bitrate}"
+    ],
+    "cwd": "",
+    "env": {},
+    "request": null,
+    "params": {
+     "input": {
+      "type": "string",
+      "description": "",
+      "required": true,
+      "default": null,
+      "enum": null,
+      "allow_dash": false
+     },
+     "output": {
+      "type": "string",
+      "description": "",
+      "required": true,
+      "default": null,
+      "enum": null,
+      "allow_dash": false
+     },
+     "bitrate": {
+      "type": "string",
+      "description": "",
+      "required": false,
+      "default": null,
+      "enum": null,
+      "allow_dash": false
+     },
+     "count": {
+      "type": "integer",
+      "description": "",
+      "required": false,
+      "default": null,
+      "enum": null,
+      "allow_dash": false
+     }
+    },
+    "risk": "safe",
+    "timeout": 120.0,
+    "enabled": true,
+    "origin": "user",
+    "triggers": [
+     "حول",
+     "convert video"
+    ],
+    "instructions": ""
+   }
+  },
+  "cmd_line": {
+   "ok": true,
+   "skill": {
+    "name": "greet",
+    "description": "Say hi",
+    "kind": "command",
+    "command": [
+     "echo",
+     "hello",
+     "{who}"
+    ],
+    "cwd": "",
+    "env": {},
+    "request": null,
+    "params": {
+     "who": {
+      "type": "string",
+      "description": "",
+      "required": false,
+      "default": "world",
+      "enum": null,
+      "allow_dash": false
+     }
+    },
+    "risk": "write",
+    "timeout": 120.0,
+    "enabled": true,
+    "origin": "user",
+    "triggers": [],
+    "instructions": ""
+   }
+  },
+  "http": {
+   "ok": true,
+   "skill": {
+    "name": "hook",
+    "description": "Call n8n",
+    "kind": "http",
+    "command": [],
+    "cwd": "",
+    "env": {},
+    "request": {
+     "method": "POST",
+     "url": "${FX_HOST}/hook/{path}",
+     "headers": {
+      "Authorization": "Bearer ${FX_TOKEN}"
+     },
+     "query": {
+      "q": "{term}"
+     },
+     "json": {
+      "count": "{n}",
+      "text": "n={n} {term}",
+      "nested": [
+       "{term}"
+      ]
+     }
+    },
+    "params": {
+     "path": {
+      "type": "string",
+      "description": "",
+      "required": true,
+      "default": null,
+      "enum": null,
+      "allow_dash": false
+     },
+     "term": {
+      "type": "string",
+      "description": "",
+      "required": false,
+      "default": null,
+      "enum": null,
+      "allow_dash": false
+     },
+     "n": {
+      "type": "integer",
+      "description": "",
+      "required": false,
+      "default": 3,
+      "enum": null,
+      "allow_dash": false
+     }
+    },
+    "risk": "write",
+    "timeout": 120.0,
+    "enabled": true,
+    "origin": "user",
+    "triggers": [],
+    "instructions": ""
+   }
+  },
+  "bad_front": {
+   "ok": false,
+   "error": "SKILL.md must start with front matter between --- lines"
+  },
+  "bad_name": {
+   "ok": false,
+   "error": "name: name: 2–40 letters, digits or _ (starting with a letter)"
+  },
+  "no_desc": {
+   "ok": false,
+   "error": "description: description is required: it tells Jarvis when to use the skill"
+  },
+  "cmd_missing": {
+   "ok": false,
+   "error": "name: name: 2–40 letters, digits or _ (starting with a letter)"
+  },
+  "unknown_ph": {
+   "ok": false,
+   "error": "placeholders without a param: where"
+  },
+  "bad_url": {
+   "ok": false,
+   "error": "request.url: url must start with http:// or https://"
+  }
+ },
+ "argv": [
+  {
+   "skill": "cmd",
+   "args": {
+    "input": "a.mp4",
+    "output": "b.webm"
+   },
+   "ok": true,
+   "argv": [
+    "ffmpeg",
+    "-i",
+    "a.mp4",
+    "b.webm",
+    "-b:v"
+   ]
+  },
+  {
+   "skill": "cmd",
+   "args": {
+    "input": "a.mp4",
+    "output": "b.webm",
+    "bitrate": "1M"
+   },
+   "ok": true,
+   "argv": [
+    "ffmpeg",
+    "-i",
+    "a.mp4",
+    "b.webm",
+    "-b:v",
+    "1M"
+   ]
+  },
+  {
+   "skill": "cmd",
+   "args": {
+    "input": "-evil",
+    "output": "b"
+   },
+   "ok": false,
+   "error": "input may not start with '-' (it would read as an option)"
+  },
+  {
+   "skill": "cmd",
+   "args": {
+    "output": "b"
+   },
+   "ok": false,
+   "error": "input is required"
+  },
+  {
+   "skill": "cmd",
+   "args": {
+    "input": "a",
+    "output": "b",
+    "count": "x"
+   },
+   "ok": false,
+   "error": "count must be a integer"
+  },
+  {
+   "skill": "cmd_line",
+   "args": {},
+   "ok": true,
+   "argv": [
+    "echo",
+    "hello",
+    "world"
+   ]
+  },
+  {
+   "skill": "cmd_line",
+   "args": {
+    "who": "Sam"
+   },
+   "ok": true,
+   "argv": [
+    "echo",
+    "hello",
+    "Sam"
+   ]
+  }
+ ],
+ "request": [
+  {
+   "args": {
+    "path": "a b/c",
+    "term": "x&y"
+   },
+   "ok": true,
+   "request": {
+    "method": "POST",
+    "url": "https://hooks.example.com/hook/a%20b%2Fc",
+    "headers": {
+     "Authorization": "Bearer tok-123456789"
+    },
+    "params": {
+     "q": "x&y"
+    },
+    "json": {
+     "count": 3,
+     "text": "n=3 x&y",
+     "nested": [
+      "x&y"
+     ]
+    }
+   }
+  },
+  {
+   "args": {
+    "path": "p",
+    "n": "7"
+   },
+   "ok": true,
+   "request": {
+    "method": "POST",
+    "url": "https://hooks.example.com/hook/p",
+    "headers": {
+     "Authorization": "Bearer tok-123456789"
+    },
+    "params": {
+     "q": ""
+    },
+    "json": {
+     "count": 7,
+     "text": "n=7 ",
+     "nested": [
+      ""
+     ]
+    }
+   }
+  },
+  {
+   "args": {},
+   "ok": false,
+   "error": "path is required"
+  }
+ ],
+ "slug": {
+  "Rename Photos!": "rename_photos",
+  "9 lives": "learned_9_lives",
+  "": "learned_",
+  "ترتيب الصور": "learned_",
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "Make-PDF report_v2": "make_pdf_report_v2"
+ },
+ "similarity": [
+  [
+   "rename photos by date",
+   "rename the photos by their date",
+   0.6
+  ],
+  [
+   "convert video",
+   "send email now",
+   0.0
+  ],
+  [
+   "",
+   "",
+   0.0
+  ]
+ ],
+ "redact": [
+  [
+   "key is verysecretvalue99 ok",
+   "key is «hidden» ok"
+  ],
+  [
+   "Authorization: Bearer abcdefghijklmnop123",
+   "Authorization: Bearer «hidden»"
+  ],
+  [
+   "url ?token=abcdef123&x=1",
+   "url ?token=«hidden»"
+  ],
+  [
+   "sk-ant-abcdefghijklmnopqrstu and AIzaSyA1234567890123456789012345678901",
+   "«hidden» and «hidden»"
+  ],
+  [
+   "API_KEY=supersecretstuff here",
+   "API_KEY=«hidden» here"
+  ],
+  [
+   "ghp_abcdefghijklmnopqrstuvwxyz12 done",
+   "«hidden» done"
+  ],
+  [
+   "sha 3f786850e387550fdab836ed7e6dc881de23001b",
+   "sha 3f786850e387550fdab836ed7e6dc881de23001b"
+  ]
+ ]
+}

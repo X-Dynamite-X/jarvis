@@ -8,6 +8,8 @@
 
 mod agent_routes;
 mod hermes_routes;
+mod mcp_routes;
+mod skill_routes;
 mod day_routes;
 mod desktop_routes;
 mod google_routes;
@@ -36,6 +38,8 @@ pub struct AppState {
     pub runtime: Arc<Runtime>,
     pub token: String,
     pub allowed_hosts: Vec<String>,
+    /// Listening on this computer only (a loopback address).
+    pub local: bool,
 }
 
 pub type Shared = State<AppState>;
@@ -89,7 +93,7 @@ fn percent_decode(text: &str) -> String {
 }
 
 /// Constant-time comparison: the time taken never tells how much of a guess was right.
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
@@ -174,6 +178,8 @@ pub fn router(state: AppState) -> Router {
         .merge(day_routes::routes())
         .merge(agent_routes::routes())
         .merge(hermes_routes::routes())
+        .merge(skill_routes::routes())
+        .merge(mcp_routes::routes())
         .fallback(|| async { error(StatusCode::NOT_IMPLEMENTED, "Jarvis: this part of Jarvis comes in a later phase") })
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
@@ -202,7 +208,8 @@ pub async fn serve(
     let mut allowed_hosts: Vec<String> = vec!["127.0.0.1".into(), "localhost".into(), "::1".into(), host.to_string()];
     allowed_hosts.extend(runtime.settings.server.allowed_hosts.iter().cloned());
     crate::tools::web::FORBIDDEN_PORTS.write().unwrap().push(addr.port());
-    let state = AppState { runtime, token: token.clone(), allowed_hosts };
+    runtime.start_services();
+    let state = AppState { runtime, token: token.clone(), allowed_hosts, local: addr.ip().is_loopback() };
     let app = router(state);
     let task = tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;

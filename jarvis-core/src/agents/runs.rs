@@ -581,7 +581,7 @@ impl TaskRunner {
             .into_iter()
             .filter(|s| {
                 ["run_shell", "read_file", "search_text"].contains(&s.name.as_str())
-                    || registry.tools.get(&s.name).is_some_and(|t| (t.assess)(&json!({})).risk == Risk::Read)
+                    || registry.tool(&s.name).is_some_and(|t| (t.assess)(&json!({})).risk == Risk::Read)
             })
             .collect())
     }
@@ -697,7 +697,7 @@ impl TaskRunner {
             return (self.ask(&run.id, &arg_str(&call.arguments, "question")).await, false);
         }
         let Ok(registry) = self.registry() else { return ("error: the tools are not ready".into(), false) };
-        let Some(tool) = registry.tools.get(&call.name) else { return (format!("error: unknown tool {}", call.name), false) };
+        let Some(tool) = registry.tool(&call.name) else { return (format!("error: unknown tool {}", call.name), false) };
         if read_only && (tool.assess)(&call.arguments).risk != Risk::Read {
             return ("error: only read-only calls are allowed while checking".into(), false);
         }

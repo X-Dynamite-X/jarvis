@@ -1,0 +1,290 @@
+{
+ "paste": [
+  {
+   "text": "{\"mcpServers\": {\"fs\": {\"command\": \"npx\", \"args\": [\"-y\", \"x\", \"${HOME}\"], \"env\": {\"K\": \"${KEY}\"}}}}",
+   "name": "",
+   "want": {
+    "ok": {
+     "fs": {
+      "command": "npx",
+      "args": [
+       "-y",
+       "x",
+       "${HOME}"
+      ],
+      "env": {
+       "K": "${KEY}"
+      },
+      "risk": "safe"
+     }
+    }
+   }
+  },
+  {
+   "text": "{\"servers\": {\"remote\": {\"url\": \"https://example.com/mcp\", \"headers\": {\"Authorization\": \"Bearer ${T}\"}}}}",
+   "name": "",
+   "want": {
+    "ok": {
+     "remote": {
+      "type": "http",
+      "url": "https://example.com/mcp",
+      "headers": {
+       "Authorization": "Bearer ${T}"
+      },
+      "risk": "safe"
+     }
+    }
+   }
+  },
+  {
+   "text": "{\"a\": {\"url\": \"https://example.com/sse/\"}, \"b\": {\"type\": \"streamable-http\", \"url\": \"http://h/mcp\"}}",
+   "name": "",
+   "want": {
+    "ok": {
+     "a": {
+      "type": "sse",
+      "url": "https://example.com/sse/",
+      "risk": "safe"
+     },
+     "b": {
+      "type": "http",
+      "url": "http://h/mcp",
+      "risk": "safe"
+     }
+    }
+   }
+  },
+  {
+   "text": "{\"command\": \"uvx\", \"args\": [\"mcp-server-time\"], \"risk\": \"read\"}",
+   "name": "time",
+   "want": {
+    "ok": {
+     "time": {
+      "command": "uvx",
+      "args": [
+       "mcp-server-time"
+      ],
+      "risk": "read"
+     }
+    }
+   }
+  },
+  {
+   "text": "{\"command\": \"uvx\"}",
+   "name": "",
+   "want": {
+    "error": "give the server a name"
+   }
+  },
+  {
+   "text": "{\"x\": {\"type\": \"SSE\", \"url\": \"https://h/events\"}}",
+   "name": "",
+   "want": {
+    "ok": {
+     "x": {
+      "type": "sse",
+      "url": "https://h/events",
+      "risk": "safe"
+     }
+    }
+   }
+  },
+  {
+   "text": "{\"x\": {\"transport\": \"stdio\", \"url\": \"https://h\"}}",
+   "name": "",
+   "want": {
+    "error": "x: a local server needs 'command'"
+   }
+  },
+  {
+   "text": "{\"x\": {\"url\": \"ftp://h\"}}",
+   "name": "",
+   "want": {
+    "error": "x: a remote server needs 'url' starting with http(s)://"
+   }
+  },
+  {
+   "text": "{\"x\": {\"command\": \"a\", \"disabled\": true, \"description\": \"d\"}}",
+   "name": "",
+   "want": {
+    "ok": {
+     "x": {
+      "command": "a",
+      "risk": "safe",
+      "description": "d",
+      "disabled": true
+     }
+    }
+   }
+  },
+  {
+   "text": "{\"x\": {\"command\": \"a\", \"enabled\": false}}",
+   "name": "",
+   "want": {
+    "ok": {
+     "x": {
+      "command": "a",
+      "risk": "safe",
+      "disabled": true
+     }
+    }
+   }
+  },
+  {
+   "text": "{\"x\": {\"command\": \"a\", \"risk\": \"huge\"}}",
+   "name": "",
+   "want": {
+    "error": "x: risk: Input should be 'read', 'safe', 'write' or 'danger'"
+   }
+  },
+  {
+   "text": "{\"x\": {\"command\": \"a\", \"args\": \"no\"}}",
+   "name": "",
+   "want": {
+    "error": "x: args: Input should be a valid list"
+   }
+  },
+  {
+   "text": "{\"x\": 5}",
+   "name": "",
+   "want": {
+    "error": "x: each server must be an object"
+   }
+  },
+  {
+   "text": "{\"-bad\": {\"command\": \"a\"}}",
+   "name": "",
+   "want": {
+    "error": "bad server name '-bad': letters, digits, - or _"
+   }
+  },
+  {
+   "text": "{}",
+   "name": "",
+   "want": {
+    "error": "no servers found in the pasted text"
+   }
+  },
+  {
+   "text": "[1]",
+   "name": "",
+   "want": {
+    "error": "expected a JSON object"
+   }
+  },
+  {
+   "text": "{not json",
+   "name": "",
+   "want": {
+    "error": "not valid JSON: Expecting property name enclosed in double quotes (line 1)"
+   }
+  },
+  {
+   "text": "{\"mcpServers\": {\"y\": {\"type\": \"\", \"transport\": \"sse\", \"url\": \"https://h/x\"}}}",
+   "name": "",
+   "want": {
+    "ok": {
+     "y": {
+      "type": "sse",
+      "url": "https://h/x",
+      "risk": "safe"
+     }
+    }
+   }
+  },
+  {
+   "text": "{\"z\": {\"command\": \"\", \"url\": \"https://h/mcp\"}}",
+   "name": "",
+   "want": {
+    "ok": {
+     "z": {
+      "type": "http",
+      "url": "https://h/mcp",
+      "risk": "safe"
+     }
+    }
+   }
+  }
+ ],
+ "preset": [
+  {
+   "id": "filesystem",
+   "values": {
+    "path": "/srv/docs"
+   },
+   "name": "",
+   "want": {
+    "name": "files",
+    "entry": {
+     "command": "npx",
+     "args": [
+      "-y",
+      "@modelcontextprotocol/server-filesystem",
+      "/srv/docs"
+     ],
+     "risk": "write"
+    }
+   }
+  },
+  {
+   "id": "filesystem",
+   "values": {},
+   "name": "",
+   "want": {
+    "error": "path is required"
+   }
+  },
+  {
+   "id": "time",
+   "values": {},
+   "name": "clock",
+   "want": {
+    "name": "clock",
+    "entry": {
+     "command": "uvx",
+     "args": [
+      "mcp-server-time"
+     ],
+     "risk": "read"
+    }
+   }
+  },
+  {
+   "id": "github",
+   "values": {},
+   "name": "",
+   "want": {
+    "name": "github",
+    "entry": {
+     "type": "http",
+     "url": "https://api.githubcopilot.com/mcp/",
+     "headers": {
+      "Authorization": "Bearer ${GITHUB_TOKEN}"
+     },
+     "risk": "write"
+    }
+   }
+  },
+  {
+   "id": "context7",
+   "values": {},
+   "name": "",
+   "want": {
+    "name": "docs",
+    "entry": {
+     "type": "http",
+     "url": "https://mcp.context7.com/mcp",
+     "risk": "safe"
+    }
+   }
+  },
+  {
+   "id": "nope",
+   "values": {},
+   "name": "",
+   "want": {
+    "error": "unknown preset nope"
+   }
+  }
+ ]
+}

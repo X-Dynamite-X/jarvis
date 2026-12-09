@@ -364,6 +364,115 @@ impl Default for CouncilConfig {
     }
 }
 
+/// Your own skills live in `<data>/skills`; folders listed here are read as well, read
+/// only (text skills only), e.g. `~/.agents/skills`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SkillsConfig {
+    pub external_dirs: Vec<String>,
+}
+
+/// Folders of your documents to index and search (`crate::knowledge`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KnowledgeConfig {
+    pub folders: Vec<String>,
+    /// Ollama embedding model for search by meaning ("bge-m3" handles Arabic well);
+    /// empty = words only.
+    pub embedding_model: String,
+    pub rescan_seconds: u64,
+}
+
+impl Default for KnowledgeConfig {
+    fn default() -> Self {
+        Self { folders: vec![], embedding_model: String::new(), rescan_seconds: 60 }
+    }
+}
+
+/// How Jarvis reaches an MCP server: a program it starts, or a URL.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum McpTransport {
+    #[default]
+    Stdio,
+    Http,
+    Sse,
+}
+
+impl McpTransport {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stdio => "stdio",
+            Self::Http => "http",
+            Self::Sse => "sse",
+        }
+    }
+}
+
+/// How much to ask before each call to a server's tools.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum McpRisk {
+    Read,
+    #[default]
+    Safe,
+    Write,
+    Danger,
+}
+
+impl McpRisk {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Safe => "safe",
+            Self::Write => "write",
+            Self::Danger => "danger",
+        }
+    }
+}
+
+/// One MCP server: `command` + `args` + `env` (stdio), or `url` + `headers`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpServerConfig {
+    pub transport: McpTransport,
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub url: String,
+    pub headers: BTreeMap<String, String>,
+    pub enabled: bool,
+    pub risk: McpRisk,
+    pub description: String,
+}
+
+impl Default for McpServerConfig {
+    fn default() -> Self {
+        Self {
+            transport: McpTransport::Stdio, command: String::new(), args: vec![], env: BTreeMap::new(),
+            url: String::new(), headers: BTreeMap::new(), enabled: true, risk: McpRisk::Safe,
+            description: String::new(),
+        }
+    }
+}
+
+/// MCP servers Jarvis uses, and what a caller of Jarvis's own MCP server may do when it
+/// carries no client token (see `jarvis mcp token`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpConfig {
+    pub enabled: bool,
+    pub servers: BTreeMap<String, McpServerConfig>,
+    pub default_scopes: Vec<String>,
+}
+
+impl Default for McpConfig {
+    fn default() -> Self {
+        let scopes = ["notify", "memory:read", "memory:propose", "ask", "council", "models"];
+        Self { enabled: true, servers: BTreeMap::new(), default_scopes: scopes.map(String::from).to_vec() }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -381,6 +490,9 @@ pub struct Settings {
     pub council: CouncilConfig,
     pub connectors: ConnectorsConfig,
     pub hermes: HermesConfig,
+    pub skills: SkillsConfig,
+    pub mcp: McpConfig,
+    pub knowledge: KnowledgeConfig,
     pub system_prompt: String,
     pub security_prompt: String,
     #[serde(skip)]
@@ -407,6 +519,9 @@ impl Default for Settings {
             council: CouncilConfig::default(),
             connectors: ConnectorsConfig::default(),
             hermes: HermesConfig::default(),
+            skills: SkillsConfig::default(),
+            mcp: McpConfig::default(),
+            knowledge: KnowledgeConfig::default(),
             system_prompt: FALLBACK_PROMPT.into(),
             security_prompt: String::new(),
             config_path: None,

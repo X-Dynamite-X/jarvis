@@ -54,6 +54,55 @@ enum Command {
     VoiceSetup,
     /// Say a sentence with the current voice (checks the speech engines)
     Say { text: String },
+    /// Run Jarvis itself as an MCP server on stdin/stdout (for Claude Code, OpenCode, Antigravity)
+    McpServer,
+    /// MCP client and server utilities
+    #[command(subcommand)]
+    Mcp(Mcp),
+    /// Index folders of your documents so Jarvis can search them
+    #[command(subcommand)]
+    Index(Index),
+}
+
+#[derive(Subcommand)]
+enum Index {
+    /// Add a folder and index it now
+    Add { folder: String },
+    /// Stop indexing a folder (its passages leave the index)
+    Remove { folder: String },
+    /// Folders, files and passages in the index
+    Status,
+    /// Read every file again (after changing the embedding model)
+    Rebuild,
+}
+
+#[derive(Subcommand)]
+enum Mcp {
+    /// Print ready-to-paste MCP settings for Antigravity, Claude Code and OpenCode
+    Snippet,
+    /// Connect the configured MCP servers and list their tools
+    Status,
+    /// Give each agent that calls Jarvis over MCP its own token and scopes
+    Token {
+        #[command(subcommand)]
+        action: TokenAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum TokenAction {
+    /// A new client: its token is shown once
+    Add {
+        /// A name for the client, e.g. claude-code
+        name: String,
+        /// Comma list: notify,memory:read,memory:propose,ask,council,models
+        #[arg(long, default_value = "notify")]
+        scopes: String,
+    },
+    /// The clients and their scopes
+    List,
+    /// Revoke a client's token
+    Remove { name: String },
 }
 
 #[tokio::main]
@@ -82,6 +131,7 @@ async fn main() -> Result<()> {
         }
         Command::Chat { once, model } => {
             let runtime = Runtime::new(settings).await?;
+            runtime.start_services();
             if let Some(model) = model {
                 runtime.assistant.set_model(&model).await.map_err(|e| anyhow::anyhow!(e.message))?;
             }
@@ -178,6 +228,81 @@ async fn main() -> Result<()> {
             }
             voice.stop().await;
         }
+        Command::McpServer => {
+            let runtime = Runtime::new(settings).await?;
+            let token = std::env::var(jarvis::mcp::clients::TOKEN_ENV).unwrap_or_default();
+            let depth = jarvis::tools::exec::call_depth();
+            let defaults = &runtime.settings.mcp.default_scopes;
+            let caller = jarvis::mcp::clients::Caller::from_token(&runtime.mcp_server.clients, &token, defaults, depth)
+                .map_err(|e| anyhow::anyhow!(e))?;
+            jarvis::mcp::server::serve_stdio(runtime.clone(), caller).await?;
+            runtime.close().await;
+        }
+        Command::Mcp(Mcp::Snippet) => {
+            println!("{}", serde_json::to_string_pretty(&jarvis::mcp::server::config_snippets(&settings))?);
+        }
+        Command::Mcp(Mcp::Status) => {
+            let runtime = Runtime::new(settings).await?;
+            runtime.mcp.reload().await;
+            for info in runtime.mcp.status() {
+                let state = match (&info["connected"], info["error"].as_str()) {
+                    (serde_json::Value::Bool(true), _) => "connected".to_string(),
+                    (_, Some(error)) => error.to_string(),
+                    _ if info["enabled"] == false => "off".to_string(),
+                    _ => "disconnected".to_string(),
+                };
+                let tools = info["tools"].as_array().map_or(0, Vec::len);
+                println!("{} ({}) — {state} · {tools} tools", text(&info["name"]), text(&info["transport"]));
+            }
+            runtime.mcp.stop().await;
+        }
+        Command::Mcp(Mcp::Token { action }) => {
+            use jarvis::mcp::clients::{McpClients, SCOPES, TOKEN_ENV};
+            let clients = McpClients::new(&settings.app.data_path());
+            match action {
+                TokenAction::Add { name, scopes } => {
+                    let scopes: Vec<String> = scopes.split(',').map(String::from).collect();
+                    let token = clients.add(&name, &scopes).map_err(|e| anyhow::anyhow!(e))?;
+                    println!("✓ {name}: {}", scopes.join(","));
+                    println!("The token is shown only now. Give it to that client as either:");
+                    println!("  HTTP:  Authorization: Bearer {token}");
+                    println!("  stdio: {TOKEN_ENV}={token}");
+                }
+                TokenAction::Remove { name } => {
+                    let gone = clients.remove(&name).map_err(|e| anyhow::anyhow!(e))?;
+                    println!("{}", if gone { "✓ removed" } else { "no such client" });
+                }
+                TokenAction::List => {
+                    for item in clients.listing() {
+                        let scopes: Vec<String> = item["scopes"].as_array().into_iter().flatten().map(text).collect();
+                        println!("{}: {}", text(&item["name"]), scopes.join(", "));
+                    }
+                    println!("scopes: {}", SCOPES.map(|(name, _)| name).join(", "));
+                }
+            }
+        }
+        Command::Index(action) => {
+            let index = jarvis::knowledge::build(&settings).map_err(|e| anyhow::anyhow!(e))?;
+            let shown = |counts: jarvis::knowledge::Counts| serde_json::to_string(&counts).unwrap_or_default();
+            match action {
+                Index::Add { folder } => {
+                    let path = index.add_folder(&folder).map_err(|e| anyhow::anyhow!(e))?;
+                    println!("{path}: {}", shown(index.update(false).await.map_err(|e| anyhow::anyhow!(e))?));
+                }
+                Index::Remove { folder } => {
+                    if !index.remove_folder(&folder).map_err(|e| anyhow::anyhow!(e))? {
+                        anyhow::bail!("not an added folder (folders in jarvis.toml stay)");
+                    }
+                    println!("{}", shown(index.update(false).await.map_err(|e| anyhow::anyhow!(e))?));
+                }
+                Index::Status => {
+                    for (key, value) in index.status().as_object().into_iter().flatten() {
+                        println!("{key}: {value}");
+                    }
+                }
+                Index::Rebuild => println!("{}", shown(index.update(true).await.map_err(|e| anyhow::anyhow!(e))?)),
+            }
+        }
         Command::Tools => {
             let runtime = Runtime::new(settings).await?;
             for tool in runtime.tools.describe() {
@@ -207,4 +332,8 @@ fn terminal_confirm(runtime: &Arc<Runtime>) {
             .unwrap_or(false)
         })
     })));
+}
+
+fn text(value: &serde_json::Value) -> String {
+    value.as_str().unwrap_or_default().to_string()
 }

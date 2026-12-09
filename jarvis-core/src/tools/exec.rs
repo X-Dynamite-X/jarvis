@@ -72,7 +72,7 @@ pub struct Output {
     pub stderr: String,
 }
 
-fn kill_group(pid: u32, signal: i32) {
+pub(crate) fn kill_group(pid: u32, signal: i32) {
     // SAFETY: killpg only sends a signal; a gone group returns ESRCH, which is fine.
     unsafe {
         libc::killpg(pid as i32, signal);
