@@ -16,7 +16,7 @@ use super::{error, AppState, Shared};
 use crate::assistant::load_profile;
 use crate::voice::identity::{self, dialects, find_dialect, find_voice, personas, RUST_ENGINES};
 use crate::voice::pipeline::VoicePipeline;
-use crate::voice::stt::wav_bytes;
+use crate::voice::stt::wav_bytes_at;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -43,6 +43,35 @@ pub fn profile_payload(s: &AppState) -> Value {
     let id = identity::resolve(settings, &stored);
     let eleven: Vec<String> = settings.raw.get("voice").and_then(|v| v.get("elevenlabs_voices")).and_then(|v| v.as_table())
         .map(|t| t.keys().cloned().collect()).unwrap_or_default();
+    let has_gemini_key = std::env::var("GEMINI_API_KEY").ok().is_some_and(|k| !k.trim().is_empty());
+    let has_eleven_key = std::env::var("ELEVENLABS_API_KEY").ok().is_some_and(|k| !k.trim().is_empty());
+    let gemini_model = settings
+        .raw
+        .get("voice")
+        .and_then(|v| v.get("gemini_tts_model"))
+        .and_then(|v| v.as_str())
+        .filter(|m| !m.trim().is_empty())
+        .unwrap_or("gemini-3.8-flash-tts")
+        .to_string();
+    let piper_model_name = |key: &str| -> String {
+        let raw = settings
+            .raw
+            .get("voice")
+            .and_then(|v| v.get(key))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if raw.is_empty() {
+            return String::new();
+        }
+        std::path::Path::new(raw)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(raw)
+            .to_string()
+    };
+    let piper_ar = piper_model_name("piper_model_ar");
+    let piper_en = piper_model_name("piper_model_en");
     json!({
         "profile": stored,
         "effective": {
@@ -57,12 +86,23 @@ pub fn profile_payload(s: &AppState) -> Value {
         "voice_modes": ["jarvis", "custom"],
         "tts_engines": RUST_ENGINES,
         "voice_fx_modes": ["off"],
+        "gemini_tts": {"configured": has_gemini_key, "model": gemini_model},
+        "elevenlabs_configured": has_eleven_key,
         "kokoro": {"installed": false, "model": ""},
         "audar": {"installed": false, "gguf": "", "server_url": "", "ready_voices": [], "ready_count": 0},
         "dialects": dialects().values().map(|d| json!({
             "id": d.id, "language": d.language, "label": d.label, "label_native": d.label_native,
-            "voices": d.voices.iter().map(|v| json!({"id": v.id, "gender": v.gender,
-                "elevenlabs": eleven.contains(&v.id), "audar": false})).collect::<Vec<_>>(),
+            "voices": d.voices.iter().map(|v| json!({
+                "id": v.id,
+                "label": v.label,
+                "gender": v.gender,
+                "edge_voice": v.edge_voice,
+                "gemini_voice": crate::voice::tts::gemini_voice_for(&v.id, &v.gender),
+                "elevenlabs_custom": eleven.contains(&v.id),
+                "elevenlabs": has_eleven_key || eleven.contains(&v.id),
+                "piper_model": if d.language == "ar" { &piper_ar } else { &piper_en },
+                "audar": false,
+            })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "personas": personas().values().map(|p| json!({"id": p.id, "label": p.label, "label_native": p.label_native})).collect::<Vec<_>>(),
     })
@@ -255,10 +295,7 @@ async fn say(State(s): Shared, Json(req): Json<SpeakRequest>) -> Response {
     let voice = pipeline(&s);
     let id = identity::resolve(&s.runtime.settings, &load_profile(&s.runtime.settings));
     match voice.tts.synthesize(&req.text, language(&req.language).as_deref(), &id, "").await {
-        Ok(clip) => {
-            let samples = crate::voice::audio::resample(&clip.samples, clip.rate, crate::voice::audio::RATE);
-            ([(header::CONTENT_TYPE, "audio/wav")], wav_bytes(&samples)).into_response()
-        }
+        Ok(clip) => ([(header::CONTENT_TYPE, "audio/wav")], wav_bytes_at(&clip.samples, clip.rate)).into_response(),
         Err(e) => error(StatusCode::BAD_GATEWAY, e.to_string()),
     }
 }
@@ -314,15 +351,69 @@ struct TestRequest {
     language: String,
     #[serde(default)]
     text: String,
+    #[serde(default)]
+    tts_engine: String,
+    #[serde(default)]
+    dialect: String,
+    #[serde(default)]
+    voice: String,
+    #[serde(default)]
+    persona: Option<String>,
+}
+
+fn dialect_test_phrase(dialect_id: &str, assistant_name: &str, dialect_native: &str) -> String {
+    match dialect_id {
+        "syrian" => format!("أهلين، أنا {assistant_name}. هيك صوتي بالشامي، شو حابب نعمل هلأ؟"),
+        "lebanese" => format!("أهلين، أنا {assistant_name}. هيك صوتي باللبناني، كيف بقدر ساعدك هلّق؟"),
+        "jordanian" => format!("أهلين، أنا {assistant_name}. هيك صوتي بالأردني، شو بدك نعمل هسّا؟"),
+        "egyptian" => format!("أهلاً بيك، أنا {assistant_name}. ده صوتي بالمصري، تحب نبدأ بإيه دلوقتي؟"),
+        "saudi" => format!("يا هلا، أنا {assistant_name}. هذا صوتي بالنجدي، وش ودك نسوّي الحين؟"),
+        _ => format!("مرحباً، أنا {assistant_name}. هذا صوتي باللهجة {dialect_native}."),
+    }
 }
 
 async fn test(State(s): Shared, Json(req): Json<TestRequest>) -> Response {
     let lang = if req.language.starts_with("en") { "en" } else { "ar" };
-    let id = identity::resolve(&s.runtime.settings, &load_profile(&s.runtime.settings));
+    let mut preview = load_profile(&s.runtime.settings);
+    let base_id = identity::resolve(&s.runtime.settings, &preview);
+    if base_id.voice_mode != "jarvis" {
+        if !preview["assistant"].is_object() {
+            preview["assistant"] = json!({});
+        }
+        let assistant = preview["assistant"].as_object_mut().unwrap();
+        let engine = req.tts_engine.trim();
+        if !engine.is_empty() && RUST_ENGINES.contains(&engine) {
+            assistant.insert("tts_engine".into(), json!(engine));
+        }
+        let dialect = req.dialect.trim();
+        if !dialect.is_empty() {
+            if let Some(found) = find_dialect(dialect).filter(|f| f.language == lang) {
+                assistant.insert(format!("dialect_{lang}"), json!(found.id));
+                assistant.insert(format!("voice_{lang}"), json!(found.voices[0].id));
+            }
+        }
+        let voice_override = req.voice.trim();
+        if !voice_override.is_empty() {
+            if let Some(option) = find_voice(voice_override) {
+                if let Some((d_id, _)) = option.id.rsplit_once('.') {
+                    if find_dialect(d_id).is_some_and(|d| d.language == lang) {
+                        assistant.insert(format!("dialect_{lang}"), json!(d_id));
+                        assistant.insert(format!("voice_{lang}"), json!(option.id));
+                    }
+                }
+            }
+        }
+        if let Some(p) = req.persona.as_deref().map(str::trim) {
+            if p.is_empty() || personas().contains_key(p) {
+                assistant.insert("persona".into(), json!(p));
+            }
+        }
+    }
+    let id = identity::resolve(&s.runtime.settings, &preview);
     let speech = id.speech(lang);
     let text = if req.text.trim().is_empty() {
         if lang == "ar" {
-            format!("أهلين، أنا {}. هذا صوتي باللهجة {}.", id.assistant_name, speech.dialect.label_native)
+            dialect_test_phrase(&speech.dialect.id, &id.assistant_name, &speech.dialect.label_native)
         } else {
             format!("Hello, I'm {}. This is my {} voice.", id.assistant_name, speech.dialect.label)
         }
@@ -335,7 +426,8 @@ async fn test(State(s): Shared, Json(req): Json<TestRequest>) -> Response {
         Ok(clip) => {
             let seconds = clip.samples.len() as f64 / clip.rate as f64;
             let _ = voice.player.play(&clip.samples, clip.rate).await;
-            Json(json!({"ok": true, "text": text, "engine": id.tts_engine, "voice": speech.voice.id,
+            Json(json!({"ok": true, "text": text, "requested_engine": id.tts_engine, "engine": clip.engine,
+                        "voice": speech.voice.id, "engine_voice": clip.voice, "rate": clip.rate,
                         "seconds": (seconds * 100.0).round() / 100.0,
                         "synth_seconds": (started.elapsed().as_secs_f64() * 100.0).round() / 100.0})).into_response()
         }
@@ -348,5 +440,40 @@ async fn credits(State(s): Shared) -> Json<Value> {
     if id.tts_engine != "elevenlabs" {
         return Json(json!({"ok": false, "in_use": false, "error": "ElevenLabs is not the voice engine"}));
     }
-    Json(json!({"ok": false, "in_use": true, "error": "credit display comes in a later phase"}))
+    let Ok(key) = std::env::var("ELEVENLABS_API_KEY").map(|k| k.trim().to_string()) else {
+        return Json(json!({"ok": false, "in_use": true, "error": "ELEVENLABS_API_KEY is not set"}));
+    };
+    if key.is_empty() {
+        return Json(json!({"ok": false, "in_use": true, "error": "ELEVENLABS_API_KEY is not set"}));
+    }
+    let resp = match reqwest::Client::new()
+        .get("https://api.elevenlabs.io/v1/user/subscription")
+        .header("xi-api-key", key)
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => return Json(json!({"ok": false, "in_use": true, "error": format!("ElevenLabs: {e}")})),
+    };
+    let status = resp.status().as_u16();
+    let body: Value = resp.json().await.unwrap_or_default();
+    if status >= 400 {
+        let detail = body["detail"]["message"].as_str().unwrap_or("request failed");
+        return Json(json!({"ok": false, "in_use": true, "error": format!("HTTP {status}: {detail}")}));
+    }
+    let count = body["character_count"].as_u64();
+    let limit = body["character_limit"].as_u64();
+    let remaining = match (count, limit) {
+        (Some(c), Some(l)) => Some(l.saturating_sub(c)),
+        _ => None,
+    };
+    Json(json!({
+        "ok": true,
+        "in_use": true,
+        "tier": body["tier"].as_str().unwrap_or(""),
+        "character_count": count,
+        "character_limit": limit,
+        "remaining": remaining,
+    }))
 }

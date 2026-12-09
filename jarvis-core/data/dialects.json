@@ -19,14 +19,14 @@
      "id": "syrian.f2",
      "gender": "female",
      "label": "Female 2",
-     "edge_voice": "ar-SY-AmanyNeural",
+     "edge_voice": "ar-LB-LaylaNeural",
      "persona_default": "dalou3a"
     },
     {
      "id": "syrian.f3",
      "gender": "female",
      "label": "Female 3",
-     "edge_voice": "ar-SY-AmanyNeural",
+     "edge_voice": "ar-JO-SanaNeural",
      "persona_default": "dalou3a"
     },
     {
@@ -87,14 +87,14 @@
      "id": "lebanese.f2",
      "gender": "female",
      "label": "Female 2",
-     "edge_voice": "ar-LB-LaylaNeural",
+     "edge_voice": "ar-SY-AmanyNeural",
      "persona_default": "dalou3a"
     },
     {
      "id": "lebanese.f3",
      "gender": "female",
      "label": "Female 3",
-     "edge_voice": "ar-LB-LaylaNeural",
+     "edge_voice": "ar-JO-SanaNeural",
      "persona_default": "dalou3a"
     },
     {
@@ -155,7 +155,7 @@
      "id": "jordanian.f2",
      "gender": "female",
      "label": "Female 2",
-     "edge_voice": "ar-JO-SanaNeural",
+     "edge_voice": "ar-LB-LaylaNeural",
      "persona_default": "dalou3a"
     },
     {
@@ -216,14 +216,14 @@
      "id": "egyptian.f2",
      "gender": "female",
      "label": "Female 2",
-     "edge_voice": "ar-EG-SalmaNeural",
+     "edge_voice": "ar-AE-FatimaNeural",
      "persona_default": "dalou3a"
     },
     {
      "id": "egyptian.f3",
      "gender": "female",
      "label": "Female 3",
-     "edge_voice": "ar-EG-SalmaNeural",
+     "edge_voice": "ar-QA-AmalNeural",
      "persona_default": "dalou3a"
     },
     {
@@ -284,7 +284,7 @@
      "id": "saudi.f2",
      "gender": "female",
      "label": "Female 2",
-     "edge_voice": "ar-SA-ZariyahNeural",
+     "edge_voice": "ar-AE-FatimaNeural",
      "persona_default": "dalou3a"
     },
     {
@@ -345,7 +345,7 @@
      "id": "msa.f2",
      "gender": "female",
      "label": "Female 2",
-     "edge_voice": "ar-SA-ZariyahNeural",
+     "edge_voice": "ar-AE-FatimaNeural",
      "persona_default": "dalou3a"
     },
     {

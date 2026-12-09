@@ -324,6 +324,7 @@ impl VoicePipeline {
     async fn speak_stream(self: &Arc<Self>, mut rx: mpsc::UnboundedReceiver<String>, language: &str) {
         let identity = self.identity();
         let (clips_tx, mut clips_rx) = mpsc::channel(2);
+        let min_chars = (voice_f64(&self.settings, "tts_chunk_chars", 180.0) / 3.0).clamp(45.0, 90.0) as usize;
         // Synthesis runs one sentence ahead of playback.
         let producer = {
             let tts = self.tts.clone();
@@ -346,7 +347,7 @@ impl VoicePipeline {
                 while let Some(delta) = rx.recv().await {
                     if interrupted.load(Ordering::Relaxed) { return; }
                     buffer.push_str(&delta);
-                    let (sentences, rest) = extract_sentences(&buffer, 18);
+                    let (sentences, rest) = extract_sentences(&buffer, min_chars);
                     buffer = rest;
                     for sentence in sentences {
                         if let Some(clip) = say(sentence.clone(), previous.clone()).await {

@@ -306,26 +306,67 @@
     return all.filter((d) => d.language === lang);
   }
 
+  function activeTtsEngine() {
+    return (
+      ($("profTtsEngine") && $("profTtsEngine").value) ||
+      (vmState.profileData && vmState.profileData.effective && vmState.profileData.effective.tts_engine) ||
+      "gemini"
+    );
+  }
+
+  function genderLabel(gender) {
+    if (!isAr()) return gender || "";
+    if (gender === "female") return "أنثى";
+    if (gender === "male") return "ذكر";
+    return gender || "";
+  }
+
+  function formatVoiceOptionLabel(v, engine) {
+    const g = genderLabel(v.gender);
+    if (engine === "gemini") {
+      const voiceName = v.gemini_voice || v.label || v.id;
+      const parts = [g, "Gemini"].filter(Boolean);
+      return `${v.id} — ${voiceName} (${parts.join(" · ")})`;
+    }
+    if (engine === "edge") {
+      const edgeName = v.edge_voice || v.label || v.id;
+      const parts = [g, "Edge"].filter(Boolean);
+      return `${v.id} — ${edgeName} (${parts.join(" · ")})`;
+    }
+    if (engine === "elevenlabs") {
+      const tag = v.elevenlabs_custom
+        ? isAr()
+          ? "صوت مخصّص"
+          : "Custom"
+        : isAr()
+          ? "متعدد اللغات"
+          : "Multilingual";
+      const parts = [g, "11Labs"].filter(Boolean);
+      return `${v.id} — ${tag} (${parts.join(" · ")})`;
+    }
+    if (engine === "piper") {
+      const pModel = v.piper_model || (isAr() ? "موديل غير مضبوط" : "model not set");
+      const parts = [g, "Piper"].filter(Boolean);
+      return `${v.id} — ${pModel} (${parts.join(" · ")})`;
+    }
+    return g ? `${v.id} (${g})` : v.id;
+  }
+
   function populateVoicesForDialect(lang, dialectId, preferredVoiceId) {
     const voiceSel = $(lang === "ar" ? "profVoiceAr" : "profVoiceEn");
     if (!voiceSel) return;
     const dialects = getDialectsByLang(lang);
     const dialect = dialects.find((d) => d.id === dialectId) || dialects[0];
     const voices = (dialect && dialect.voices) || [];
+    const engine = activeTtsEngine();
+    const keepCurrent = preferredVoiceId || voiceSel.value || "";
 
     voiceSel.innerHTML = voices
-      .map((v) => {
-        const tags = [];
-        if (v.gender) tags.push(v.gender);
-        if (v.audar) tags.push("Audar");
-        if (v.elevenlabs) tags.push("11Labs");
-        const label = tags.length ? `${v.id} (${tags.join(" · ")})` : v.id;
-        return `<option value="${esc(v.id)}">${esc(label)}</option>`;
-      })
+      .map((v) => `<option value="${esc(v.id)}">${esc(formatVoiceOptionLabel(v, engine))}</option>`)
       .join("");
 
-    if (preferredVoiceId && voices.some((v) => v.id === preferredVoiceId)) {
-      voiceSel.value = preferredVoiceId;
+    if (keepCurrent && voices.some((v) => v.id === keepCurrent)) {
+      voiceSel.value = keepCurrent;
     } else if (voices.length) {
       voiceSel.value = voices[0].id;
     }
@@ -416,24 +457,43 @@
         personaSel.value = eff.persona || "";
       }
 
-      // Dialects & voices (dynamically filtered per language)
-      populateDialectAndVoiceSelects(eff);
-
-      // TTS Engines
+      // TTS Engines (populate before dialects/voices so voice labels match the active engine)
       const engSel = $("profTtsEngine");
       if (engSel && Array.isArray(data.tts_engines)) {
-        const kokoroOk = data.kokoro && data.kokoro.installed;
-        const audarOk = data.audar && data.audar.installed;
+        const geminiOk = Boolean(data.gemini_tts && data.gemini_tts.configured);
+        const elevenOk = Boolean(data.elevenlabs_configured);
         engSel.innerHTML = data.tts_engines
           .map((e) => {
             let label = e;
-            if (e === "kokoro") label = kokoroOk ? "kokoro (local ✓)" : "kokoro (not installed)";
-            else if (e === "audar") label = audarOk ? "audar (local ✓)" : "audar (not installed)";
+            if (e === "gemini") {
+              label = isAr()
+                ? geminiOk
+                  ? "Gemini Neural (بشري + لهجات عربية ✓)"
+                  : "Gemini Neural (غير مضبوط)"
+                : geminiOk
+                  ? "Gemini Neural (Human + Arabic Dialects ✓)"
+                  : "Gemini Neural (not configured)";
+            } else if (e === "elevenlabs") {
+              label = isAr()
+                ? elevenOk
+                  ? "ElevenLabs (بشري ✓)"
+                  : "ElevenLabs (غير مضبوط)"
+                : elevenOk
+                  ? "ElevenLabs (Human ✓)"
+                  : "ElevenLabs (not configured)";
+            } else if (e === "edge") {
+              label = isAr() ? "Microsoft Edge (مجاني)" : "Microsoft Edge (Free)";
+            } else if (e === "piper") {
+              label = isAr() ? "Piper (محلي بدون إنترنت)" : "Piper (Offline)";
+            }
             return `<option value="${esc(e)}">${esc(label)}</option>`;
           })
           .join("");
         if (eff.tts_engine) engSel.value = eff.tts_engine;
       }
+
+      // Dialects & voices (dynamically filtered per language and engine)
+      populateDialectAndVoiceSelects(eff);
 
       // Voice FX
       const fxSel = $("profVoiceFx");
@@ -635,11 +695,19 @@
       statusEl.classList.remove("hidden");
     }
     try {
+      const body = { language: lang };
+      if ($("profTtsEngine")?.value) body.tts_engine = $("profTtsEngine").value;
+      const dSel = $(lang === "en" ? "profDialectEn" : "profDialectAr");
+      const vSel = $(lang === "en" ? "profVoiceEn" : "profVoiceAr");
+      if (dSel?.value) body.dialect = dSel.value;
+      if (vSel?.value) body.voice = vSel.value;
+      if ($("profPersona")) body.persona = $("profPersona").value;
       const res = await api("/api/voice/test", {
         method: "POST",
-        body: JSON.stringify({ language: lang }),
+        body: JSON.stringify(body),
       });
-      const summary = `${res.engine || "tts"} · ${res.voice || lang}${res.voice_fx && res.voice_fx !== "off" ? ` · fx:${res.voice_fx}` : ""}`;
+      const voiceShown = res.engine_voice ? `${res.voice || lang} (${res.engine_voice})` : res.voice || lang;
+      const summary = `${res.engine || "tts"} · ${voiceShown}${res.voice_fx && res.voice_fx !== "off" ? ` · fx:${res.voice_fx}` : ""}`;
       if (statusEl) {
         statusEl.textContent = `${summary} — "${res.text || ""}"`;
       }
@@ -1412,12 +1480,18 @@
       applyVoiceLockState(e.target.value);
     });
 
-    // Dynamic dialect -> voice filtering
+    // Dynamic dialect & TTS engine -> voice list refresh
     $("profDialectAr")?.addEventListener("change", (e) => {
       populateVoicesForDialect("ar", e.target.value, "");
     });
     $("profDialectEn")?.addEventListener("change", (e) => {
       populateVoicesForDialect("en", e.target.value, "");
+    });
+    $("profTtsEngine")?.addEventListener("change", () => {
+      const arSel = $("profDialectAr");
+      const enSel = $("profDialectEn");
+      if (arSel) populateVoicesForDialect("ar", arSel.value, $("profVoiceAr")?.value || "");
+      if (enSel) populateVoicesForDialect("en", enSel.value, $("profVoiceEn")?.value || "");
     });
 
     // Save profile, test voice, devices, credits, Audar
@@ -1489,6 +1563,10 @@
       updateMicState(vmState.sysState, vmState.voiceActive, vmState.voiceBooting);
       if (vmState.profileData) {
         renderAudarStatus(vmState.profileData);
+        const arSel = $("profDialectAr");
+        const enSel = $("profDialectEn");
+        if (arSel) populateVoicesForDialect("ar", arSel.value, $("profVoiceAr")?.value || "");
+        if (enSel) populateVoicesForDialect("en", enSel.value, $("profVoiceEn")?.value || "");
       }
       if (vmState.modelsData) {
         populateModelSelectors();
