@@ -10,10 +10,12 @@ use tokio::sync::Mutex;
 use crate::assistant::Assistant;
 use crate::config::Settings;
 use crate::events::EventBus;
-use crate::life::Life;
+use crate::life::digest::Renderer;
+use crate::life::{Life, Needs};
 use crate::memory::MemoryStore;
 use crate::permissions::{mode_label, PermissionManager};
 use crate::providers::Catalog;
+use crate::quick::QuickModel;
 use crate::tools::{self, Registry};
 
 /// `<data>/profile.json`: the dashboard's saved choices (Jarvis's file layout).
@@ -76,8 +78,11 @@ pub struct Runtime {
     pub tools: Arc<Registry>,
     pub memory: Option<MemoryStore>,
     pub assistant: Arc<Assistant>,
+    /// For the quick-ask popup: nothing it does reaches the main conversation.
+    pub silent: Arc<Assistant>,
     pub profile: ProfileStore,
     pub life: Life,
+    pub quick: Arc<QuickModel>,
     pub chat_lock: Mutex<()>,
     pub config_model: String,
     pub config_permission_mode: String,
@@ -119,12 +124,30 @@ impl Runtime {
             None
         };
 
-        let life = Life::new(&data, Some(bus.clone()));
+        let catalog = Arc::new(Catalog::new(&settings));
+        let saved_model = saved["ai"]["model"].as_str().unwrap_or("").to_string();
+        let model = if !saved_model.is_empty() && catalog.resolve(&saved_model).is_ok() {
+            saved_model
+        } else {
+            settings.models.default.clone()
+        };
+        let quick = QuickModel::new(catalog.clone(), &model);
+        quick.follow(&bus);
+
         let mut registry = Registry::new(permissions, Some(bus.clone()));
+        let life = Life::new(Needs {
+            data: &data,
+            settings: &settings,
+            bus: bus.clone(),
+            model: quick.clone(),
+            incognito: registry.incognito.clone(),
+            render: Some(speech_renderer(&settings)),
+        });
         if settings.tools.enabled {
             tools::utility::register(&mut registry);
             life.register(&mut registry);
             tools::files::register(&mut registry);
+            tools::documents::register(&mut registry);
             if settings.tools.allow_shell {
                 tools::shell::register(&mut registry);
             }
@@ -134,20 +157,17 @@ impl Runtime {
                 tools::memory_tools::register(&mut registry, memory.clone());
             }
         }
-        let tools = Arc::new(registry);
+        let tools = registry.share();
         life.start(&tools);
-        let catalog = Arc::new(Catalog::new(&settings));
 
-        let saved_model = saved["ai"]["model"].as_str().unwrap_or("").to_string();
-        let model = if !saved_model.is_empty() && catalog.resolve(&saved_model).is_ok() {
-            saved_model
-        } else {
-            settings.models.default.clone()
-        };
         let assistant = Arc::new(Assistant::new(
             settings.clone(), catalog.clone(), bus.clone(), tools.clone(), memory.clone(), "web", Some(model),
         ));
         assistant.load_history(None).await;
+        // Quick asks are silent: their own bus, so no tab speaks or shows them; no memory.
+        let silent = Arc::new(Assistant::new(
+            settings.clone(), catalog.clone(), EventBus::new(), tools.clone(), None, "silent", None,
+        ));
 
         Ok(Arc::new(Self {
             config_model: settings.models.default.clone(),
@@ -158,8 +178,10 @@ impl Runtime {
             tools,
             memory,
             assistant,
+            silent,
             profile,
             life,
+            quick,
             chat_lock: Mutex::new(()),
             sample: std::sync::Mutex::new(None),
             voice: std::sync::OnceLock::new(),
@@ -173,7 +195,7 @@ impl Runtime {
                 let voice = crate::voice::pipeline::VoicePipeline::new(
                     self.settings.clone(), self.assistant.clone(), self.bus.clone(), self.tools.permissions.clone(),
                 );
-                // Timers and reminders are said aloud while the voice loop runs.
+                // Timers, reminders and the morning digest are said aloud while the voice loop runs.
                 let (bus, me) = (self.bus.clone(), Arc::downgrade(&voice));
                 tokio::spawn(async move {
                     let mut rx = bus.subscribe();
@@ -181,6 +203,7 @@ impl Runtime {
                         let spoken = match event["type"].as_str() {
                             Some("timer") => event["message"].as_str().map(str::to_string),
                             Some("reminder") => event["text"].as_str().map(|text| format!("تذكير: {text}")),
+                            Some("digest_speak") => event["text"].as_str().map(str::to_string),
                             _ => None,
                         };
                         let Some(spoken) = spoken else { continue };
@@ -280,6 +303,18 @@ impl Runtime {
             "network_rx_per_s": rx_rate.round(), "network_tx_per_s": tx_rate.round(),
         })
     }
+}
+
+/// The digest's audio, in the voice the user chose.
+fn speech_renderer(settings: &Settings) -> Renderer {
+    let settings = settings.clone();
+    Arc::new(move |text| {
+        let settings = settings.clone();
+        Box::pin(async move {
+            let identity = crate::voice::identity::resolve(&settings, &crate::assistant::load_profile(&settings));
+            crate::voice::tts::TtsEngine::new(settings, None).render(&text, &identity).await
+        })
+    })
 }
 
 fn disk_usage(path: &str) -> (u64, u64) {

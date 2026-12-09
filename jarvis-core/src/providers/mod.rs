@@ -240,6 +240,32 @@ impl Catalog {
         }
     }
 
+    /// A model on this machine: what it reads never leaves it.
+    pub fn is_local(&self, reference: &str) -> bool {
+        let name = reference.split('/').next().unwrap_or("");
+        self.configs.get(name).is_some_and(|cfg| {
+            let url = cfg.base_url.as_deref().unwrap_or("http://localhost");
+            cfg.kind == "ollama" && ["localhost", "127.0.0.1", "[::1]"].iter().any(|host| url.contains(host))
+        })
+    }
+
+    /// One answer, without tools or history: the streamed text put together.
+    pub async fn complete(&self, reference: &str, messages: Vec<Message>, max_tokens: u32) -> Result<String, ProviderError> {
+        use futures::StreamExt;
+        let (provider, model) = self.resolve(reference)?;
+        let request = Request { model, messages, tools: vec![], temperature: 0.2, max_tokens: Some(max_tokens) };
+        let mut stream = provider.stream(request);
+        let mut text = String::new();
+        while let Some(event) = stream.next().await {
+            match event? {
+                StreamEvent::Delta(delta) => text.push_str(&delta),
+                StreamEvent::Done(_) => break,
+                StreamEvent::ToolCalls(_) => {}
+            }
+        }
+        Ok(text)
+    }
+
     pub async fn list_models(&self) -> Vec<ProviderModels> {
         let jobs = self.providers.iter().map(|(name, provider)| {
             let configured = self.is_configured(name);

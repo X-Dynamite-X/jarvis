@@ -39,6 +39,11 @@ pub fn is_phantom(text: &str) -> bool {
 }
 
 pub fn wav_bytes(samples: &[i16]) -> Vec<u8> {
+    wav_bytes_at(samples, RATE)
+}
+
+/// 16-bit mono WAV at any sample rate.
+pub fn wav_bytes_at(samples: &[i16], rate: u32) -> Vec<u8> {
     let data_len = (samples.len() * 2) as u32;
     let mut out = Vec::with_capacity(44 + data_len as usize);
     out.extend(b"RIFF");
@@ -47,8 +52,8 @@ pub fn wav_bytes(samples: &[i16]) -> Vec<u8> {
     out.extend(16u32.to_le_bytes());
     out.extend(1u16.to_le_bytes());
     out.extend(1u16.to_le_bytes());
-    out.extend(RATE.to_le_bytes());
-    out.extend((RATE * 2).to_le_bytes());
+    out.extend(rate.to_le_bytes());
+    out.extend((rate * 2).to_le_bytes());
     out.extend(2u16.to_le_bytes());
     out.extend(16u16.to_le_bytes());
     out.extend(b"data");

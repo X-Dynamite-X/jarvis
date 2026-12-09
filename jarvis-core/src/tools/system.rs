@@ -13,7 +13,7 @@ use super::{arg_bool, arg_i64, arg_str, schema, Assessment, Registry, Tool};
 use crate::events::EventBus;
 use crate::permissions::Risk;
 
-async fn cmd(argv: &[&str], timeout: u64, stdin: Option<&str>) -> super::exec::Output {
+pub(crate) async fn cmd(argv: &[&str], timeout: u64, stdin: Option<&str>) -> super::exec::Output {
     let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
     run(&argv, Duration::from_secs(timeout), None, stdin, None).await
 }

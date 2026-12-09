@@ -414,6 +414,28 @@ impl TtsEngine {
         }
     }
 
+    /// A whole text as one clip, sentence by sentence with a short pause between them.
+    /// None when nothing could be said, or when the voices disagree on the sample rate
+    /// (a fallback voice took over half way).
+    pub async fn render(&self, text: &str, identity: &Identity) -> Option<AudioClip> {
+        const PAUSE_SECONDS: f32 = 0.25;
+        let (mut sentences, rest) = extract_sentences(&format!("{}\n", text.trim()), 1);
+        sentences.push(rest);
+        let mut clips: Vec<AudioClip> = vec![];
+        let mut previous = String::new();
+        for sentence in sentences.into_iter().filter(|s| !s.trim().is_empty()) {
+            clips.push(self.synthesize(&sentence, None, identity, &previous).await.ok()?);
+            previous = sentence;
+        }
+        let rate = clips.first()?.rate;
+        if clips.iter().any(|c| c.rate != rate) {
+            return None;
+        }
+        let pause = vec![0i16; (rate as f32 * PAUSE_SECONDS) as usize];
+        let samples = clips.iter().map(|c| c.samples.as_slice()).collect::<Vec<_>>().join(pause.as_slice());
+        Some(AudioClip { samples, rate })
+    }
+
     pub async fn synthesize(&self, text: &str, language: Option<&str>, identity: &Identity, previous: &str) -> Result<AudioClip, TtsError> {
         let language = guess_language(text, language);
         let speech = identity.speech(&language).clone();

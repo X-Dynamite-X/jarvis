@@ -70,7 +70,8 @@ pub fn from_jarvis(source: &Path, target: &Path, force: bool) -> Result<String> 
         }
     }
 
-    for (name, label) in [("profile.json", "profile"), ("tasks.json", "tasks"), ("modes.json", "modes")] {
+    for (name, label) in [("profile.json", "profile"), ("tasks.json", "tasks"), ("modes.json", "modes"),
+                          ("proactive.json", "proactive settings")] {
         if let Some(line) = copy_file_once(&source.join(name), &target.join(name), label, force)? {
             report.push(line);
         }

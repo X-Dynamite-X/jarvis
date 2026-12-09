@@ -6,7 +6,9 @@
 //! the page carries it. A request by an unknown Host name is refused (DNS rebinding).
 //! Routes of later phases answer 501 with a short reason, which the dashboard shows.
 
+mod day_routes;
 mod desktop_routes;
+mod google_routes;
 mod life_routes;
 mod routes;
 mod voice_routes;
@@ -103,7 +105,8 @@ async fn guard(State(state): Shared, request: Request, next: Next) -> Response {
         return error(StatusCode::BAD_REQUEST, "unknown host name");
     }
     let path = request.uri().path().to_string();
-    let protected = path.starts_with("/api/") || path == "/ws";
+    // `/ask` carries the token in its page, so it needs the token too (`/ask?token=…`).
+    let protected = path.starts_with("/api/") || path == "/ws" || path == "/ask";
     if protected {
         let presented = presented_token(request.headers(), request.uri().query());
         if !same(&presented, &state.token) {
@@ -165,6 +168,8 @@ pub fn router(state: AppState) -> Router {
         .merge(voice_routes::routes())
         .merge(life_routes::routes())
         .merge(desktop_routes::routes())
+        .merge(google_routes::routes())
+        .merge(day_routes::routes())
         .fallback(|| async { error(StatusCode::NOT_IMPLEMENTED, "Jarvis: this part of Jarvis comes in a later phase") })
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)

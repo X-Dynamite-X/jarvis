@@ -5,6 +5,7 @@
 //! written by someone else (web pages, files, programs) is fenced as untrusted text.
 
 pub mod calc;
+pub mod documents;
 pub mod exec;
 pub mod files;
 pub mod hints;
@@ -156,6 +157,16 @@ impl ToolResult {
 /// Told about every tool call that ran: its name, arguments and result.
 pub type Observer = Arc<dyn Fn(&str, &Value, &ToolResult) + Send + Sync>;
 
+/// The shared registry, reachable once it exists: for tools that call other tools.
+#[derive(Clone, Default)]
+pub struct Later(Arc<std::sync::OnceLock<std::sync::Weak<Registry>>>);
+
+impl Later {
+    pub fn get(&self) -> Option<Arc<Registry>> {
+        self.0.get().and_then(std::sync::Weak::upgrade)
+    }
+}
+
 #[derive(Clone)]
 pub struct Registry {
     pub tools: BTreeMap<String, Tool>,
@@ -163,6 +174,7 @@ pub struct Registry {
     pub bus: Option<EventBus>,
     pub incognito: Arc<std::sync::atomic::AtomicBool>,
     observers: Vec<Observer>,
+    later: Later,
 }
 
 impl Registry {
@@ -173,7 +185,21 @@ impl Registry {
             bus,
             incognito: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             observers: vec![],
+            later: Later::default(),
         }
+    }
+
+    /// A handle that reaches this registry once [`Registry::share`] has run.
+    pub fn later(&self) -> Later {
+        self.later.clone()
+    }
+
+    /// The final, shared registry; the handles from [`Registry::later`] now reach it.
+    pub fn share(self) -> Arc<Self> {
+        let later = self.later.clone();
+        let shared = Arc::new(self);
+        let _ = later.0.set(Arc::downgrade(&shared));
+        shared
     }
 
     pub fn observe(&mut self, observer: Observer) {

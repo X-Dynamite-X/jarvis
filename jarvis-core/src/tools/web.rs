@@ -89,6 +89,16 @@ fn host_port(url: &str) -> Option<(String, u16)> {
     Some((host, parsed.port_or_known_default()?))
 }
 
+/// False for addresses inside this machine or network: a page must not lead there.
+pub async fn public_url(url: &str) -> bool {
+    let Some((host, port)) = host_port(url).filter(|_| url.starts_with("http://") || url.starts_with("https://"))
+    else {
+        return false;
+    };
+    let found = addresses(&host, port).await;
+    !found.is_empty() && found.iter().all(|a| !is_private(&a.ip()) && !is_metadata(&a.ip()))
+}
+
 /// Synchronous assessment (it runs before the confirmation): resolves the name once.
 pub fn assess_fetch(args: &Value) -> Assessment {
     let url = arg_str(args, "url").trim().to_string();

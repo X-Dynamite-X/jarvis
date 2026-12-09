@@ -6,9 +6,11 @@
 
 pub mod config;
 pub mod events;
+pub mod google;
 pub mod memory;
 pub mod permissions;
 pub mod providers;
+pub mod quick;
 pub mod textsim;
 pub mod tools;
 pub mod assistant;

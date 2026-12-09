@@ -26,7 +26,7 @@ fn shorten(text: &str, limit: usize) -> String {
     out
 }
 
-fn read_risk(args: &Value) -> Assessment {
+pub fn read_risk(args: &Value) -> Assessment {
     let raw = arg_str(args, "path");
     if !raw.trim().is_empty() && is_sensitive_path(&super::paths::expand(raw.trim())) {
         Assessment { risk: Risk::Dangerous, reason: "ملف قد يحتوي أسرارًا".into(), blocked: false }

@@ -212,6 +212,40 @@ pub struct LoggingConfig {
     pub level: String,
 }
 
+/// Google Calendar: read only unless `write`, which asks for more at the next connect.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CalendarConfig {
+    pub enabled: bool,
+    pub write: bool,
+}
+
+impl Default for CalendarConfig {
+    fn default() -> Self {
+        Self { enabled: true, write: false }
+    }
+}
+
+/// The morning briefing, prepared at `time` and read out at the first activity after it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DigestConfig {
+    pub enabled: bool,
+    /// `HH:MM`, local time.
+    pub time: String,
+    /// For the weather; empty = no weather.
+    pub city: String,
+    pub language: String,
+    /// Empty = the active model.
+    pub model: String,
+}
+
+impl Default for DigestConfig {
+    fn default() -> Self {
+        Self { enabled: false, time: "07:30".into(), city: String::new(), language: "Arabic".into(), model: String::new() }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -223,6 +257,8 @@ pub struct Settings {
     pub memory: MemoryConfig,
     pub server: ServerConfig,
     pub logging: LoggingConfig,
+    pub calendar: CalendarConfig,
+    pub digest: DigestConfig,
     pub system_prompt: String,
     pub security_prompt: String,
     #[serde(skip)]
@@ -243,6 +279,8 @@ impl Default for Settings {
             memory: MemoryConfig::default(),
             server: ServerConfig::default(),
             logging: LoggingConfig::default(),
+            calendar: CalendarConfig::default(),
+            digest: DigestConfig::default(),
             system_prompt: FALLBACK_PROMPT.into(),
             security_prompt: String::new(),
             config_path: None,
