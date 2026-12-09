@@ -6,18 +6,32 @@
 <meta name="jarvis-token" content="__JARVIS_TOKEN__">
 <title>Jarvis</title>
 <style>
-:root{color-scheme:dark}
+:root,html{color-scheme:dark;accent-color:#57d9ff;scrollbar-color:rgba(87,217,255,.35) transparent;scrollbar-width:thin}
 *{box-sizing:border-box}
+::selection{background:rgba(87,217,255,.28);color:#fff}
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(87,217,255,.28);border-radius:99px}
+::-webkit-scrollbar-thumb:hover{background:rgba(87,217,255,.5)}
 body{margin:0;min-height:100vh;background:#071018;color:#f1fbff;font:15px/1.7 system-ui,"Noto Sans Arabic",sans-serif;padding:14px;display:grid;grid-template-rows:auto auto 1fr auto;gap:10px}
 .modes{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .orb{width:14px;height:14px;border-radius:50%;background:#57d9ff;margin-inline-end:6px}
 .orb[data-s=busy]{background:#ffcf6b}.orb[data-s=err]{background:#ff8d8d}
-button,input{font:inherit;color:inherit;background:#0d1a24;border:1px solid #24465a;border-radius:9px;padding:7px 12px}
-button{cursor:pointer}button[aria-pressed=true],button.go{background:#12405a;border-color:#57d9ff}
+button,input,select,textarea{font:inherit;color:#f1fbff;background:#0d1a24;border:1px solid #24465a;border-radius:9px;padding:7px 12px}
+select{background-color:#071426;color:#f1fbff}
+select option{background-color:#071426;color:#f1fbff}
+select option:checked,select option:hover,select option:focus{background-color:#13375a;color:#fff}
+select optgroup{background-color:#0b1d36;color:#67e8f9;font-weight:700;font-style:normal}
+input::placeholder,textarea::placeholder{color:#8fb4cc;opacity:1}
+button{cursor:pointer}
+button:hover:not(:disabled){background:#132838;border-color:#3f7a9c}
+button[aria-pressed=true],button.go{background:#12405a;border-color:#57d9ff;color:#fff}
+button[aria-pressed=true]:hover:not(:disabled),button.go:hover:not(:disabled){background:#185170}
+button:disabled,input:disabled,select:disabled{opacity:.52;cursor:not-allowed}
 :focus-visible{outline:2px solid #57d9ff;outline-offset:2px}
 form{display:flex;gap:8px}input{flex:1;min-width:0}
-#out{white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;background:#0a151e;border-radius:10px;padding:12px}
-#confirm{border:1px solid #ffcf6b;border-radius:10px;padding:10px;display:grid;gap:8px}
+#out{white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;background:#0a151e;border:1px solid #1b384a;border-radius:10px;padding:12px;color:#f1fbff}
+#confirm{background:#1a1509;color:#fef3c7;border:1px solid #ffcf6b;border-radius:10px;padding:10px;display:grid;gap:8px}
 #confirm[hidden]{display:none}
 </style>
 </head>
