@@ -146,6 +146,8 @@ impl Runtime {
         quick.follow(&bus);
 
         let mut registry = Registry::new(permissions, Some(bus.clone()));
+        let screen_assistant: Arc<std::sync::OnceLock<std::sync::Weak<Assistant>>> =
+            Arc::new(std::sync::OnceLock::new());
         let life = Life::new(Needs {
             data: &data,
             settings: &settings,
@@ -163,6 +165,20 @@ impl Runtime {
                 tools::shell::register(&mut registry);
             }
             tools::system::register(&mut registry, Some(bus.clone()));
+            let screen_cell = screen_assistant.clone();
+            let screen_fallback_model = model.clone();
+            let current_model_fn: tools::screen::CurrentModelFn = Arc::new(move || {
+                let cell = screen_cell.clone();
+                let fallback = screen_fallback_model.clone();
+                Box::pin(async move {
+                    if let Some(assistant) = cell.get().and_then(std::sync::Weak::upgrade) {
+                        assistant.model().await
+                    } else {
+                        fallback
+                    }
+                })
+            });
+            tools::screen::register(&mut registry, catalog.clone(), current_model_fn, data.clone());
             tools::web::register(&mut registry, settings.server.port);
             crate::connectors::agents::register(&crate::connectors::agents::Connectors::new(&settings, Some(bus.clone())), &mut registry);
             crate::connectors::router::register(&mut registry);
@@ -195,6 +211,7 @@ impl Runtime {
         let assistant = Arc::new(Assistant::new(
             settings.clone(), catalog.clone(), bus.clone(), tools.clone(), memory.clone(), "web", Some(model),
         ));
+        let _ = screen_assistant.set(Arc::downgrade(&assistant));
         assistant.load_history(None).await;
         meta.attach(&assistant);
         // Quick asks are silent: their own bus, so no tab speaks or shows them; no memory.

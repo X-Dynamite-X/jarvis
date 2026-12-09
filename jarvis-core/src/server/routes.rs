@@ -216,6 +216,8 @@ async fn confirm(State(s): Shared, Json(req): Json<Confirm>) -> Response {
 #[derive(Deserialize)]
 struct Chat {
     text: String,
+    #[serde(default)]
+    attach_screen: bool,
 }
 
 async fn chat(State(s): Shared, Json(req): Json<Chat>) -> Response {
@@ -223,12 +225,35 @@ async fn chat(State(s): Shared, Json(req): Json<Chat>) -> Response {
     if text.is_empty() {
         return error(StatusCode::BAD_REQUEST, "empty message");
     }
+    if req.attach_screen && s.runtime.incognito() {
+        return error(
+            StatusCode::FORBIDDEN,
+            "screen capture is disabled in incognito mode (رؤية الشاشة معطّلة في وضع التخفي)",
+        );
+    }
+    let images = if req.attach_screen {
+        match crate::tools::screen::capture_png_base64(&crate::tools::screen::CaptureTarget::Full).await {
+            Ok(b64) => vec![b64],
+            Err(e) => {
+                return error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("screen capture failed: {e}"),
+                );
+            }
+        }
+    } else {
+        vec![]
+    };
     let runtime = s.runtime.clone();
     tokio::spawn(async move {
         let _turn = runtime.chat_lock.lock().await;
         runtime.bus.set_state("thinking");
         // Errors were already published by the assistant.
-        let _ = runtime.assistant.ask(&text).await;
+        if images.is_empty() {
+            let _ = runtime.assistant.ask(&text).await;
+        } else {
+            let _ = runtime.assistant.ask_with_images(&text, images, None, false).await;
+        }
         if runtime.bus.state() != "speaking" {
             runtime.bus.set_state("idle");
         }
@@ -402,4 +427,40 @@ async fn memory_layer(State(s): Shared, Path((id, action)): Path<(i64, String)>)
 async fn usage(Query(q): Q) -> Json<Value> {
     let period = q.get("period").cloned().unwrap_or_else(|| "day".into());
     Json(json!({"period": period, "calls": 0, "models": [], "cost_usd": null}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Settings;
+    use crate::runtime::Runtime;
+
+    #[test]
+    fn chat_deserializes_attach_screen_default() {
+        let plain: Chat = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
+        assert!(!plain.attach_screen);
+        let with_screen: Chat = serde_json::from_str(r#"{"text":"hi","attach_screen":true}"#).unwrap();
+        assert!(with_screen.attach_screen);
+    }
+
+    #[tokio::test]
+    async fn chat_attach_screen_blocked_in_incognito() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::default();
+        settings.app.data_dir = dir.path().to_string_lossy().to_string();
+        settings.memory.enabled = false;
+        let runtime = Runtime::new(settings).await.unwrap();
+        runtime.set_incognito(true);
+        let state = AppState {
+            runtime,
+            token: "test".into(),
+            allowed_hosts: vec!["127.0.0.1".into()],
+        };
+        let resp = chat(
+            State(state),
+            Json(Chat { text: "look".into(), attach_screen: true }),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
 }

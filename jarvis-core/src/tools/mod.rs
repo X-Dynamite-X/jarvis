@@ -12,6 +12,7 @@ pub mod hints;
 pub mod meta;
 pub mod memory_tools;
 pub mod paths;
+pub mod screen;
 pub mod shell;
 pub mod shell_policy;
 pub mod system;
