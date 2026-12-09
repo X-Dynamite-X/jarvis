@@ -383,14 +383,52 @@ impl VoicePipeline {
     pub async fn say(&self, text: &str, language: Option<&str>) {
         let identity = self.identity();
         let clean = clean_for_speech(text);
-        match self.tts.synthesize(&clean, language, &identity, "").await {
-            Ok(clip) => {
-                let _ = self.player.play(&clip.samples, clip.rate).await;
+        // Read sentence by sentence, one sentence made ahead of the one playing: the first is
+        // heard in seconds, and no single request carries a long message (Gemini Live sends
+        // its audio in real time, so a whole message would take as long as reading it).
+        let min_chars = (voice_f64(&self.settings, "tts_chunk_chars", 180.0) / 3.0).clamp(45.0, 90.0) as usize;
+        let (mut sentences, rest) = extract_sentences(&clean, min_chars);
+        if !rest.trim().is_empty() {
+            sentences.push(rest);
+        }
+        self.interrupted.store(false, Ordering::Relaxed);
+        let (clips_tx, mut clips_rx) = mpsc::channel(2);
+        let producer = {
+            let tts = self.tts.clone();
+            let language = language.map(str::to_string);
+            tokio::spawn(async move {
+                let mut previous = String::new();
+                for sentence in sentences {
+                    let clip = tts.synthesize(&sentence, language.as_deref(), &identity, &previous).await;
+                    if clips_tx.send(clip).await.is_err() {
+                        return;
+                    }
+                    previous = sentence;
+                }
+            })
+        };
+        let mut reported = false;
+        while let Some(clip) = clips_rx.recv().await {
+            if self.interrupted.load(Ordering::Relaxed) {
+                break;
             }
-            Err(e) => {
-                self.bus.publish("error", json!({"message": e.to_string()}));
+            match clip {
+                Ok(clip) => {
+                    let seconds = clip.samples.len() as f64 / f64::from(clip.rate.max(1));
+                    tracing::info!("say: {} ({}) {seconds:.1} s", clip.engine, clip.voice);
+                    if let Err(e) = self.player.play(&clip.samples, clip.rate).await {
+                        tracing::warn!("say: playing failed: {e}");
+                    }
+                }
+                // One card for a message, not one per sentence.
+                Err(e) if !reported => {
+                    reported = true;
+                    self.bus.publish("error", json!({"message": e.to_string()}));
+                }
+                Err(_) => {}
             }
         }
+        producer.abort();
     }
 
     /// A question from the permission engine, asked aloud.

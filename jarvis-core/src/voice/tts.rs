@@ -462,6 +462,9 @@ pub fn build_gemini_live_setup(model: &str, speech: &Speech, language: &str) -> 
             "model": normalize_gemini_live_model(model),
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
+                // The native-audio models think first; on a short reading they can spend the
+                // whole turn thinking in text and end it without saying anything.
+                "thinkingConfig": {"thinkingBudget": 0},
                 "speechConfig": {
                     "voiceConfig": {
                         "prebuiltVoiceConfig": {
@@ -496,6 +499,14 @@ pub fn extract_live_audio_chunks(msg: &serde_json::Value) -> (Vec<(Vec<u8>, Stri
         }
     }
     (chunks, turn_complete)
+}
+
+/// Why the server closed the socket: Live puts quota and argument errors in the reason.
+fn closed_because(frame: Option<&tokio_tungstenite::tungstenite::protocol::CloseFrame>, when: &str) -> String {
+    match frame.filter(|f| !f.reason.is_empty()) {
+        Some(f) => format!("closed {when} ({}): {}", u16::from(f.code), f.reason),
+        None => format!("WS closed {when}"),
+    }
 }
 
 fn parse_ws_json(msg: WsMsg) -> Option<serde_json::Value> {
@@ -541,6 +552,14 @@ fn gemini_live_candidates(settings: &Settings) -> Vec<String> {
     candidates
 }
 
+/// The longest silence between two frames of a Live answer.
+const LIVE_IDLE: Duration = Duration::from_secs(15);
+
+/// How long a whole Live answer may take: speech runs at about 0.1 s a character.
+fn live_audio_limit(text: &str) -> Duration {
+    Duration::from_secs_f64((20.0 + 0.2 * text.chars().count() as f64).min(600.0))
+}
+
 async fn gemini_live_once(
     host: &str,
     key: &str,
@@ -573,10 +592,10 @@ async fn gemini_live_once(
         .await
         .map_err(|e| TtsError::Failed(sanitize_ws_err(e, key)))?;
 
-    let setup_ok = tokio::time::timeout(Duration::from_secs(15), async {
+    tokio::time::timeout(Duration::from_secs(15), async {
         while let Some(frame) = read.next().await {
             match frame {
-                Ok(WsMsg::Close(_)) => return Err(TtsError::Failed("WS closed before setupComplete".into())),
+                Ok(WsMsg::Close(frame)) => return Err(TtsError::Failed(closed_because(frame.as_ref(), "before setupComplete"))),
                 Ok(msg @ (WsMsg::Text(_) | WsMsg::Binary(_))) => {
                     if let Some(val) = parse_ws_json(msg) {
                         if let Some(err_msg) = val["error"]["message"].as_str() {
@@ -595,7 +614,6 @@ async fn gemini_live_once(
     })
     .await
     .map_err(|_| TtsError::Failed("setupComplete timeout".into()))??;
-    let () = setup_ok;
 
     let turn_payload = json!({
         "clientContent": {
@@ -611,35 +629,45 @@ async fn gemini_live_once(
 
     let mut pcm_bytes: Vec<u8> = vec![];
     let mut mime = "audio/pcm;rate=24000".to_string();
-    tokio::time::timeout(Duration::from_secs(25), async {
-        while let Some(frame) = read.next().await {
-            match frame {
-                Ok(WsMsg::Close(_)) => break,
-                Ok(msg @ (WsMsg::Text(_) | WsMsg::Binary(_))) => {
-                    if let Some(val) = parse_ws_json(msg) {
-                        if let Some(err_msg) = val["error"]["message"].as_str() {
-                            return Err(TtsError::Failed(err_msg.to_string()));
-                        }
-                        let (chunks, turn_complete) = extract_live_audio_chunks(&val);
-                        for (bytes, chunk_mime) in chunks {
-                            pcm_bytes.extend_from_slice(&bytes);
-                            if !chunk_mime.is_empty() {
-                                mime = chunk_mime;
-                            }
-                        }
-                        if turn_complete {
-                            break;
+    // Live speaks in real time: a reply of 30 s takes about 30 s to arrive. So the limit is
+    // a silence between frames, plus a ceiling that grows with the text.
+    let deadline = tokio::time::Instant::now() + live_audio_limit(clean);
+    loop {
+        let wait = LIVE_IDLE.min(deadline.saturating_duration_since(tokio::time::Instant::now()));
+        let frame = match tokio::time::timeout(wait, read.next()).await {
+            Ok(Some(frame)) => frame,
+            Ok(None) => break,
+            Err(_) if tokio::time::Instant::now() >= deadline => {
+                return Err(TtsError::Failed("audio stream longer than its limit".into()));
+            }
+            Err(_) => return Err(TtsError::Failed(format!("no audio for {} s", LIVE_IDLE.as_secs()))),
+        };
+        match frame {
+            Ok(WsMsg::Close(frame)) if pcm_bytes.is_empty() => {
+                return Err(TtsError::Failed(closed_because(frame.as_ref(), "before any audio")));
+            }
+            Ok(WsMsg::Close(_)) => break,
+            Ok(msg @ (WsMsg::Text(_) | WsMsg::Binary(_))) => {
+                if let Some(val) = parse_ws_json(msg) {
+                    if let Some(err_msg) = val["error"]["message"].as_str() {
+                        return Err(TtsError::Failed(err_msg.to_string()));
+                    }
+                    let (chunks, turn_complete) = extract_live_audio_chunks(&val);
+                    for (bytes, chunk_mime) in chunks {
+                        pcm_bytes.extend_from_slice(&bytes);
+                        if !chunk_mime.is_empty() {
+                            mime = chunk_mime;
                         }
                     }
+                    if turn_complete {
+                        break;
+                    }
                 }
-                Ok(_) => {}
-                Err(e) => return Err(TtsError::Failed(sanitize_ws_err(e, key))),
             }
+            Ok(_) => {}
+            Err(e) => return Err(TtsError::Failed(sanitize_ws_err(e, key))),
         }
-        Ok(())
-    })
-    .await
-    .map_err(|_| TtsError::Failed("audio stream timeout".into()))??;
+    }
 
     let _ = write.close().await;
     if pcm_bytes.is_empty() {
@@ -790,6 +818,8 @@ async fn gemini_tts(settings: &Settings, speech: &Speech, language: &str, text: 
     });
     let client = reqwest::Client::new();
     let mut errors: Vec<String> = vec![];
+    // Models whose daily quota is used up: when it is all of them, the engine is off for now.
+    let mut spent = 0;
     for model in candidates {
         let response = match client
             .post(format!("{base}/models/{model}:generateContent"))
@@ -811,7 +841,12 @@ async fn gemini_tts(settings: &Settings, speech: &Speech, language: &str, text: 
             return Err(TtsError::Unavailable(format!("Gemini TTS rejected API key ({status})")));
         }
         if status >= 400 {
-            errors.push(format!("{model} HTTP {status}: {}", body.chars().take(160).collect::<String>()));
+            if status == 429 && body.contains("exceeded your current quota") {
+                spent += 1;
+                errors.push(format!("{model}: daily quota used up"));
+            } else {
+                errors.push(format!("{model} HTTP {status}: {}", body.chars().take(160).collect::<String>()));
+            }
             continue;
         }
         let parsed: serde_json::Value = match serde_json::from_str(&body) {
@@ -852,6 +887,10 @@ async fn gemini_tts(settings: &Settings, speech: &Speech, language: &str, text: 
             }
             Err(e) => errors.push(format!("{model}: {e}")),
         }
+    }
+    if spent > 0 && spent == errors.len() {
+        // Retrying on every sentence would only add a second of silence each time.
+        return Err(TtsError::Unavailable(format!("Gemini TTS: free daily quota used up ({})", errors.join("; "))));
     }
     Err(TtsError::Failed(format!("Gemini TTS: {}", errors.join("; "))))
 }
@@ -1074,6 +1113,12 @@ impl TtsEngine {
         normalize_for_speech(&fixed, &identity.ar.dialect.family)
     }
 
+    /// Whether Gemini Live is still to be tried after `name` in this order.
+    fn live_comes_after(&self, order: &[String], name: &str) -> bool {
+        let disabled = self.disabled.lock().unwrap();
+        order.iter().skip_while(|o| *o != name).skip(1).any(|o| o == "gemini_live" && !disabled.contains(o))
+    }
+
     fn warn_once(&self, name: &str, message: &str) {
         if self.warned.lock().unwrap().insert(name.to_string()) {
             tracing::warn!("tts {name} unavailable: {message}");
@@ -1113,7 +1158,8 @@ impl TtsEngine {
         let speech = identity.speech(&language).clone();
         let spoken = self.prepare(text, &language, identity);
         let mut errors = vec![];
-        for name in self.order(identity) {
+        let order = self.order(identity);
+        for name in order.iter().cloned() {
             if self.disabled.lock().unwrap().contains(&name) {
                 continue;
             }
@@ -1134,17 +1180,26 @@ impl TtsEngine {
                 "piper" => piper(&self.settings, &language, &said).await,
                 other => Err(TtsError::Unavailable(format!("unknown engine {other}"))),
             };
+            // Gemini TTS hands over to Gemini Live (same key, its own quota) without a word:
+            // a warning is only worth showing when Live cannot speak either.
+            let quiet = name == "gemini" && self.live_comes_after(&order, &name);
             match result {
                 Ok(clip) => return Ok(clip),
                 Err(TtsError::Unavailable(reason)) => {
-                    if name == identity.tts_engine {
+                    if quiet {
+                        tracing::info!("tts gemini off, Gemini Live speaks instead: {reason}");
+                    } else if name == identity.tts_engine {
                         self.warn_once(&name, &reason);
                     }
                     self.disabled.lock().unwrap().insert(name.clone());
                     errors.push(format!("{name}: {reason}"));
                 }
                 Err(TtsError::Failed(reason)) => {
-                    self.warn_once(&name, &reason);
+                    if quiet {
+                        tracing::info!("tts gemini failed, Gemini Live speaks instead: {reason}");
+                    } else {
+                        self.warn_once(&name, &reason);
+                    }
                     errors.push(format!("{name}: {reason}"));
                 }
             }
@@ -1236,7 +1291,13 @@ mod tests {
         .unwrap();
         let id = super::super::identity::resolve(&settings, &json!({}));
         let tts = TtsEngine::new(settings, None);
-        assert_eq!(tts.order(&id), vec!["gemini", "gemini_live", "elevenlabs", "edge", "piper"]);
+        let order = tts.order(&id);
+        assert_eq!(order, vec!["gemini", "gemini_live", "elevenlabs", "edge", "piper"]);
+        // Gemini TTS hands over to Live quietly, but not once Live is off too.
+        assert!(tts.live_comes_after(&order, "gemini"));
+        assert!(!tts.live_comes_after(&order, "gemini_live"));
+        tts.disabled.lock().unwrap().insert("gemini_live".into());
+        assert!(!tts.live_comes_after(&order, "gemini"));
     }
 
     #[test]
@@ -1267,6 +1328,7 @@ mod tests {
         );
         let setup = build_gemini_live_setup("gemini-2.5-flash-native-audio-latest", id.speech("ar"), "ar");
         assert_eq!(setup["setup"]["model"], "models/gemini-2.5-flash-native-audio-latest");
+        assert_eq!(setup["setup"]["generationConfig"]["thinkingConfig"]["thinkingBudget"], 0);
         assert_eq!(setup["setup"]["generationConfig"]["responseModalities"], json!(["AUDIO"]));
         assert_eq!(
             setup["setup"]["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"],

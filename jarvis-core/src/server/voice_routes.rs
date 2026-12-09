@@ -293,6 +293,7 @@ async fn speak(State(s): Shared, Json(req): Json<SpeakRequest>) -> Response {
     let voice = pipeline(&s);
     if voice.active() {
         // The voice loop already speaks its replies; do not overlap it.
+        tracing::info!("speak skipped: the voice loop is running");
         return Json(json!({"ok": true, "chars": text.chars().count(), "skipped": "voice_pipeline_active"})).into_response();
     }
     let bus = s.runtime.bus.clone();
