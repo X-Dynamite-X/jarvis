@@ -73,9 +73,12 @@ async fn main() -> Result<()> {
             let host = host.unwrap_or_else(|| settings.server.host.clone());
             let port = port.unwrap_or(settings.server.port);
             let runtime = Runtime::new(settings).await?;
-            let (addr, token, task) = server::serve(runtime, &host, port, None).await?;
+            let (addr, token, task) = server::serve(runtime.clone(), &host, port, None).await?;
             println!("Jarvis dashboard → http://{addr}/?token={token}");
-            task.await?;
+            tokio::select! {
+                served = task => served?,
+                _ = tokio::signal::ctrl_c() => runtime.close().await,
+            }
         }
         Command::Chat { once, model } => {
             let runtime = Runtime::new(settings).await?;

@@ -9,6 +9,8 @@ pub mod gemini;
 pub mod ollama;
 pub mod openai;
 mod sse;
+#[cfg(test)]
+pub mod testing;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -251,19 +253,50 @@ impl Catalog {
 
     /// One answer, without tools or history: the streamed text put together.
     pub async fn complete(&self, reference: &str, messages: Vec<Message>, max_tokens: u32) -> Result<String, ProviderError> {
+        Ok(self.chat(reference, messages, vec![], max_tokens).await?.text)
+    }
+
+    /// One model turn, not streamed to anyone: its text and the tool calls it asked for.
+    /// Local models that write a call as JSON text get it read back as a call.
+    pub async fn chat(
+        &self,
+        reference: &str,
+        messages: Vec<Message>,
+        tools: Vec<ToolSpec>,
+        max_tokens: u32,
+    ) -> Result<Completion, ProviderError> {
+        self.chat_at(reference, messages, tools, max_tokens, 0.2).await
+    }
+
+    /// `chat` at a chosen temperature (the council's critics run cooler than its workers).
+    pub async fn chat_at(
+        &self,
+        reference: &str,
+        messages: Vec<Message>,
+        tools: Vec<ToolSpec>,
+        max_tokens: u32,
+        temperature: f32,
+    ) -> Result<Completion, ProviderError> {
         use futures::StreamExt;
         let (provider, model) = self.resolve(reference)?;
-        let request = Request { model, messages, tools: vec![], temperature: 0.2, max_tokens: Some(max_tokens) };
+        let names: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
+        let request = Request { model, messages, tools, temperature, max_tokens: Some(max_tokens) };
         let mut stream = provider.stream(request);
-        let mut text = String::new();
+        let mut done = Completion::default();
         while let Some(event) = stream.next().await {
             match event? {
-                StreamEvent::Delta(delta) => text.push_str(&delta),
+                StreamEvent::Delta(delta) => done.text.push_str(&delta),
+                StreamEvent::ToolCalls(calls) => done.calls.extend(calls),
                 StreamEvent::Done(_) => break,
-                StreamEvent::ToolCalls(_) => {}
             }
         }
-        Ok(text)
+        if done.calls.is_empty() && provider.kind() == "ollama" {
+            done.calls = text_tool_calls(&done.text, |name| names.iter().any(|n| n == name));
+            if !done.calls.is_empty() {
+                done.text.clear();
+            }
+        }
+        Ok(done)
     }
 
     pub async fn list_models(&self) -> Vec<ProviderModels> {
@@ -306,6 +339,80 @@ pub(crate) fn parse_arguments(raw: &Value) -> Value {
     }
 }
 
+/// What one model turn produced.
+#[derive(Debug, Clone, Default)]
+pub struct Completion {
+    pub text: String,
+    pub calls: Vec<ToolCall>,
+}
+
+/// Tool calls that some local models write as JSON text instead of using the tool channel
+/// (often in a fenced block). Only a near-pure JSON payload naming known tools counts, so
+/// prose that merely shows JSON is left alone.
+pub fn text_tool_calls(text: &str, known: impl Fn(&str) -> bool) -> Vec<ToolCall> {
+    let mut candidate = text.trim();
+    if candidate.is_empty() || candidate.len() > 4000 {
+        return vec![];
+    }
+    if candidate.starts_with("```") {
+        let lines: Vec<&str> = candidate.lines().collect();
+        if lines.len() < 3 || !lines[lines.len() - 1].trim().starts_with("```") {
+            return vec![];
+        }
+        let start = candidate.find('\n').map_or(candidate.len(), |i| i + 1);
+        let end = candidate.rfind('\n').unwrap_or(start);
+        candidate = candidate[start..end.max(start)].trim();
+        if candidate.get(..4).is_some_and(|head| head.eq_ignore_ascii_case("json")) {
+            candidate = candidate[4..].trim();
+        }
+    }
+    if !(candidate.starts_with('{') || candidate.starts_with('[')) {
+        return vec![];
+    }
+    let Ok(parsed) = serde_json::from_str::<Value>(candidate) else {
+        return vec![];
+    };
+    let items = match parsed {
+        Value::Array(items) => items,
+        single => vec![single],
+    };
+    let mut calls = vec![];
+    for (index, item) in items.iter().enumerate() {
+        if !item.is_object() {
+            return vec![];
+        }
+        let payload = if item["function"].is_object() { &item["function"] } else { item };
+        let name = payload["name"].as_str().unwrap_or("").trim();
+        if !known(name) {
+            return vec![];
+        }
+        calls.push(ToolCall { id: format!("text_{index}"), name: name.into(), arguments: parse_arguments(&payload["arguments"]) });
+    }
+    calls
+}
+
 pub(crate) fn new_call_id() -> String {
     format!("call_{}", &uuid::Uuid::new_v4().simple().to_string()[..12])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(calls: &[ToolCall]) -> Vec<(&str, Value)> {
+        calls.iter().map(|c| (c.name.as_str(), c.arguments.clone())).collect()
+    }
+
+    #[test]
+    fn calls_written_as_text_are_read_back() {
+        let known = |name: &str| ["list_dir", "read_file"].contains(&name);
+        let plain = r#"{"name": "list_dir", "arguments": {"path": "~"}}"#;
+        assert_eq!(names(&text_tool_calls(plain, known)), [("list_dir", json!({"path": "~"}))]);
+        let fenced = "```json\n[{\"function\": {\"name\": \"read_file\", \"arguments\": \"{\\\"path\\\": \\\"a\\\"}\"}}]\n```";
+        assert_eq!(names(&text_tool_calls(fenced, known)), [("read_file", json!({"path": "a"}))]);
+        // Prose, unknown tools and half-closed fences are left alone.
+        assert!(text_tool_calls("Use {\"name\": \"list_dir\"} to list.", known).is_empty());
+        assert!(text_tool_calls(r#"{"name": "rm_rf", "arguments": {}}"#, known).is_empty());
+        assert!(text_tool_calls("```\n{\"name\": \"list_dir\"}", known).is_empty());
+    }
 }

@@ -6,6 +6,7 @@
 //! the page carries it. A request by an unknown Host name is refused (DNS rebinding).
 //! Routes of later phases answer 501 with a short reason, which the dashboard shows.
 
+mod agent_routes;
 mod day_routes;
 mod desktop_routes;
 mod google_routes;
@@ -170,6 +171,7 @@ pub fn router(state: AppState) -> Router {
         .merge(desktop_routes::routes())
         .merge(google_routes::routes())
         .merge(day_routes::routes())
+        .merge(agent_routes::routes())
         .fallback(|| async { error(StatusCode::NOT_IMPLEMENTED, "Jarvis: this part of Jarvis comes in a later phase") })
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)

@@ -105,6 +105,9 @@ pub struct ModelsConfig {
     pub default: String,
     pub voice_fast: String,
     pub voice_smart: String,
+    pub council_worker: String,
+    pub council_critic: String,
+    pub council_judge: String,
     pub vision: String,
     pub summary: String,
     pub max_output_tokens: u32,
@@ -116,6 +119,9 @@ impl Default for ModelsConfig {
             default: "ollama/qwen3:8b".into(),
             voice_fast: "ollama/qwen3:8b".into(),
             voice_smart: "ollama/qwen2.5:32b".into(),
+            council_worker: "ollama/qwen2.5-coder:7b".into(),
+            council_critic: "ollama/qwen3:8b".into(),
+            council_judge: "ollama/qwen3:8b".into(),
             vision: String::new(),
             summary: String::new(),
             max_output_tokens: 800,
@@ -246,6 +252,48 @@ impl Default for DigestConfig {
     }
 }
 
+/// Deep research. `engine`: auto | duckduckgo | searxng | brave | tavily; Brave and Tavily
+/// read BRAVE_API_KEY / TAVILY_API_KEY from `.env`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResearchConfig {
+    pub engine: String,
+    pub searxng_url: String,
+    /// Empty = the active model.
+    pub model: String,
+}
+
+impl Default for ResearchConfig {
+    fn default() -> Self {
+        Self { engine: "auto".into(), searxng_url: String::new(), model: String::new() }
+    }
+}
+
+/// The council: workers propose, critics attack, the judge decides. Empty seat lists fall
+/// back to `models.council_*`. A seat is a model reference, `jarvis:<ref>` (a model that may
+/// read files and run commands), a coding agent (`claude`, `codex:<model>`…) or `hermes`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CouncilConfig {
+    pub rounds: u32,
+    pub max_tokens: u32,
+    pub parallel: bool,
+    pub workers: Vec<String>,
+    pub critics: Vec<String>,
+    pub judge: Option<String>,
+    /// Seconds a `hermes` seat may spend on its web research.
+    pub hermes_timeout: f64,
+}
+
+impl Default for CouncilConfig {
+    fn default() -> Self {
+        Self {
+            rounds: 1, max_tokens: 1200, parallel: true,
+            workers: vec![], critics: vec![], judge: None, hermes_timeout: 300.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -259,6 +307,8 @@ pub struct Settings {
     pub logging: LoggingConfig,
     pub calendar: CalendarConfig,
     pub digest: DigestConfig,
+    pub research: ResearchConfig,
+    pub council: CouncilConfig,
     pub system_prompt: String,
     pub security_prompt: String,
     #[serde(skip)]
@@ -281,6 +331,8 @@ impl Default for Settings {
             logging: LoggingConfig::default(),
             calendar: CalendarConfig::default(),
             digest: DigestConfig::default(),
+            research: ResearchConfig::default(),
+            council: CouncilConfig::default(),
             system_prompt: FALLBACK_PROMPT.into(),
             security_prompt: String::new(),
             config_path: None,

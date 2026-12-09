@@ -15,8 +15,9 @@ use tokio::sync::Mutex;
 
 use crate::config::Settings;
 use crate::events::EventBus;
+use crate::loop_guard::{LoopGuard, Verdict};
 use crate::memory::MemoryStore;
-use crate::providers::{Catalog, Message, ProviderError, Request, StreamEvent, ToolCall};
+use crate::providers::{text_tool_calls, Catalog, Message, ProviderError, Request, StreamEvent, ToolCall};
 use crate::tools::Registry;
 
 pub struct Assistant {
@@ -316,6 +317,7 @@ impl Assistant {
         };
         let specs = if self.settings.tools.enabled { self.tools.specs_for(profile, Some(text)) } else { vec![] };
         let max_steps = self.settings.tools.max_steps.max(1) as usize;
+        let mut guard = LoopGuard::new(false);
         let mut final_text = String::new();
         for step in 0..=max_steps {
             let request = Request {
@@ -349,6 +351,12 @@ impl Assistant {
                     }
                 }
             }
+            if calls.is_empty() && provider.kind() == "ollama" {
+                calls = text_tool_calls(&text_part, |name| specs.iter().any(|s| s.name == name));
+                if !calls.is_empty() {
+                    text_part.clear(); // it was the call, not words for you
+                }
+            }
             if calls.is_empty() {
                 final_text = text_part;
                 break;
@@ -360,8 +368,14 @@ impl Assistant {
             self.save_turn(&assistant, &model_ref).await;
             for call in calls {
                 self.bus.publish("assistant_tool", json!({"tool": call.name, "arguments": call.arguments}));
-                let result = self.tools.execute(&call.name, call.arguments.clone()).await;
-                let reply = Message::tool(&call, result.for_model());
+                let output = match guard.check(&call.name, &call.arguments) {
+                    Verdict::Block(note) => format!("error: {note}"),
+                    Verdict::Warn(note) => {
+                        format!("{}\n\n({note})", self.tools.execute(&call.name, call.arguments.clone()).await.for_model())
+                    }
+                    Verdict::Ok => self.tools.execute(&call.name, call.arguments.clone()).await.for_model(),
+                };
+                let reply = Message::tool(&call, output);
                 turn_messages.push(reply.clone());
                 self.state.lock().await.history.push(reply.clone());
                 self.save_turn(&reply, &model_ref).await;
@@ -419,45 +433,24 @@ pub fn history_json(messages: &[Message]) -> Vec<Value> {
 mod tests {
     use super::*;
     use crate::permissions::{PermissionManager, Risk};
-    use crate::providers::{EventStream, Provider, Usage};
+    use crate::providers::testing::{says, Scripted};
+    use crate::providers::Usage;
     use crate::tools::Tool;
-    use async_trait::async_trait;
-
-    struct Scripted {
-        rounds: std::sync::Mutex<Vec<Vec<StreamEvent>>>,
-        seen: std::sync::Mutex<Vec<Request>>,
-    }
-
-    #[async_trait]
-    impl Provider for Scripted {
-        fn kind(&self) -> &'static str { "openai" }
-        fn name(&self) -> &str { "fake" }
-        async fn list_models(&self) -> Result<Vec<String>, ProviderError> { Ok(vec!["m".into()]) }
-        fn stream(&self, request: Request) -> EventStream {
-            self.seen.lock().unwrap().push(request);
-            let events = self.rounds.lock().unwrap().remove(0);
-            Box::pin(futures::stream::iter(events.into_iter().map(Ok)))
-        }
-    }
 
     #[tokio::test]
     async fn a_turn_with_a_tool_call() {
         let dir = tempfile::tempdir().unwrap();
         let memory = MemoryStore::open(&dir.path().join("m.db"), 5).unwrap();
         memory.add_fact("my cat is called Mish", "", "user", "core").unwrap();
-        let provider = Arc::new(Scripted {
-            rounds: std::sync::Mutex::new(vec![
-                vec![StreamEvent::Delta("let me check ".into()),
-                     StreamEvent::ToolCalls(vec![ToolCall { id: "c1".into(), name: "add".into(), arguments: json!({"a": 2}) }]),
-                     StreamEvent::Done(Usage::default())],
-                vec![StreamEvent::Delta("it is 4".into()), StreamEvent::Done(Usage::default())],
-            ]),
-            seen: std::sync::Mutex::new(vec![]),
-        });
+        let provider = Scripted::new(vec![
+            vec![StreamEvent::Delta("let me check ".into()),
+                 StreamEvent::ToolCalls(vec![ToolCall { id: "c1".into(), name: "add".into(), arguments: json!({"a": 2}) }]),
+                 StreamEvent::Done(Usage::default())],
+            says("it is 4"),
+        ]);
+        let catalog = provider.catalog();
         let mut settings = Settings::default();
         settings.providers.insert("fake".into(), Default::default());
-        let mut catalog = Catalog::new(&settings);
-        catalog.providers.insert("fake".into(), provider.clone());
         let bus = EventBus::new();
         let mut rx = bus.subscribe();
         let mut registry = Registry::new(PermissionManager::new("balanced", None, 1.0).unwrap(), Some(bus.clone()));

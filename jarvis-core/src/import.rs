@@ -71,7 +71,9 @@ pub fn from_jarvis(source: &Path, target: &Path, force: bool) -> Result<String> 
     }
 
     for (name, label) in [("profile.json", "profile"), ("tasks.json", "tasks"), ("modes.json", "modes"),
-                          ("proactive.json", "proactive settings")] {
+                          ("proactive.json", "proactive settings"), ("schedules.json", "schedules"),
+                          ("task_runs.json", "task runs"), ("monitors.json", "watches"),
+                          ("agents_history.json", "agent history")] {
         if let Some(line) = copy_file_once(&source.join(name), &target.join(name), label, force)? {
             report.push(line);
         }
@@ -87,6 +89,12 @@ pub fn from_jarvis(source: &Path, target: &Path, force: bool) -> Result<String> 
             let n = copy_tree(&workspace_from, &workspace_to)?;
             report.push(format!("notes and reminders: {n} files copied"));
         }
+    }
+
+    let research_from = source.join("research");
+    if research_from.is_dir() {
+        let n = copy_tree(&research_from, &target.join("research"))?;
+        report.push(format!("research reports: {n} files copied"));
     }
 
     let skills_from = source.join("skills");

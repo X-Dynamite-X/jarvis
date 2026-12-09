@@ -25,6 +25,16 @@ static SCRIPT_STYLE: LazyLock<Regex> =
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").unwrap());
 static SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
 
+/// Every byte but the unreserved ones percent-encoded (a path segment, a text fragment).
+pub fn percent_encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 pub fn html_to_text(raw: &str) -> String {
     let cleaned = SCRIPT_STYLE.replace_all(raw, " ");
     let cleaned = TAG.replace_all(&cleaned, " ");
@@ -257,22 +267,36 @@ fn ddg_target(href: &str) -> String {
         .unwrap_or(href)
 }
 
+/// One search result.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hit {
+    pub title: String,
+    pub url: String,
+    pub snippet: String,
+}
+
+/// The results of DuckDuckGo's HTML page, without the sponsored ones.
+pub fn ddg_hits(body: &str, limit: usize) -> Vec<Hit> {
+    DDG_RESULT
+        .captures_iter(body)
+        .map(|caps| Hit {
+            url: ddg_target(&caps[1]),
+            title: html_to_text(&caps[2]),
+            snippet: caps.get(3).map(|m| html_to_text(m.as_str())).unwrap_or_default(),
+        })
+        .filter(|hit| !hit.url.contains("duckduckgo.com/y.js"))
+        .take(limit)
+        .collect()
+}
+
 pub fn parse_ddg_html(body: &str, limit: usize) -> Vec<String> {
-    let mut lines = vec![];
-    for caps in DDG_RESULT.captures_iter(body) {
-        let url = ddg_target(&caps[1]);
-        if url.contains("duckduckgo.com/y.js") {
-            continue; // sponsored
-        }
-        let title = html_to_text(&caps[2]);
-        let snippet = caps.get(3).map(|m| html_to_text(m.as_str())).unwrap_or_default();
-        let detail = if snippet.is_empty() { String::new() } else { format!(": {snippet}") };
-        lines.push(format!("- {title}{detail} ({url})"));
-        if lines.len() >= limit {
-            break;
-        }
-    }
-    lines
+    ddg_hits(body, limit)
+        .into_iter()
+        .map(|hit| {
+            let detail = if hit.snippet.is_empty() { String::new() } else { format!(": {}", hit.snippet) };
+            format!("- {}{detail} ({})", hit.title, hit.url)
+        })
+        .collect()
 }
 
 pub async fn web_search(args: Value) -> Result<String, String> {

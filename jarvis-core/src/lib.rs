@@ -4,6 +4,7 @@
 //! tools under the permission engine, memory, and the HTTP/WebSocket API the dashboard
 //! talks to (the same routes and events as Jarvis's Python server).
 
+pub mod agents;
 pub mod config;
 pub mod events;
 pub mod google;
@@ -16,6 +17,7 @@ pub mod tools;
 pub mod assistant;
 pub mod import;
 pub mod life;
+pub mod loop_guard;
 pub mod runtime;
 pub mod server;
 pub mod voice;

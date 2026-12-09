@@ -42,6 +42,12 @@ impl JsonFile {
         Ok(result)
     }
 
+    /// Replace the contents.
+    pub fn write<T: Serialize>(&self, data: &T) -> std::io::Result<()> {
+        let _guard = self.lock.lock().unwrap();
+        self.save(data)
+    }
+
     fn load<T: DeserializeOwned + Default>(&self) -> T {
         std::fs::read_to_string(&self.path)
             .ok()

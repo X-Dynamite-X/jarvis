@@ -136,7 +136,11 @@ async fn quick_ask(State(s): Shared, Json(request): Json<AskRequest>) -> Respons
         return error(StatusCode::BAD_REQUEST, "empty question");
     }
     if request.mode == AskMode::Agent {
-        return error(StatusCode::NOT_IMPLEMENTED, "agent runs come in a later phase");
+        let model = s.runtime.assistant.model().await;
+        return match s.runtime.runs.start(text, &model) {
+            Ok(run) => Json(json!({"answer": "", "run": run})).into_response(),
+            Err(e) => error(StatusCode::CONFLICT, e),
+        };
     }
     let silent = &s.runtime.silent;
     if let Err(e) = silent.set_model(&s.runtime.assistant.model().await).await {

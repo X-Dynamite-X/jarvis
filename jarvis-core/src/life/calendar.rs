@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 
 use super::when::parse_when;
 use crate::google::{one_line, GoogleError, GoogleService, Spec};
+use crate::tools::web::percent_encode;
 
 const READ_SCOPE: &str = "https://www.googleapis.com/auth/calendar.readonly";
 const WRITE_SCOPE: &str = "https://www.googleapis.com/auth/calendar.events";
@@ -44,16 +45,6 @@ pub struct Event {
 pub struct Calendar {
     pub google: Arc<GoogleService>,
     pub write: bool,
-}
-
-/// A path segment for Google's API.
-fn segment(text: &str) -> String {
-    text.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
 }
 
 impl Calendar {
@@ -106,7 +97,7 @@ impl Calendar {
                 ("orderBy", "startTime".into()),
                 ("maxResults", limit.min(250).to_string()),
             ];
-            let data = self.google.get(&format!("/calendars/{}/events", segment(&calendar)), &query).await?;
+            let data = self.google.get(&format!("/calendars/{}/events", percent_encode(&calendar)), &query).await?;
             found.extend(data["items"].as_array().into_iter().flatten().filter_map(|item| read_event(item, &calendar)));
         }
         found.sort_by_key(|e| event_time(&e.start));
@@ -149,13 +140,13 @@ impl Calendar {
     pub async fn move_event(&self, id: &str, start: Moment, end: Moment, calendar: &str) -> Result<(), GoogleError> {
         self.need_write()?;
         let body = json!({"start": {"dateTime": start.to_rfc3339()}, "end": {"dateTime": end.to_rfc3339()}});
-        let path = format!("/calendars/{}/events/{}", segment(calendar), segment(id));
+        let path = format!("/calendars/{}/events/{}", percent_encode(calendar), percent_encode(id));
         self.google.send(Method::PATCH, &path, Some(body)).await.map(drop)
     }
 
     pub async fn delete(&self, id: &str, calendar: &str) -> Result<(), GoogleError> {
         self.need_write()?;
-        let path = format!("/calendars/{}/events/{}", segment(calendar), segment(id));
+        let path = format!("/calendars/{}/events/{}", percent_encode(calendar), percent_encode(id));
         self.google.send(Method::DELETE, &path, None).await.map(drop)
     }
 }
@@ -338,6 +329,6 @@ mod tests {
         assert_eq!(read.title, "Team sync");
         assert!(read_event(&json!({"status": "cancelled"}), "p").is_none());
         assert_eq!(describe(&[read]), "- all day 2026-12-08: Team sync @ Room 2 (id x1)");
-        assert_eq!(segment("a@b.c/x"), "a%40b.c%2Fx");
+        assert_eq!(percent_encode("a@b.c/x"), "a%40b.c%2Fx");
     }
 }

@@ -9,6 +9,9 @@
 //! A question goes to the dashboard (`confirm_request` event, answered through
 //! `POST /api/confirm`) or to a confirmer set by the terminal or the voice loop. No answer
 //! before the timeout means no.
+//!
+//! While a job runs with nobody watching ([`UNATTENDED`] is set), reading and safe actions
+//! run whatever the mode, and anything else is kept for the user to approve later.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -19,6 +22,19 @@ use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
 use crate::events::{now, EventBus};
+
+/// The actions an unattended job wanted but could not do alone.
+pub type Deferred = Arc<Mutex<Vec<Value>>>;
+
+tokio::task_local! {
+    /// Set while a job runs with nobody watching (a scheduled job).
+    pub static UNATTENDED: Deferred;
+}
+
+/// The current unattended job's list, when there is one.
+pub fn unattended() -> Option<Deferred> {
+    UNATTENDED.try_with(Clone::clone).ok()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
@@ -187,6 +203,16 @@ impl PermissionManager {
         summary: &str,
         always_ask: bool,
     ) -> bool {
+        if let Some(deferred) = unattended() {
+            if matches!(risk, Risk::Read | Risk::Safe) && !always_ask {
+                return true;
+            }
+            let summary = if summary.is_empty() { tool } else { summary };
+            deferred.lock().unwrap().push(
+                json!({"tool": tool, "arguments": arguments, "risk": risk.as_str(), "summary": summary}),
+            );
+            return false;
+        }
         let mode = self.mode();
         if !always_ask && auto_allowed(&mode, risk) {
             return true;

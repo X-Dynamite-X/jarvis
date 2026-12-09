@@ -9,6 +9,7 @@ pub mod documents;
 pub mod exec;
 pub mod files;
 pub mod hints;
+pub mod meta;
 pub mod memory_tools;
 pub mod paths;
 pub mod shell;
@@ -189,6 +190,14 @@ impl Registry {
         }
     }
 
+    /// Incognito: nothing is saved or recalled and private tools are off.
+    pub fn set_incognito(&self, active: bool) {
+        self.incognito.store(active, std::sync::atomic::Ordering::Relaxed);
+        if let Some(bus) = &self.bus {
+            bus.publish("incognito", json!({"active": active}));
+        }
+    }
+
     /// A handle that reaches this registry once [`Registry::share`] has run.
     pub fn later(&self) -> Later {
         self.later.clone()
@@ -275,11 +284,12 @@ impl Registry {
         }
         let approved = self.permissions.require(name, &arguments, assessment.risk, &summary).await;
         if !approved {
-            return finish(ToolResult {
-                ok: false,
-                output: "permission denied by the user".into(),
-                untrusted: false,
-            });
+            let output = if crate::permissions::unattended().is_some() {
+                "unattended: waits for your approval"
+            } else {
+                "permission denied by the user"
+            };
+            return finish(ToolResult { ok: false, output: output.into(), untrusted: false });
         }
         let run = (tool.handler)(arguments.clone());
         let outcome = match tool.timeout {
