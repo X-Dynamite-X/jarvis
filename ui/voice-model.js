@@ -306,11 +306,15 @@
     return all.filter((d) => d.language === lang);
   }
 
+  function isGeminiEngine(engine) {
+    return engine === "gemini" || engine === "gemini_live";
+  }
+
   function activeTtsEngine() {
     return (
       ($("profTtsEngine") && $("profTtsEngine").value) ||
       (vmState.profileData && vmState.profileData.effective && vmState.profileData.effective.tts_engine) ||
-      "gemini"
+      "gemini_live"
     );
   }
 
@@ -323,7 +327,7 @@
 
   function formatVoiceOptionLabel(v, engine) {
     const trait = isAr() ? (v.style_ar || v.style_en || "") : (v.style_en || v.style_ar || "");
-    if (engine === "gemini") {
+    if (isGeminiEngine(engine)) {
       const voiceName = v.gemini_voice || v.label || v.id;
       return trait ? `${voiceName} — ${trait}` : voiceName;
     }
@@ -353,7 +357,7 @@
 
   function filterVoicesForEngine(voices, engine) {
     let list;
-    if (engine === "gemini") {
+    if (isGeminiEngine(engine)) {
       list = voices.filter((v) => v.source === "gemini");
     } else if (engine === "edge") {
       list = voices.filter((v) => v.source === "edge");
@@ -406,7 +410,7 @@
     const orig = keepCurrent ? allVoices.find((v) => v.id === keepCurrent) : null;
     if (orig) {
       const mapped =
-        (engine === "gemini" && filtered.find((v) => v.gemini_voice === orig.gemini_voice)) ||
+        (isGeminiEngine(engine) && filtered.find((v) => v.gemini_voice === orig.gemini_voice)) ||
         (engine === "edge" && filtered.find((v) => v.edge_voice === orig.edge_voice)) ||
         filtered.find((v) => v.gender === orig.gender);
       if (mapped) {
@@ -537,12 +541,24 @@
       // TTS Engines (populate before dialects/voices so voice labels match the active engine)
       const engSel = $("profTtsEngine");
       if (engSel && Array.isArray(data.tts_engines)) {
+        const geminiLiveOk = Boolean(
+          (data.gemini_live && data.gemini_live.configured) ||
+            (data.gemini_tts && data.gemini_tts.configured)
+        );
         const geminiOk = Boolean(data.gemini_tts && data.gemini_tts.configured);
         const elevenOk = Boolean(data.elevenlabs_configured);
         engSel.innerHTML = data.tts_engines
           .map((e) => {
             let label = e;
-            if (e === "gemini") {
+            if (e === "gemini_live") {
+              label = isAr()
+                ? geminiLiveOk
+                  ? "Gemini Live (بشري · WebSocket ✓)"
+                  : "Gemini Live (غير مضبوط)"
+                : geminiLiveOk
+                  ? "Gemini Live (Human · WebSocket ✓)"
+                  : "Gemini Live (not configured)";
+            } else if (e === "gemini") {
               label = isAr()
                 ? geminiOk
                   ? "Gemini Neural (بشري + لهجات عربية ✓)"
