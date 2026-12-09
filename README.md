@@ -69,7 +69,7 @@ permissions, the assistant loop and import.
 | 1 Core | window, chat, 4 providers, streaming, permissions, files, shell, system, web, memory, conversations, import | **done** |
 | 2 Voice | identity (8 dialects, 7 personas, gender agreement, Arabic numbers, Latin words in Arabic letters), wake word, whisper.cpp / Groq / ElevenLabs speech-to-text, edge / ElevenLabs / Piper voices, the voice loop, spoken confirmations, profile and voice routes | **done** (see below for what is left) |
 | 3 Life | reminders, notes and tasks, modes, calendar, Gmail inbox, morning digest, proactive offers, asking files, fact checks, the quick-ask popup, desktop routes | **done** (the quick ask's agent mode waits for phase 4 runs; `fact_check` from the screen waits for the phase 5 screen tools) |
-| 4 Agents | task runs, scheduler, council, agent pool, research, page monitor, coding-agent connectors, Hermes, router, learned skills, custom skills, MCP client and server, knowledge index | |
+| 4 Agents | task runs, scheduler, council, agent pool, research, page monitor, coding-agent connectors and the `cli` provider, Hermes, router, learned skills, custom skills, MCP client and server, knowledge index | in progress: everything up to the router and Hermes is done; learned and custom skills, MCP and the knowledge index are next |
 | 5 Rest | security tools, screen and AT-SPI control, embedded browser, Telegram, Twring, audit log, backup, usage and budget, evals, `.deb` | |
 
 A route of a later phase answers `501` with a short reason. The dashboard shows that
@@ -119,3 +119,7 @@ Still to do in the voice:
   is a danger.
 - **PDF text:** `pdftotext` (poppler-utils) instead of `pypdf`. Pages and their labels
   are the same; spacing inside a page can differ.
+- **Hermes:** the container, its settings, tasks, approvals and the task board are
+  ported. Sharing Jarvis's memory with Hermes, opening the apps it asks for, counting
+  its tokens in Jarvis's usage, and the `jarvis hermes` commands (update, rollback,
+  skills) come with phase 5.

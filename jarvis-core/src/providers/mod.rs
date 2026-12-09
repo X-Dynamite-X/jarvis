@@ -5,10 +5,11 @@
 //! reference into a ready provider.
 
 pub mod anthropic;
+pub mod cli;
 pub mod gemini;
 pub mod ollama;
 pub mod openai;
-mod sse;
+pub(crate) mod sse;
 #[cfg(test)]
 pub mod testing;
 
@@ -161,6 +162,16 @@ pub trait Provider: Send + Sync {
     fn name(&self) -> &str;
     async fn list_models(&self) -> Result<Vec<String>, ProviderError>;
     fn stream(&self, request: Request) -> EventStream;
+    /// More for the dashboard's model list (the coding agents' sub-models).
+    fn details(&self) -> Option<serde_json::Map<String, Value>> {
+        None
+    }
+}
+
+/// Providers whose models may write a tool call as JSON text instead of using the tool
+/// channel: local Ollama models, and coding agents (they only ever answer in text).
+pub fn writes_calls_as_text(kind: &str) -> bool {
+    matches!(kind, "ollama" | "cli")
 }
 
 /// (system text, the other messages)
@@ -188,7 +199,8 @@ pub fn build(name: &str, cfg: &ProviderConfig) -> Option<Arc<dyn Provider>> {
         "openai" => Arc::new(openai::OpenAi::new(name, cfg)),
         "anthropic" => Arc::new(anthropic::Anthropic::new(name, cfg)),
         "gemini" => Arc::new(gemini::Gemini::new(name, cfg)),
-        _ => return None, // "cli" agents come in a later phase
+        "cli" => Arc::new(cli::Cli::new(name, cfg)),
+        _ => return None,
     })
 }
 
@@ -200,6 +212,8 @@ pub struct ProviderModels {
     pub models: Vec<String>,
     pub error: Option<String>,
     pub configured: bool,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Map<String, Value>>,
 }
 
 /// All configured providers, by name.
@@ -237,6 +251,8 @@ impl Catalog {
                 cfg.resolve_key().is_some()
                     || cfg.base_url.as_deref().is_none_or(|u| !u.contains("ollama.com"))
             }
+            // Agents sign in on their own; a key is needed only when one is named.
+            Some(cfg) if cfg.kind == "cli" => cfg.api_key_env.is_none() || cfg.resolve_key().is_some(),
             Some(cfg) => cfg.resolve_key().is_some(),
             None => false,
         }
@@ -290,7 +306,7 @@ impl Catalog {
                 StreamEvent::Done(_) => break,
             }
         }
-        if done.calls.is_empty() && provider.kind() == "ollama" {
+        if done.calls.is_empty() && writes_calls_as_text(provider.kind()) {
             done.calls = text_tool_calls(&done.text, |name| names.iter().any(|n| n == name));
             if !done.calls.is_empty() {
                 done.text.clear();
@@ -311,16 +327,17 @@ impl Catalog {
                         models: vec![],
                         error: Some(format!("{name}: set {env} in .env")),
                         configured: false,
+                        details: provider.details(),
                     };
                 }
                 match provider.list_models().await {
                     Ok(models) => ProviderModels {
                         name: name.clone(), kind: provider.kind().into(), models,
-                        error: None, configured: true,
+                        error: None, configured: true, details: provider.details(),
                     },
                     Err(e) => ProviderModels {
                         name: name.clone(), kind: provider.kind().into(), models: vec![],
-                        error: Some(e.message), configured: true,
+                        error: Some(e.message), configured: true, details: provider.details(),
                     },
                 }
             }

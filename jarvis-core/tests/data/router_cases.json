@@ -1,0 +1,2538 @@
+{
+ "_note": "Generated from Python Jarvis connectors/router.py (tests/test_router.py samples plus edge cases).",
+ "setups": {
+  "all": {
+   "available": [
+    "claude",
+    "codex",
+    "opencode",
+    "antigravity",
+    "hermes"
+   ],
+   "over_budget": false,
+   "local_only": false
+  },
+  "codex": {
+   "available": [
+    "codex"
+   ],
+   "over_budget": false,
+   "local_only": false
+  },
+  "none": {
+   "available": [],
+   "over_budget": false,
+   "local_only": false
+  },
+  "over_budget": {
+   "available": [
+    "claude",
+    "codex",
+    "opencode",
+    "antigravity",
+    "hermes"
+   ],
+   "over_budget": true,
+   "local_only": false
+  },
+  "local_only": {
+   "available": [
+    "claude",
+    "codex",
+    "opencode",
+    "antigravity",
+    "hermes"
+   ],
+   "over_budget": false,
+   "local_only": true
+  },
+  "claude_over": {
+   "available": [
+    "claude"
+   ],
+   "over_budget": true,
+   "local_only": false
+  }
+ },
+ "cases": [
+  {
+   "text": "افتح الكالكوليتر",
+   "named": "",
+   "kind": "device",
+   "why": "تخص هذا الجهاز أو الصوت",
+   "routes": {
+    "all": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "علّي الصوت شوي",
+   "named": "",
+   "kind": "device",
+   "why": "تخص هذا الجهاز أو الصوت",
+   "routes": {
+    "all": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "ذكرني بكرة الساعة ٩ بالاجتماع",
+   "named": "",
+   "kind": "device",
+   "why": "تخص هذا الجهاز أو الصوت",
+   "routes": {
+    "all": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "شو عم يصير على الشاشة؟",
+   "named": "",
+   "kind": "device",
+   "why": "تخص هذا الجهاز أو الصوت",
+   "routes": {
+    "all": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "open the downloads folder",
+   "named": "",
+   "kind": "device",
+   "why": "تخص هذا الجهاز أو الصوت",
+   "routes": {
+    "all": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "كم الساعة هلأ؟",
+   "named": "",
+   "kind": "general",
+   "why": "سؤال أو مهمة عامة",
+   "routes": {
+    "all": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "احكيلي نكتة",
+   "named": "",
+   "kind": "general",
+   "why": "سؤال أو مهمة عامة",
+   "routes": {
+    "all": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "صلّح الباغ في الداله parse_date بالمستودع",
+   "named": "",
+   "kind": "code",
+   "why": "مهمة كود في مستودع",
+   "routes": {
+    "all": {
+     "agent": "claude",
+     "reason": "مهمة كود في مستودع",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "codex",
+     "reason": "مهمة كود في مستودع",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "refactor the auth module in this repo and run the tests",
+   "named": "",
+   "kind": "code",
+   "why": "مهمة كود في مستودع",
+   "routes": {
+    "all": {
+     "agent": "claude",
+     "reason": "مهمة كود في مستودع",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "codex",
+     "reason": "مهمة كود في مستودع",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "ضيف اختبارات للكلاس UserStore",
+   "named": "",
+   "kind": "code",
+   "why": "مهمة كود في مستودع",
+   "routes": {
+    "all": {
+     "agent": "claude",
+     "reason": "مهمة كود في مستودع",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "codex",
+     "reason": "مهمة كود في مستودع",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "the build fails with a traceback in src/app.py, fix it",
+   "named": "",
+   "kind": "code",
+   "why": "مهمة كود في مستودع",
+   "routes": {
+    "all": {
+     "agent": "claude",
+     "reason": "مهمة كود في مستودع",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "codex",
+     "reason": "مهمة كود في مستودع",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "اكتب سكربت بايثون يرتب الصور حسب التاريخ",
+   "named": "",
+   "kind": "code",
+   "why": "مهمة كود في مستودع",
+   "routes": {
+    "all": {
+     "agent": "claude",
+     "reason": "مهمة كود في مستودع",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "codex",
+     "reason": "مهمة كود في مستودع",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "خلي codex يصلح الـ lint errors",
+   "named": "codex",
+   "kind": "code",
+   "why": "مهمة كود في مستودع",
+   "routes": {
+    "all": {
+     "agent": "codex",
+     "reason": "طلبته بالاسم",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "codex",
+     "reason": "طلبته بالاسم",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "طلبت Codex لكنه غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "طلبت Codex لكنه تجاوز الميزانية",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "طلبت Codex لكنه الوضع محلي فقط",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "طلبت Codex لكنه غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "بـ opencode عدّل الـ endpoint تبع المستخدمين",
+   "named": "opencode",
+   "kind": "code",
+   "why": "مهمة كود في مستودع",
+   "routes": {
+    "all": {
+     "agent": "opencode",
+     "reason": "طلبته بالاسم",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "طلبت OpenCode لكنه غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "طلبت OpenCode لكنه غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "طلبت OpenCode لكنه تجاوز الميزانية",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "طلبت OpenCode لكنه الوضع محلي فقط",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "طلبت OpenCode لكنه غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "خلّي agy يراجع الكود",
+   "named": "antigravity",
+   "kind": "code",
+   "why": "مهمة كود في مستودع",
+   "routes": {
+    "all": {
+     "agent": "antigravity",
+     "reason": "طلبته بالاسم",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "طلبت Antigravity لكنه غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "طلبت Antigravity لكنه غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "طلبت Antigravity لكنه تجاوز الميزانية",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "طلبت Antigravity لكنه الوضع محلي فقط",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "طلبت Antigravity لكنه غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "ابحث عن أفضل لابتوب للبرمجة تحت ألف دولار وقارن بين ثلاثة مع المصادر",
+   "named": "",
+   "kind": "research",
+   "why": "بحث على الويب يحتاج وقتًا ومصادر",
+   "routes": {
+    "all": {
+     "agent": "hermes",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "research the latest EU AI Act changes and write a report with sources",
+   "named": "",
+   "kind": "research",
+   "why": "بحث على الويب يحتاج وقتًا ومصادر",
+   "routes": {
+    "all": {
+     "agent": "hermes",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "قارن أسعار تذاكر عمّان إسطنبول الشهر الجاي",
+   "named": "",
+   "kind": "research",
+   "why": "بحث على الويب يحتاج وقتًا ومصادر",
+   "routes": {
+    "all": {
+     "agent": "hermes",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "دور على مراجعات سماعات سوني الجديدة",
+   "named": "",
+   "kind": "research",
+   "why": "بحث على الويب يحتاج وقتًا ومصادر",
+   "routes": {
+    "all": {
+     "agent": "hermes",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "ابحث بشكل مفصل عن تاريخ الذكاء الاصطناعي",
+   "named": "",
+   "kind": "research",
+   "why": "بحث على الويب يحتاج وقتًا ومصادر",
+   "routes": {
+    "all": {
+     "agent": "hermes",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "compare the reviews of the three best note apps",
+   "named": "",
+   "kind": "research",
+   "why": "بحث على الويب يحتاج وقتًا ومصادر",
+   "routes": {
+    "all": {
+     "agent": "hermes",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "خلي هيرمس يجمع أخبار اليوم عن التقنية",
+   "named": "hermes",
+   "kind": "research",
+   "why": "بحث على الويب يحتاج وقتًا ومصادر",
+   "routes": {
+    "all": {
+     "agent": "hermes",
+     "reason": "طلبته بالاسم",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "طلبت Hermes لكنه غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "طلبت Hermes لكنه غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "طلبت Hermes لكنه تجاوز الميزانية",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "طلبت Hermes لكنه الوضع محلي فقط",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "طلبت Hermes لكنه غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "بنفسك افتح المتصفح",
+   "named": "jarvis",
+   "kind": "device",
+   "why": "تخص هذا الجهاز أو الصوت",
+   "routes": {
+    "all": {
+     "agent": "jarvis",
+     "reason": "طلبته بالاسم",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "طلبته بالاسم",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "طلبته بالاسم",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "طلبته بالاسم",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "طلبته بالاسم",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "طلبته بالاسم",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "ابحث في جهازي عن ملف الفاتورة",
+   "named": "",
+   "kind": "device",
+   "why": "تخص هذا الجهاز أو الصوت",
+   "routes": {
+    "all": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "look up the news about the Mars mission",
+   "named": "",
+   "kind": "research",
+   "why": "بحث على الويب يحتاج وقتًا ومصادر",
+   "routes": {
+    "all": {
+     "agent": "hermes",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "صلّح الباغ في المستودع",
+   "named": "",
+   "kind": "code",
+   "why": "مهمة كود في مستودع",
+   "routes": {
+    "all": {
+     "agent": "claude",
+     "reason": "مهمة كود في مستودع",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "codex",
+     "reason": "مهمة كود في مستودع",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "ابحث عن مصادر عن الطقس",
+   "named": "",
+   "kind": "research",
+   "why": "بحث على الويب يحتاج وقتًا ومصادر",
+   "routes": {
+    "all": {
+     "agent": "hermes",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "خلي كلود يكتب الاختبارات",
+   "named": "claude",
+   "kind": "code",
+   "why": "مهمة كود في مستودع",
+   "routes": {
+    "all": {
+     "agent": "claude",
+     "reason": "طلبته بالاسم",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "طلبت Claude Code لكنه غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "طلبت Claude Code لكنه غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "طلبت Claude Code لكنه تجاوز الميزانية",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "طلبت Claude Code لكنه الوضع محلي فقط",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "طلبت Claude Code لكنه تجاوز الميزانية",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "use Codex please",
+   "named": "codex",
+   "kind": "general",
+   "why": "سؤال أو مهمة عامة",
+   "routes": {
+    "all": {
+     "agent": "codex",
+     "reason": "طلبته بالاسم",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "codex",
+     "reason": "طلبته بالاسم",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "طلبت Codex لكنه غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "طلبت Codex لكنه تجاوز الميزانية",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "طلبت Codex لكنه الوضع محلي فقط",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "طلبت Codex لكنه غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "the codexes of history",
+   "named": "",
+   "kind": "general",
+   "why": "سؤال أو مهمة عامة",
+   "routes": {
+    "all": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "سؤال أو مهمة عامة",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "fix the bug in this repo",
+   "named": "",
+   "kind": "code",
+   "why": "مهمة كود في مستودع",
+   "routes": {
+    "all": {
+     "agent": "claude",
+     "reason": "مهمة كود في مستودع",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "codex",
+     "reason": "مهمة كود في مستودع",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "research sources on solar panels",
+   "named": "",
+   "kind": "research",
+   "why": "بحث على الويب يحتاج وقتًا ومصادر",
+   "routes": {
+    "all": {
+     "agent": "hermes",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "علّي الصوت",
+   "named": "",
+   "kind": "device",
+   "why": "تخص هذا الجهاز أو الصوت",
+   "routes": {
+    "all": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "تخص هذا الجهاز أو الصوت",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "Ｃｏｄｅｘ fix",
+   "named": "codex",
+   "kind": "general",
+   "why": "سؤال أو مهمة عامة",
+   "routes": {
+    "all": {
+     "agent": "codex",
+     "reason": "طلبته بالاسم",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "codex",
+     "reason": "طلبته بالاسم",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "طلبت Codex لكنه غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "طلبت Codex لكنه تجاوز الميزانية",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "طلبت Codex لكنه الوضع محلي فقط",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "طلبت Codex لكنه غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "إبحث عن ٱلأخبار",
+   "named": "",
+   "kind": "research",
+   "why": "بحث على الويب يحتاج وقتًا ومصادر",
+   "routes": {
+    "all": {
+     "agent": "hermes",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "pr review please",
+   "named": "",
+   "kind": "code",
+   "why": "مهمة كود في مستودع",
+   "routes": {
+    "all": {
+     "agent": "claude",
+     "reason": "مهمة كود في مستودع",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "codex",
+     "reason": "مهمة كود في مستودع",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "مهمة كود في مستودع، ولا يوجد وكيل برمجة متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  },
+  {
+   "text": "ابحث في الكمبيوتر بشكل شامل عن مقارنة",
+   "named": "",
+   "kind": "research",
+   "why": "بحث على الويب يحتاج وقتًا ومصادر",
+   "routes": {
+    "all": {
+     "agent": "hermes",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر",
+     "skipped": {}
+    },
+    "codex": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "none": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "غير متاح",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    },
+    "over_budget": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "تجاوز الميزانية",
+      "opencode": "تجاوز الميزانية",
+      "antigravity": "تجاوز الميزانية",
+      "hermes": "تجاوز الميزانية"
+     }
+    },
+    "local_only": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "الوضع محلي فقط",
+      "codex": "الوضع محلي فقط",
+      "opencode": "الوضع محلي فقط",
+      "antigravity": "الوضع محلي فقط",
+      "hermes": "الوضع محلي فقط"
+     }
+    },
+    "claude_over": {
+     "agent": "jarvis",
+     "reason": "بحث على الويب يحتاج وقتًا ومصادر، وHermes غير متاح",
+     "skipped": {
+      "claude": "تجاوز الميزانية",
+      "codex": "غير متاح",
+      "opencode": "غير متاح",
+      "antigravity": "غير متاح",
+      "hermes": "غير متاح"
+     }
+    }
+   }
+  }
+ ]
+}

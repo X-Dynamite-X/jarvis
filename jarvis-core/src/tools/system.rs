@@ -461,6 +461,28 @@ pub fn seconds_until(clock: &str, now: chrono::NaiveDateTime) -> Result<i64, Str
     Ok((target - now).num_seconds())
 }
 
+/// A file system's size in bytes: in all, taken, and what an ordinary user may still fill.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DiskSpace {
+    pub total: u64,
+    pub used: u64,
+    pub available: u64,
+}
+
+pub fn disk_space(path: &Path) -> Option<DiskSpace> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: statvfs writes into the zeroed struct we pass; the path is a valid C string.
+    unsafe {
+        let mut s: libc::statvfs = std::mem::zeroed();
+        if libc::statvfs(c.as_ptr(), &mut s) != 0 {
+            return None;
+        }
+        let total = s.f_blocks * s.f_frsize;
+        Some(DiskSpace { total, used: total.saturating_sub(s.f_bfree * s.f_frsize), available: s.f_bavail * s.f_frsize })
+    }
+}
+
 pub fn register(registry: &mut Registry, bus: Option<EventBus>) {
     let empty = schema(json!({}), &[]);
     registry.add(Tool::new("get_time", "Current local date, time and time zone.", empty.clone(), Risk::Read,

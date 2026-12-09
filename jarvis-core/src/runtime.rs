@@ -9,6 +9,7 @@ use tokio::sync::Mutex;
 
 use crate::agents::monitor::{Describe, Monitor};
 use crate::agents::council::{Council, CouncilRequest};
+use crate::connectors::hermes::{runs::HermesRuns, HermesService};
 use crate::agents::{self, pool::AgentPool, research::Researcher, runs::TaskRunner, scheduler::Scheduler};
 use crate::assistant::Assistant;
 use crate::config::Settings;
@@ -89,6 +90,7 @@ pub struct Runtime {
     pub research: Arc<Researcher>,
     pub monitor: Arc<Monitor>,
     pub council: Arc<Council>,
+    pub hermes: Arc<HermesRuns>,
     pub profile: ProfileStore,
     pub life: Life,
     pub quick: Arc<QuickModel>,
@@ -162,9 +164,15 @@ impl Runtime {
             }
             tools::system::register(&mut registry, Some(bus.clone()));
             tools::web::register(&mut registry, settings.server.port);
+            crate::connectors::agents::register(&crate::connectors::agents::Connectors::new(&settings, Some(bus.clone())), &mut registry);
+            crate::connectors::router::register(&mut registry);
             if let Some(memory) = &memory {
                 tools::memory_tools::register(&mut registry, memory.clone());
             }
+        }
+        let hermes = HermesRuns::new(HermesService::new(settings.hermes.clone(), &data, Some(bus.clone())), &registry);
+        if settings.tools.enabled {
+            crate::connectors::hermes::runs::register(&hermes, &mut registry);
         }
         let runs = TaskRunner::new(&data, catalog.clone(), &registry, &settings.models.default, settings.models.max_output_tokens);
         agents::runs::register(&runs, quick.clone(), &mut registry);
@@ -177,7 +185,7 @@ impl Runtime {
         agents::research::register(&research, &mut registry);
         let monitor = Arc::new(Monitor::new(&data, bus.clone()).with_describe(change_describer(quick.clone())));
         agents::monitor::register(&monitor, &mut registry);
-        let council = Council::new(settings.clone(), catalog.clone(), bus.clone(), memory.clone(), &registry);
+        let council = Council::new(settings.clone(), catalog.clone(), bus.clone(), memory.clone(), &registry, Some(hermes.clone()));
         agents::council::register(&council, &mut registry);
         let tools = registry.share();
         life.start(&tools);
@@ -210,6 +218,7 @@ impl Runtime {
             research,
             monitor,
             council,
+            hermes,
             profile,
             life,
             quick,
@@ -225,6 +234,7 @@ impl Runtime {
         self.research.close();
         self.monitor.close();
         self.runs.close().await;
+        self.hermes.close().await;
     }
 
     /// The voice loop (made on first use; it loads nothing until started).
@@ -349,7 +359,8 @@ impl Runtime {
         *sample = Some(Sample { total, idle, rx, tx, at: now });
         let load: Vec<f64> = std::fs::read_to_string("/proc/loadavg").unwrap_or_default()
             .split_whitespace().take(3).filter_map(|v| v.parse().ok()).collect();
-        let (disk_total, disk_used) = disk_usage("/");
+        let disk = tools::system::disk_space(Path::new("/")).unwrap_or_default();
+        let (disk_total, disk_used) = (disk.total, disk.used);
         json!({
             "cpu_percent": cpu, "cores": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
             "load": load, "memory_total": mem_total, "memory_used": mem_total.saturating_sub(mem_available),
@@ -386,16 +397,3 @@ fn speech_renderer(settings: &Settings) -> Renderer {
     })
 }
 
-fn disk_usage(path: &str) -> (u64, u64) {
-    let Ok(c) = std::ffi::CString::new(path) else { return (0, 0) };
-    // SAFETY: statvfs writes into the zeroed struct we pass; the path is a valid C string.
-    unsafe {
-        let mut s: libc::statvfs = std::mem::zeroed();
-        if libc::statvfs(c.as_ptr(), &mut s) != 0 {
-            return (0, 0);
-        }
-        let total = s.f_blocks * s.f_frsize;
-        let free = s.f_bfree * s.f_frsize;
-        (total, total.saturating_sub(free))
-    }
-}

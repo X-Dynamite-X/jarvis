@@ -6,6 +6,7 @@
 
 pub mod agents;
 pub mod config;
+pub mod connectors;
 pub mod events;
 pub mod google;
 pub mod memory;

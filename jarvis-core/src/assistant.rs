@@ -311,7 +311,7 @@ impl Assistant {
 
         // Local models get a lean, request-filtered list; API models get every tool.
         let profile = match self.settings.tools.profile.as_str() {
-            "auto" if matches!(provider.kind(), "ollama") => "core",
+            "auto" if crate::providers::writes_calls_as_text(provider.kind()) => "core",
             "auto" => "full",
             other => other,
         };
@@ -351,7 +351,7 @@ impl Assistant {
                     }
                 }
             }
-            if calls.is_empty() && provider.kind() == "ollama" {
+            if calls.is_empty() && crate::providers::writes_calls_as_text(provider.kind()) {
                 calls = text_tool_calls(&text_part, |name| specs.iter().any(|s| s.name == name));
                 if !calls.is_empty() {
                     text_part.clear(); // it was the call, not words for you

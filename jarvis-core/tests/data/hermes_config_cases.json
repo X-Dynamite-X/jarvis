@@ -1,0 +1,563 @@
+{
+ "_note": "Generated from Python Jarvis core/hermes.py hermes_config with OPENROUTER_API_KEY and DEEPSEEK_API_KEY set.",
+ "cases": [
+  {
+   "profile": {
+    "models": [
+     {
+      "provider": "openrouter",
+      "model": "a/free"
+     }
+    ]
+   },
+   "skills": false,
+   "config": {
+    "model": {
+     "provider": "openrouter",
+     "default": "a/free"
+    },
+    "fallback_providers": [],
+    "agent": {
+     "max_turns": 40,
+     "api_max_retries": 3,
+     "auto_recovery_cycles": 1
+    },
+    "auxiliary": {
+     "title_generation": {
+      "model_upgrade_enabled": false
+     }
+    },
+    "approvals": {
+     "mode": "manual",
+     "timeout": 120,
+     "single_query_mode": "deny",
+     "cron_mode": "deny",
+     "unattended_mode": "deny",
+     "approvers": []
+    },
+    "memory": {
+     "write_approval": true
+    },
+    "skills": {
+     "write_approval": true
+    },
+    "checkpoints": {
+     "enabled": true
+    },
+    "terminal": {
+     "backend": "local",
+     "cwd": "/work"
+    },
+    "platform_toolsets": {
+     "api_server": [
+      "web",
+      "no_mcp"
+     ]
+    }
+   }
+  },
+  {
+   "profile": {
+    "models": [
+     {
+      "provider": "openrouter",
+      "model": "a/free"
+     }
+    ]
+   },
+   "skills": true,
+   "config": {
+    "model": {
+     "provider": "openrouter",
+     "default": "a/free"
+    },
+    "fallback_providers": [],
+    "agent": {
+     "max_turns": 40,
+     "api_max_retries": 3,
+     "auto_recovery_cycles": 1
+    },
+    "auxiliary": {
+     "title_generation": {
+      "model_upgrade_enabled": false
+     }
+    },
+    "approvals": {
+     "mode": "manual",
+     "timeout": 120,
+     "single_query_mode": "deny",
+     "cron_mode": "deny",
+     "unattended_mode": "deny",
+     "approvers": []
+    },
+    "memory": {
+     "write_approval": true
+    },
+    "skills": {
+     "write_approval": true,
+     "external_dirs": [
+      "/opt/skills"
+     ]
+    },
+    "checkpoints": {
+     "enabled": true
+    },
+    "terminal": {
+     "backend": "local",
+     "cwd": "/work"
+    },
+    "platform_toolsets": {
+     "api_server": [
+      "web",
+      "no_mcp"
+     ]
+    }
+   }
+  },
+  {
+   "profile": {
+    "access": "work",
+    "max_turns": 12,
+    "models": [
+     {
+      "provider": "openrouter",
+      "model": "a"
+     },
+     {
+      "provider": "deepseek",
+      "model": "d"
+     },
+     {
+      "provider": "anthropic",
+      "model": "no-key"
+     }
+    ]
+   },
+   "skills": false,
+   "config": {
+    "model": {
+     "provider": "openrouter",
+     "default": "a"
+    },
+    "fallback_providers": [
+     {
+      "provider": "deepseek",
+      "model": "d"
+     }
+    ],
+    "agent": {
+     "max_turns": 12,
+     "api_max_retries": 3,
+     "auto_recovery_cycles": 1
+    },
+    "auxiliary": {
+     "title_generation": {
+      "model_upgrade_enabled": false
+     }
+    },
+    "approvals": {
+     "mode": "manual",
+     "timeout": 120,
+     "single_query_mode": "deny",
+     "cron_mode": "deny",
+     "unattended_mode": "deny",
+     "approvers": []
+    },
+    "memory": {
+     "write_approval": true
+    },
+    "skills": {
+     "write_approval": true
+    },
+    "checkpoints": {
+     "enabled": true
+    },
+    "terminal": {
+     "backend": "local",
+     "cwd": "/work"
+    },
+    "platform_toolsets": {
+     "api_server": [
+      "web",
+      "file",
+      "terminal",
+      "todo",
+      "no_mcp"
+     ]
+    }
+   }
+  },
+  {
+   "profile": {
+    "access": "work",
+    "max_turns": 12,
+    "models": [
+     {
+      "provider": "openrouter",
+      "model": "a"
+     },
+     {
+      "provider": "deepseek",
+      "model": "d"
+     },
+     {
+      "provider": "anthropic",
+      "model": "no-key"
+     }
+    ]
+   },
+   "skills": true,
+   "config": {
+    "model": {
+     "provider": "openrouter",
+     "default": "a"
+    },
+    "fallback_providers": [
+     {
+      "provider": "deepseek",
+      "model": "d"
+     }
+    ],
+    "agent": {
+     "max_turns": 12,
+     "api_max_retries": 3,
+     "auto_recovery_cycles": 1
+    },
+    "auxiliary": {
+     "title_generation": {
+      "model_upgrade_enabled": false
+     }
+    },
+    "approvals": {
+     "mode": "manual",
+     "timeout": 120,
+     "single_query_mode": "deny",
+     "cron_mode": "deny",
+     "unattended_mode": "deny",
+     "approvers": []
+    },
+    "memory": {
+     "write_approval": true
+    },
+    "skills": {
+     "write_approval": true,
+     "external_dirs": [
+      "/opt/skills"
+     ]
+    },
+    "checkpoints": {
+     "enabled": true
+    },
+    "terminal": {
+     "backend": "local",
+     "cwd": "/work"
+    },
+    "platform_toolsets": {
+     "api_server": [
+      "web",
+      "file",
+      "terminal",
+      "todo",
+      "no_mcp"
+     ]
+    }
+   }
+  },
+  {
+   "profile": {
+    "access": "browse",
+    "telegram_users": "123456",
+    "models": [
+     {
+      "provider": "custom",
+      "model": "local-q",
+      "base_url": "http://host.docker.internal:8080/v1"
+     },
+     {
+      "provider": "openrouter",
+      "model": "b"
+     },
+     {
+      "provider": "custom",
+      "model": "q2",
+      "base_url": "http://host.docker.internal:8080/v1"
+     }
+    ]
+   },
+   "skills": false,
+   "config": {
+    "model": {
+     "provider": "custom",
+     "default": "local-q",
+     "base_url": "http://host.docker.internal:8080/v1",
+     "key_env": "HERMES_MODEL_KEY",
+     "context_length": 64000
+    },
+    "fallback_providers": [
+     {
+      "provider": "openrouter",
+      "model": "b"
+     },
+     {
+      "provider": "custom",
+      "model": "q2",
+      "base_url": "http://host.docker.internal:8080/v1",
+      "key_env": "HERMES_MODEL_KEY"
+     }
+    ],
+    "agent": {
+     "max_turns": 40,
+     "api_max_retries": 3,
+     "auto_recovery_cycles": 1
+    },
+    "auxiliary": {
+     "title_generation": {
+      "model_upgrade_enabled": false
+     }
+    },
+    "approvals": {
+     "mode": "manual",
+     "timeout": 120,
+     "single_query_mode": "deny",
+     "cron_mode": "deny",
+     "unattended_mode": "deny",
+     "approvers": []
+    },
+    "memory": {
+     "write_approval": true
+    },
+    "skills": {
+     "write_approval": true
+    },
+    "checkpoints": {
+     "enabled": true
+    },
+    "terminal": {
+     "backend": "local",
+     "cwd": "/work"
+    },
+    "platform_toolsets": {
+     "api_server": [
+      "web",
+      "browser",
+      "no_mcp"
+     ],
+     "telegram": [
+      "web",
+      "no_mcp"
+     ]
+    },
+    "custom_providers": [
+     {
+      "name": "jarvis-0",
+      "base_url": "http://host.docker.internal:8080/v1",
+      "key_env": "HERMES_MODEL_KEY",
+      "models": {
+       "q2": {
+        "context_length": 64000
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "profile": {
+    "access": "browse",
+    "telegram_users": "123456",
+    "models": [
+     {
+      "provider": "custom",
+      "model": "local-q",
+      "base_url": "http://host.docker.internal:8080/v1"
+     },
+     {
+      "provider": "openrouter",
+      "model": "b"
+     },
+     {
+      "provider": "custom",
+      "model": "q2",
+      "base_url": "http://host.docker.internal:8080/v1"
+     }
+    ]
+   },
+   "skills": true,
+   "config": {
+    "model": {
+     "provider": "custom",
+     "default": "local-q",
+     "base_url": "http://host.docker.internal:8080/v1",
+     "key_env": "HERMES_MODEL_KEY",
+     "context_length": 64000
+    },
+    "fallback_providers": [
+     {
+      "provider": "openrouter",
+      "model": "b"
+     },
+     {
+      "provider": "custom",
+      "model": "q2",
+      "base_url": "http://host.docker.internal:8080/v1",
+      "key_env": "HERMES_MODEL_KEY"
+     }
+    ],
+    "agent": {
+     "max_turns": 40,
+     "api_max_retries": 3,
+     "auto_recovery_cycles": 1
+    },
+    "auxiliary": {
+     "title_generation": {
+      "model_upgrade_enabled": false
+     }
+    },
+    "approvals": {
+     "mode": "manual",
+     "timeout": 120,
+     "single_query_mode": "deny",
+     "cron_mode": "deny",
+     "unattended_mode": "deny",
+     "approvers": []
+    },
+    "memory": {
+     "write_approval": true
+    },
+    "skills": {
+     "write_approval": true,
+     "external_dirs": [
+      "/opt/skills"
+     ]
+    },
+    "checkpoints": {
+     "enabled": true
+    },
+    "terminal": {
+     "backend": "local",
+     "cwd": "/work"
+    },
+    "platform_toolsets": {
+     "api_server": [
+      "web",
+      "browser",
+      "no_mcp"
+     ],
+     "telegram": [
+      "web",
+      "no_mcp"
+     ]
+    },
+    "custom_providers": [
+     {
+      "name": "jarvis-0",
+      "base_url": "http://host.docker.internal:8080/v1",
+      "key_env": "HERMES_MODEL_KEY",
+      "models": {
+       "q2": {
+        "context_length": 64000
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "profile": {
+    "models": []
+   },
+   "skills": false,
+   "config": {
+    "model": {},
+    "fallback_providers": [],
+    "agent": {
+     "max_turns": 40,
+     "api_max_retries": 3,
+     "auto_recovery_cycles": 1
+    },
+    "auxiliary": {
+     "title_generation": {
+      "model_upgrade_enabled": false
+     }
+    },
+    "approvals": {
+     "mode": "manual",
+     "timeout": 120,
+     "single_query_mode": "deny",
+     "cron_mode": "deny",
+     "unattended_mode": "deny",
+     "approvers": []
+    },
+    "memory": {
+     "write_approval": true
+    },
+    "skills": {
+     "write_approval": true
+    },
+    "checkpoints": {
+     "enabled": true
+    },
+    "terminal": {
+     "backend": "local",
+     "cwd": "/work"
+    },
+    "platform_toolsets": {
+     "api_server": [
+      "web",
+      "no_mcp"
+     ]
+    }
+   }
+  },
+  {
+   "profile": {
+    "models": []
+   },
+   "skills": true,
+   "config": {
+    "model": {},
+    "fallback_providers": [],
+    "agent": {
+     "max_turns": 40,
+     "api_max_retries": 3,
+     "auto_recovery_cycles": 1
+    },
+    "auxiliary": {
+     "title_generation": {
+      "model_upgrade_enabled": false
+     }
+    },
+    "approvals": {
+     "mode": "manual",
+     "timeout": 120,
+     "single_query_mode": "deny",
+     "cron_mode": "deny",
+     "unattended_mode": "deny",
+     "approvers": []
+    },
+    "memory": {
+     "write_approval": true
+    },
+    "skills": {
+     "write_approval": true,
+     "external_dirs": [
+      "/opt/skills"
+     ]
+    },
+    "checkpoints": {
+     "enabled": true
+    },
+    "terminal": {
+     "backend": "local",
+     "cwd": "/work"
+    },
+    "platform_toolsets": {
+     "api_server": [
+      "web",
+      "no_mcp"
+     ]
+    }
+   }
+  }
+ ]
+}

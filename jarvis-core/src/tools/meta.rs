@@ -9,6 +9,7 @@ use super::{arg_bool, arg_str, schema, Assessment, Later, Registry, Tool};
 use crate::agents::pool::AgentPool;
 use crate::assistant::Assistant;
 use crate::config::ModelsConfig;
+use crate::connectors::agents::agent_for;
 use crate::permissions::Risk;
 use crate::providers::Catalog;
 
@@ -73,7 +74,7 @@ impl Meta {
                     p.models.iter().take(30).cloned().collect::<Vec<_>>().join(", ")
                 };
                 let error = p.error.as_ref().map(|e| format!(" (error: {e})")).unwrap_or_default();
-                format!("{}: {models}{error}", p.name)
+                format!("{}: {models}{error}{}", p.name, cli_submodels(p))
             })
             .collect::<Vec<_>>()
             .join("\n")
@@ -111,24 +112,62 @@ impl Meta {
     }
 }
 
+/// A coding-agent provider's well-known sub-models, a few per agent: "id(tier)".
+fn cli_submodels(provider: &crate::providers::ProviderModels) -> String {
+    let Some(catalog) = provider.details.as_ref().and_then(|d| d.get("catalog")) else { return String::new() };
+    let tiers: Vec<String> = provider
+        .models
+        .iter()
+        .filter_map(|name| {
+            let service = if name == "default" { &provider.name } else { name };
+            let entries = catalog[service.as_str()].as_array().filter(|e| !e.is_empty())?;
+            let sample: Vec<String> = entries.iter().take(6).map(|e| format!("{}({})", text(&e["id"]), text(&e["tier"]))).collect();
+            Some(format!("{name}[{}]", sample.join(", ")))
+        })
+        .collect();
+    if tiers.is_empty() { String::new() } else { format!("\n  CLI sub-models: {}", tiers.join("; ")) }
+}
+
 fn text(value: &Value) -> &str {
     value.as_str().unwrap_or("")
 }
 
-/// The model reference a request names: a role shortcut ("fast", "ذكي", "local"…) or
-/// `provider/model`, with an optional model inside the provider.
+/// The model reference a request names: a role shortcut ("fast", "ذكي", "local"…), a coding
+/// agent ("claude", "كوديكس", "codex:o3", "claude/opus") or `provider/model`, with an
+/// optional model inside the provider (or the agent).
 pub fn model_reference(target: &str, submodel: &str, models: &ModelsConfig, providers: &[String]) -> String {
     let target = target.trim();
     let mut reference = match target.to_lowercase().as_str() {
         "fast" | "voice_fast" | "سريع" => models.voice_fast.clone(),
         "smart" | "voice_smart" | "ذكي" => models.voice_smart.clone(),
         "default" | "local" | "محلي" | "المحلي" | "افتراضي" => models.default.clone(),
-        _ => target.to_string(),
+        word => match agent_for(word) {
+            Some(agent) => format!("cli/{}", agent.name),
+            None => target.to_string(),
+        },
     };
+    // An agent written as one word may carry its model: "codex:o3", "claude/opus".
+    let one_word = |word: &str| word.is_ascii() && !word.contains(' ');
+    if !reference.contains('/') {
+        if let Some((head, sub)) = reference.split_once(':') {
+            if let Some(agent) = agent_for(head).filter(|_| one_word(head)) {
+                reference = format!("cli/{}/{}", agent.name, sub.trim());
+            }
+        }
+    } else if let Some((head, _)) = reference.split_once('/') {
+        if agent_for(head).is_some() && one_word(head) && providers.iter().any(|p| p == "cli") {
+            reference = format!("cli/{reference}");
+        }
+    }
     let submodel = submodel.trim();
     if !submodel.is_empty() {
-        if let Some((provider, _)) = reference.split_once('/') {
-            reference = format!("{provider}/{submodel}");
+        if let Some((provider, rest)) = reference.split_once('/') {
+            reference = if provider == "cli" {
+                let service = rest.split('/').next().unwrap_or("").split(':').next().unwrap_or("");
+                format!("cli/{service}/{submodel}")
+            } else {
+                format!("{provider}/{submodel}")
+            };
         } else if providers.contains(&reference) {
             reference = format!("{reference}/{submodel}");
         }
@@ -265,5 +304,13 @@ mod tests {
         assert_eq!(model_reference("ollama/qwen3:8b", "llama3", &models, &providers), "ollama/llama3");
         assert_eq!(model_reference("openrouter", "google/gemini", &models, &providers), "openrouter/google/gemini");
         assert_eq!(model_reference("mystery", "x", &models, &providers), "mystery");
+        // Coding agents, by any of their names.
+        assert_eq!(model_reference("كلود", "", &models, &providers), "cli/claude");
+        assert_eq!(model_reference("antigravity", "gemini-4", &models, &providers), "cli/agy/gemini-4");
+        assert_eq!(model_reference("codex:o3", "", &models, &providers), "cli/codex/o3");
+        assert_eq!(model_reference("claude/opus", "", &models, &providers), "claude/opus");
+        let with_cli = vec!["cli".to_string()];
+        assert_eq!(model_reference("claude/opus", "", &models, &with_cli), "cli/claude/opus");
+        assert_eq!(model_reference("cli/claude:opus/x", "sonnet", &models, &with_cli), "cli/claude/sonnet");
     }
 }

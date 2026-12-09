@@ -67,6 +67,14 @@ pub struct ProviderConfig {
     pub keep_alive: Option<String>,
     pub num_thread: Option<i64>,
     pub num_ctx: Option<i64>,
+    /// `type = "cli"`: a custom command template (`{prompt}`, `{model}`, `{cwd}`, `{mode}`);
+    /// empty means the built-in coding agents (claude, codex, opencode, agy).
+    pub command: Vec<String>,
+    /// The sub-model each coding agent uses when none is named, by agent.
+    pub cli_models: BTreeMap<String, String>,
+    pub cli_mode: String,
+    /// The folder the agents work in (default: where Jarvis started).
+    pub cwd: String,
 }
 
 impl Default for ProviderConfig {
@@ -85,6 +93,10 @@ impl Default for ProviderConfig {
             keep_alive: None,
             num_thread: None,
             num_ctx: None,
+            command: vec![],
+            cli_models: BTreeMap::new(),
+            cli_mode: String::new(),
+            cwd: String::new(),
         }
     }
 }
@@ -269,6 +281,64 @@ impl Default for ResearchConfig {
     }
 }
 
+/// Hermes Agent as an isolated background worker (see `connectors::hermes`). Whether it
+/// is on, and which models it uses, is chosen in the dashboard (`profile.json`); these are
+/// the machine-level knobs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HermesConfig {
+    /// Pinned by digest: upgrading is a deliberate change here.
+    pub image: String,
+    pub container: String,
+    /// Published on 127.0.0.1 only.
+    pub port: u16,
+    pub start_timeout: f64,
+    /// Another machine (`place = remote` in the dashboard): its own key, and more patience.
+    pub ssh_key: String,
+    pub remote_start_timeout: f64,
+    pub run_timeout: f64,
+    /// Refuse to download the image below this.
+    pub min_free_gb: f64,
+}
+
+impl Default for HermesConfig {
+    fn default() -> Self {
+        Self {
+            image: "nousresearch/hermes-agent@sha256:ef0650d523ee1b5ab32c779acabc446d9936869a9932591553688a62bcf0c42f".into(),
+            container: "jarvis-hermes".into(),
+            port: 8642,
+            start_timeout: 120.0,
+            ssh_key: "~/.ssh/jarvis_hermes".into(),
+            remote_start_timeout: 300.0,
+            run_timeout: 1800.0,
+            min_free_gb: 8.0,
+        }
+    }
+}
+
+/// The coding-agent tools (claude_code_run, codex_run, opencode_run, antigravity_run).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectorsConfig {
+    pub enabled: bool,
+    pub opencode_model: String,
+    pub claude_model: String,
+    pub agy_model: String,
+    pub codex_model: String,
+    pub claude_budget_usd: f64,
+    /// Seconds one delegated task may run.
+    pub timeout: f64,
+}
+
+impl Default for ConnectorsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true, opencode_model: String::new(), claude_model: String::new(),
+            agy_model: String::new(), codex_model: String::new(), claude_budget_usd: 0.75, timeout: 900.0,
+        }
+    }
+}
+
 /// The council: workers propose, critics attack, the judge decides. Empty seat lists fall
 /// back to `models.council_*`. A seat is a model reference, `jarvis:<ref>` (a model that may
 /// read files and run commands), a coding agent (`claude`, `codex:<model>`…) or `hermes`.
@@ -309,6 +379,8 @@ pub struct Settings {
     pub digest: DigestConfig,
     pub research: ResearchConfig,
     pub council: CouncilConfig,
+    pub connectors: ConnectorsConfig,
+    pub hermes: HermesConfig,
     pub system_prompt: String,
     pub security_prompt: String,
     #[serde(skip)]
@@ -333,6 +405,8 @@ impl Default for Settings {
             digest: DigestConfig::default(),
             research: ResearchConfig::default(),
             council: CouncilConfig::default(),
+            connectors: ConnectorsConfig::default(),
+            hermes: HermesConfig::default(),
             system_prompt: FALLBACK_PROMPT.into(),
             security_prompt: String::new(),
             config_path: None,

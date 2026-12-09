@@ -36,6 +36,18 @@ pub fn unattended() -> Option<Deferred> {
     UNATTENDED.try_with(Clone::clone).ok()
 }
 
+/// How to ask for an action.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Ask {
+    /// Ask even when the permission mode would allow it (e.g. a call that may carry
+    /// private data out after reading outside content).
+    pub always: bool,
+    /// A request from another agent, arriving in the middle of anything: no mode of Jarvis
+    /// agreed to it, and a spoken "yes" meant for something else must not answer it, so
+    /// only the dashboard does.
+    pub on_screen: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum Risk {
@@ -192,17 +204,11 @@ impl PermissionManager {
 
     /// True when the action may run, asking the user when the mode requires it.
     pub async fn require(&self, tool: &str, arguments: &Value, risk: Risk, summary: &str) -> bool {
-        self.require_with(tool, arguments, risk, summary, false).await
+        self.require_with(tool, arguments, risk, summary, Ask::default()).await
     }
 
-    pub async fn require_with(
-        &self,
-        tool: &str,
-        arguments: &Value,
-        risk: Risk,
-        summary: &str,
-        always_ask: bool,
-    ) -> bool {
+    pub async fn require_with(&self, tool: &str, arguments: &Value, risk: Risk, summary: &str, ask: Ask) -> bool {
+        let always_ask = ask.always || ask.on_screen;
         if let Some(deferred) = unattended() {
             if matches!(risk, Risk::Read | Risk::Safe) && !always_ask {
                 return true;
@@ -217,7 +223,7 @@ impl PermissionManager {
         if !always_ask && auto_allowed(&mode, risk) {
             return true;
         }
-        let confirmer = self.confirmer.lock().unwrap().clone();
+        let confirmer = self.confirmer.lock().unwrap().clone().filter(|_| !ask.on_screen);
         if self.bus.is_none() && confirmer.is_none() {
             return false; // nobody to ask: never do something risky silently
         }
