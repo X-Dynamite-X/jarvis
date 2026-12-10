@@ -139,6 +139,8 @@ pub struct Runtime {
     /// The machine's security posture, for the dashboard.
     pub security: tools::security::PostureCache,
     pub profile: ProfileStore,
+    /// ElevenLabs credits, kept a minute.
+    pub voice_credits: crate::voice::credits::CreditsCache,
     pub life: Life,
     pub quick: Arc<QuickModel>,
     pub chat_lock: Mutex<()>,
@@ -346,6 +348,7 @@ impl Runtime {
             twring_lock: Arc::new(Mutex::new(())),
             security,
             profile,
+            voice_credits: Default::default(),
             life,
             quick,
             chat_lock: Mutex::new(()),

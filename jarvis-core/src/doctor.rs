@@ -117,14 +117,32 @@ fn speech(runtime: &Runtime) -> Vec<Check> {
     let stt = crate::voice::stt::Transcriber::new(&engine, &settings.app.data_path(), 1);
     let problem = stt.problem();
     let mut checks = vec![check("Speech to text", problem.is_empty(), if problem.is_empty() { stt.engine.clone() } else { problem })];
-    let tts = crate::voice::pipeline::voice_str(settings, "tts_engine");
-    if tts == "elevenlabs" || engine == "elevenlabs" {
-        let ok = set("ELEVENLABS_API_KEY");
-        checks.push(check("ElevenLabs key", ok, if ok { "set" } else { "ELEVENLABS_API_KEY missing — edge will speak" }));
-    }
     let missing = missing_tools();
     checks.push(check("System tools", missing.is_empty(), if missing.is_empty() { "all present".into() } else { format!("missing: {}", missing.join(", ")) }));
     checks
+}
+
+/// The ElevenLabs key and what is left of its credits, when ElevenLabs is in use.
+async fn elevenlabs_credits(runtime: &Runtime) -> Option<Check> {
+    if !crate::voice::credits::in_use(&runtime.settings) {
+        return None;
+    }
+    if !set("ELEVENLABS_API_KEY") {
+        return Some(check("ElevenLabs key", false, "ELEVENLABS_API_KEY missing — edge will speak"));
+    }
+    Some(match runtime.voice_credits.get(true).await {
+        Ok(credits) => {
+            let warning = if credits.exhausted() {
+                " — used up, edge fallback will speak"
+            } else if credits.low() {
+                " — running low"
+            } else {
+                ""
+            };
+            check("ElevenLabs credits", !credits.low(), format!("{}{warning}", credits.summary()))
+        }
+        Err(e) => check("ElevenLabs credits", false, format!("unknown — {e}")),
+    })
 }
 
 /// Every check, the slow ones (devices, Hermes, providers) last.
@@ -132,6 +150,9 @@ pub async fn run(runtime: &Runtime) -> Vec<Check> {
     let mut checks = here(runtime);
     checks.extend(connectors(runtime));
     checks.extend(speech(runtime));
+    if let Some(credits) = elevenlabs_credits(runtime).await {
+        checks.push(credits);
+    }
     let devices = crate::voice::audio::list_devices().await;
     let count = devices.as_array().map_or(0, Vec::len);
     checks.push(check("Audio devices", count > 0, format!("{count} devices")));

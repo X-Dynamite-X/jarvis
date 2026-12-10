@@ -148,12 +148,23 @@ Measured on this laptop (i5-1335U, busy):
   faster-whisper takes 24 s;
 - an Arabic sentence took 33 s, also correct.
 
+**Interrupting by speaking.** Talk over a reply and it stops; Jarvis then hears the
+rest of your sentence, the first words included. It works where Jarvis cannot hear itself:
+- with headphones (`[voice] echo_guard = "auto"` finds them by the output's name and port,
+  or `"headphones"` forces it);
+- on speakers with `echo_guard = "aec"`, which loads PipeWire's WebRTC echo canceller
+  (`module-echo-cancel`, until PipeWire restarts) and uses it for Jarvis only.
+
+**The "jarvis" voice effect** (`[voice] voice_fx = "jarvis"`, always on in J.A.R.V.I.S.
+mode): a slightly deeper English voice, studio EQ, two faint reflections and soft
+leveling. Arabic comes out sample for sample as in the Python version; English differs by
+under 0.1% of full scale. Gemini Live, which plays as it streams, is not processed.
+
+**ElevenLabs credits:** shown in the voice settings and by `jarvis doctor`, low under 1,000
+characters or 10% of the plan.
+
 Still to do in the voice:
 - **Speed:** a faster local speech-to-text, via CTranslate2 bindings or a smaller model.
-- **Interrupting by speaking:** the stop button works; talking over a reply does not stop
-  it yet.
-- **Not ported yet:** echo cancellation, the "jarvis" voice effect, and the ElevenLabs
-  credits display.
 
 ## Differences from Jarvis today
 

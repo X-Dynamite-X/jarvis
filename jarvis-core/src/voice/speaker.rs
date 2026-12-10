@@ -84,39 +84,6 @@ pub struct Verdict {
 
 // -- features ----------------------------------------------------------------------------
 
-/// In-place radix-2 FFT of `re`/`im` (length a power of two).
-fn fft(re: &mut [f64], im: &mut [f64]) {
-    let n = re.len();
-    let mut j = 0;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while j & bit != 0 {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j |= bit;
-        if i < j {
-            re.swap(i, j);
-            im.swap(i, j);
-        }
-    }
-    let mut size = 2;
-    while size <= n {
-        let angle = -2.0 * std::f64::consts::PI / size as f64;
-        for start in (0..n).step_by(size) {
-            for k in 0..size / 2 {
-                let (sin, cos) = (angle * k as f64).sin_cos();
-                let (a, b) = (start + k, start + k + size / 2);
-                let (tr, ti) = (re[b] * cos - im[b] * sin, re[b] * sin + im[b] * cos);
-                (re[b], im[b]) = (re[a] - tr, im[a] - ti);
-                re[a] += tr;
-                im[a] += ti;
-            }
-        }
-        size *= 2;
-    }
-}
-
 fn mel(hz: f64) -> f64 {
     1127.0 * (hz / 700.0).ln_1p()
 }
@@ -160,7 +127,7 @@ pub fn fbank(audio: &[i16]) -> Result<Vec<Vec<f32>>, String> {
             let previous = if i == 0 { centred[0] } else { centred[i - 1] };
             re[i] = (centred[i] - 0.97 * previous) * window[i];
         }
-        fft(&mut re, &mut im);
+        super::dsp::fft(&mut re, &mut im, false);
         let power: Vec<f64> = (0..=FFT / 2).map(|k| re[k] * re[k] + im[k] * im[k]).collect();
         feats.push(
             filters

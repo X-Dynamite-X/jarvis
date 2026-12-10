@@ -348,6 +348,8 @@ pub struct Identity {
     pub voice_mode: String,
     pub tts_engine: String,
     pub speech_language: String,
+    /// "off" | "jarvis" (the studio polish on every buffered clip).
+    pub voice_fx: String,
 }
 
 impl Identity {
@@ -388,6 +390,9 @@ fn or(a: String, b: &str) -> String {
     if a.is_empty() { b.to_string() } else { a }
 }
 
+/// The voice effects: none, or the J.A.R.V.I.S. studio polish.
+pub const VOICE_FX_MODES: &[&str] = &["off", "jarvis"];
+
 /// The engines Jarvis (Rust) can speak with; others in a saved profile fall back to edge.
 pub const RUST_ENGINES: &[&str] = &["gemini_live", "gemini", "elevenlabs", "edge", "piper"];
 
@@ -421,10 +426,16 @@ pub fn resolve(settings: &Settings, profile: &Value) -> Identity {
         )
     };
     let engine = if RUST_ENGINES.contains(&engine.as_str()) { engine } else { "edge".to_string() };
+    let fx = if mode == "jarvis" {
+        locked("voice_fx").to_string()
+    } else {
+        or(pick(profile, "assistant", "voice_fx"), voice_cfg(settings, "voice_fx"))
+    };
+    let voice_fx = if VOICE_FX_MODES.contains(&fx.as_str()) { fx } else { "off".to_string() };
     Identity {
         ar, en, user_name: if primary.is_empty() { name_ar.clone() } else { primary }, user_gender: gender,
         assistant_name, user_name_ar: name_ar, user_name_en: name_en, reply_language: reply,
-        voice_mode: if mode.is_empty() { "custom".into() } else { mode }, tts_engine: engine, speech_language,
+        voice_mode: if mode.is_empty() { "custom".into() } else { mode }, tts_engine: engine, speech_language, voice_fx,
     }
 }
 

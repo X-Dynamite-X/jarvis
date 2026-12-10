@@ -132,6 +132,7 @@ max_record_s = 20.0
 barge_in = true              # speak over a reply to interrupt it
 barge_in_ms = 350            # sustained speech needed before interrupting
 echo_guard = "auto"          # auto (headphones detected) | headphones (force on) | speakers (off)
+                             # | aec (PipeWire's echo canceller: interrupting works on speakers)
 # Dangerous actions (delete, install, sudo) are never approved by a plain spoken "yes":
 # "screen" = the dashboard button only; "phrase" = say back a random phrase ("blue seven").
 danger_confirm = "screen"

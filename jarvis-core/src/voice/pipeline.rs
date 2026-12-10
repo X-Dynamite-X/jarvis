@@ -13,6 +13,7 @@ use tokio::sync::{mpsc, Mutex, Notify};
 
 use super::audio::{self, Mic, Player, BLOCK_MS};
 use super::identity::{self, Identity};
+use super::aec;
 use super::speaker::{Level, SpeakerId, SPEAKER};
 use super::stt::{EnergyVad, Transcriber};
 use super::tts::{clean_for_speech, extract_sentences, TtsEngine};
@@ -66,6 +67,17 @@ pub struct VoicePipeline {
     interrupted: Arc<AtomicBool>,
     mic: Arc<Mutex<Option<Mic>>>,
     task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// The microphone to record from (the echo canceller's with `echo_guard = "aec"`).
+    input_device: String,
+    /// The echo canceller is in use; None when it is not asked for, Err when it failed.
+    aec: Option<Result<(), String>>,
+    /// Talking over a reply interrupts it (only where Jarvis cannot hear itself).
+    barge_in: bool,
+    barge_vad: EnergyVad,
+    /// A permission question is being asked: the barge-in watch leaves the microphone alone.
+    asking: AtomicBool,
+    /// The speech that interrupted a reply: the start of the next question.
+    barge_preroll: std::sync::Mutex<Vec<i16>>,
     /// Whose voice it is, with `[voice] speaker_id = true`.
     speaker_id: Option<Arc<SpeakerId>>,
     /// The level of the turn being answered (None: not checked). Kept here as well as in
@@ -78,10 +90,28 @@ impl VoicePipeline {
         let data = settings.app.data_path();
         let stt = Transcriber::new(&voice_str(&settings, "stt_engine"), &data, voice_f64(&settings, "stt_beam", 1.0) as i32);
         let speaker_id = voice_bool(&settings, "speaker_id", false).then(|| Arc::new(SpeakerId::from_settings(&settings)));
+        let guard = voice_str(&settings, "echo_guard");
+        let aec = (guard == "aec").then(aec::ensure);
+        let cancelled = matches!(aec, Some(Ok(())));
+        let (input_device, output_device) = if cancelled {
+            (aec::SOURCE.to_string(), aec::SINK.to_string())
+        } else {
+            (voice_str(&settings, "input_device"), voice_str(&settings, "output_device"))
+        };
+        let barge_in = voice_bool(&settings, "barge_in", true)
+            && match guard.as_str() {
+                "headphones" => true,
+                "aec" => cancelled, // off again if the canceller could not be loaded
+                "speakers" => false,
+                _ => aec::private_output(&output_device),
+            };
+        // Little of Jarvis gets back to the microphone: quieter speech counts.
+        let quiet_mic = guard == "headphones" || cancelled;
+        let barge_vad = if quiet_mic { EnergyVad::new(0.020, 6.0) } else { EnergyVad::new(0.032, 7.5) };
         Arc::new(Self {
             tts: Arc::new(TtsEngine::new(settings.clone(), Some(bus.clone()))),
             stt: Arc::new(stt),
-            player: Player::new(&voice_str(&settings, "output_device")),
+            player: Player::new(&output_device),
             settings,
             assistant,
             bus,
@@ -91,6 +121,12 @@ impl VoicePipeline {
             interrupted: Arc::new(AtomicBool::new(false)),
             mic: Arc::new(Mutex::new(None)),
             task: std::sync::Mutex::new(None),
+            input_device,
+            aec,
+            barge_in,
+            barge_vad,
+            asking: AtomicBool::new(false),
+            barge_preroll: std::sync::Mutex::new(vec![]),
             speaker_id,
             speaker: std::sync::Mutex::new(None),
         })
@@ -155,7 +191,7 @@ impl VoicePipeline {
         let stt = self.stt.clone();
         tokio::task::spawn_blocking(move || stt.warm_up()).await??;
         let wake = if no_wake { None } else { Some(tokio::task::spawn_blocking(WakeWord::new).await??) };
-        *self.mic.lock().await = Some(Mic::start(&voice_str(&self.settings, "input_device"))?);
+        *self.mic.lock().await = Some(Mic::start(&self.input_device)?);
         self.running.store(true, Ordering::Relaxed);
         self.attach_confirmer();
         let me = self.clone();
@@ -168,6 +204,18 @@ impl VoicePipeline {
         });
         *self.task.lock().unwrap() = Some(task);
         self.bus.publish("voice", json!({"active": true, "wake_word": !no_wake}));
+        let barge = match (&self.aec, self.barge_in) {
+            (Some(Err(e)), _) => Some(("error", format!("echo cancellation unavailable: {e}"))),
+            (Some(Ok(())), _) => Some(("log", "barge-in enabled (echo cancellation)".into())),
+            (None, true) => Some(("log", "barge-in enabled (private/headphone output)".into())),
+            (None, false) if voice_bool(&self.settings, "barge_in", true) => {
+                Some(("log", "barge-in idle: set voice.echo_guard = 'headphones' or 'aec' to enable it".into()))
+            }
+            _ => None,
+        };
+        if let Some((kind, message)) = barge {
+            self.bus.publish(kind, json!({"message": message}));
+        }
         self.bus.set_state("idle");
         Ok(())
     }
@@ -274,12 +322,14 @@ impl VoicePipeline {
         Ok(())
     }
 
-    /// Record until the speaker pauses; empty when nobody spoke.
-    async fn record(&self, vad: &EnergyVad) -> Vec<i16> {
+    /// Record until the speaker pauses; empty when nobody spoke. `start` is speech already
+    /// heard (the words that interrupted a reply).
+    async fn record(&self, vad: &EnergyVad, start: Vec<i16>) -> Vec<i16> {
         let silence_ms = voice_f64(&self.settings, "silence_ms", 700.0) as u32;
         let max = Duration::from_secs_f64(voice_f64(&self.settings, "max_record_s", 20.0));
         let started = Instant::now();
-        let (mut audio, mut speech, mut silence) = (Vec::new(), false, 0u32);
+        let speech = !start.is_empty();
+        let (mut audio, mut speech, mut silence) = (start, speech, 0u32);
         while self.active() && started.elapsed() < max {
             let Some(frame) = self.next_frame().await else { break };
             if frame.is_empty() {
@@ -304,34 +354,38 @@ impl VoicePipeline {
 
     async fn turn(self: &Arc<Self>, vad: &mut EnergyVad) {
         self.bus.set_state("listening");
-        let audio = self.record(vad).await;
-        if audio.is_empty() || !self.active() {
-            self.bus.set_state("idle");
-            return;
-        }
-        self.bus.set_state("thinking");
-        let language = self.speech_language();
-        let hint = self.stt_hint(language.as_deref());
-        let audio_copy = if self.speaker_id.is_some() { audio.clone() } else { vec![] };
-        let (text, spoken) = match self.stt.transcribe(audio, language, hint).await {
-            Ok(result) => result,
-            Err(e) => {
-                self.bus.publish("error", json!({"message": format!("speech-to-text: {e}")}));
-                self.bus.set_state("idle");
-                return;
+        let mut audio = self.record(vad, vec![]).await;
+        // Each pass answers one question; talking over the answer asks the next one.
+        while !audio.is_empty() && self.active() {
+            self.bus.set_state("thinking");
+            let language = self.speech_language();
+            let hint = self.stt_hint(language.as_deref());
+            let audio_copy = if self.speaker_id.is_some() { audio.clone() } else { vec![] };
+            let (text, spoken) = match self.stt.transcribe(audio, language, hint).await {
+                Ok(result) => result,
+                Err(e) => {
+                    self.bus.publish("error", json!({"message": format!("speech-to-text: {e}")}));
+                    break;
+                }
+            };
+            if text.trim().is_empty() {
+                break;
             }
-        };
-        if text.trim().is_empty() {
-            self.bus.set_state("idle");
-            return;
+            // The follow-up may be someone else: each question is checked on its own.
+            let level = self.identify(audio_copy).await;
+            *self.speaker.lock().unwrap() = level;
+            let barged = match level {
+                Some(level) => SPEAKER.scope(level, self.converse(&text, spoken.as_deref())).await,
+                None => self.converse(&text, spoken.as_deref()).await,
+            };
+            *self.speaker.lock().unwrap() = None;
+            if !barged {
+                break;
+            }
+            self.bus.set_state("listening");
+            let start = std::mem::take(&mut *self.barge_preroll.lock().unwrap());
+            audio = self.record(&EnergyVad::default(), start).await;
         }
-        let level = self.identify(audio_copy).await;
-        *self.speaker.lock().unwrap() = level;
-        match level {
-            Some(level) => SPEAKER.scope(level, self.converse(&text, spoken.as_deref())).await,
-            None => self.converse(&text, spoken.as_deref()).await,
-        }
-        *self.speaker.lock().unwrap() = None;
         self.bus.set_state("idle");
     }
 
@@ -353,7 +407,9 @@ impl VoicePipeline {
     }
 
     /// Answer `text` aloud: the reply streams into sentences that are spoken in order.
-    pub async fn converse(self: &Arc<Self>, text: &str, spoken: Option<&str>) {
+    /// True when the user talked over it (the reply stopped; their words are in
+    /// `barge_preroll`).
+    pub async fn converse(self: &Arc<Self>, text: &str, spoken: Option<&str>) -> bool {
         let language = self.reply_language(spoken);
         let (tx, rx) = mpsc::unbounded_channel::<String>();
         let speaker = {
@@ -361,16 +417,82 @@ impl VoicePipeline {
             let language = language.clone();
             tokio::spawn(async move { me.speak_stream(rx, &language).await })
         };
+        tokio::pin!(speaker);
         let send = move |delta: &str| {
             let _ = tx.send(delta.to_string());
         };
         self.interrupted.store(false, Ordering::Relaxed);
-        if let Err(e) = self.assistant.ask_full(text, Some(&send), true).await {
-            tracing::warn!("voice reply failed: {}", e.message);
-        }
+        let mut barged = {
+            let ask = self.assistant.ask_full(text, Some(&send), true);
+            tokio::select! {
+                answered = ask => {
+                    if let Err(e) = answered {
+                        tracing::warn!("voice reply failed: {}", e.message);
+                    }
+                    false
+                }
+                // The rest of the reply is not wanted: stop writing it too.
+                barged = self.barge_watch() => barged,
+            }
+        };
         drop(send);
+        if !barged {
+            // The last sentences may still be playing.
+            barged = tokio::select! {
+                _ = &mut speaker => false,
+                barged = self.barge_watch() => barged,
+            };
+        }
         let _ = speaker.await;
-        self.flush_mic().await;
+        if !barged {
+            self.flush_mic().await;
+        }
+        barged
+    }
+
+    /// Wait until the user talks over the reply being played, then stop it. Only frames heard
+    /// while audio plays count, so talk during thinking or tool calls cuts nothing short.
+    /// Never returns while barge-in is off; false when the voice loop stops.
+    async fn barge_watch(&self) -> bool {
+        if !self.barge_in {
+            return std::future::pending().await;
+        }
+        let needed = voice_f64(&self.settings, "barge_in_ms", 350.0) as u32;
+        let (mut speech_ms, mut preroll) = (0u32, Vec::<Vec<i16>>::new());
+        while self.active() {
+            if self.asking.load(Ordering::Relaxed) {
+                // The permission question records its own answer.
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                (speech_ms, preroll) = (0, vec![]);
+                continue;
+            }
+            let Some(frame) = self.next_frame().await else { break };
+            if frame.is_empty() || !self.player.playing() {
+                (speech_ms, preroll) = (0, vec![]);
+                continue;
+            }
+            let loud = self.barge_vad.is_speech(&frame);
+            preroll.push(frame);
+            if preroll.len() > 20 {
+                preroll.remove(0); // about 1.6 s
+            }
+            if loud {
+                speech_ms += BLOCK_MS;
+            } else {
+                speech_ms = 0;
+                // A short lead-in only: earlier frames hold Jarvis's own voice.
+                preroll.drain(..preroll.len().saturating_sub(2));
+            }
+            if speech_ms >= needed {
+                *self.barge_preroll.lock().unwrap() = preroll.concat();
+                self.interrupted.store(true, Ordering::Relaxed);
+                self.interrupt.notify_waiters();
+                self.player.stop();
+                self.bus.publish("barge_in", json!({}));
+                return true;
+            }
+        }
+        false
     }
 
     async fn speak_stream(self: &Arc<Self>, mut rx: mpsc::UnboundedReceiver<String>, language: &str) {
@@ -516,6 +638,15 @@ impl VoicePipeline {
 
     /// A question from the permission engine, asked aloud.
     async fn ask_permission(self: &Arc<Self>, request: ConfirmationRequest) -> bool {
+        /// Clears the flag however the question ends (it may wait forever and be dropped).
+        struct Asking<'a>(&'a AtomicBool);
+        impl Drop for Asking<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Relaxed);
+            }
+        }
+        self.asking.store(true, Ordering::Relaxed);
+        let _asking = Asking(&self.asking);
         let identity = self.identity();
         let arabic = self.reply_language(None) == "ar";
         let female = identity.user_gender == "female";
@@ -559,7 +690,7 @@ impl VoicePipeline {
             }
             self.say(&prompt, Some(if arabic { "ar" } else { "en" })).await;
             self.flush_mic().await;
-            let audio = self.record(&vad).await;
+            let audio = self.record(&vad, vec![]).await;
             if audio.is_empty() {
                 return false;
             }

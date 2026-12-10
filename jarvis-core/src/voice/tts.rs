@@ -1358,6 +1358,11 @@ impl TtsEngine {
             // a warning is only worth showing when Live cannot speak either.
             let quiet = name == "gemini" && self.live_comes_after(&order, &name);
             match result {
+                Ok(LiveAudioOutcome::Buffered(clip)) if identity.voice_fx == "jarvis" => {
+                    let samples = super::dsp::jarvis_fx(&clip.samples, clip.rate, &language);
+                    return Ok(LiveAudioOutcome::Buffered(AudioClip { samples, ..clip }));
+                }
+                // Gemini Live played as it streamed: the effect cannot reach it.
                 Ok(outcome) => return Ok(outcome),
                 Err(e @ TtsError::Playback(_)) => {
                     tracing::warn!("{e}");

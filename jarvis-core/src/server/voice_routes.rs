@@ -90,11 +90,11 @@ pub fn profile_payload(s: &AppState) -> Value {
             "dialect_en": id.en.dialect.id, "voice_en": id.en.voice.id,
             "persona": if id.voice_mode == "jarvis" { "jarvis".to_string() } else { stored["assistant"]["persona"].as_str().unwrap_or("").to_string() },
             "persona_effective": id.ar.persona.id, "reply_language": id.reply_language,
-            "speech_language": id.speech_language, "tts_engine": id.tts_engine, "voice_fx": "off",
+            "speech_language": id.speech_language, "tts_engine": id.tts_engine, "voice_fx": id.voice_fx,
         },
         "voice_modes": ["jarvis", "custom"],
         "tts_engines": RUST_ENGINES,
-        "voice_fx_modes": ["off"],
+        "voice_fx_modes": identity::VOICE_FX_MODES,
         "gemini_live": {"configured": has_gemini_key, "model": gemini_live_model},
         "gemini_tts": {"configured": has_gemini_key, "model": gemini_model},
         "elevenlabs_configured": has_eleven_key,
@@ -226,8 +226,8 @@ async fn set_profile(State(s): Shared, Json(req): Json<ProfileRequest>) -> Respo
             changes.push(("assistant.tts_engine".into(), json!(engine)));
         }
         if let Some(fx) = req.voice_fx.as_deref().map(str::trim) {
-            if fx != "off" {
-                return error(StatusCode::BAD_REQUEST, "voice_fx: off (the effects come in a later phase)");
+            if !fx.is_empty() && !identity::VOICE_FX_MODES.contains(&fx) {
+                return error(StatusCode::BAD_REQUEST, format!("voice_fx: {}", identity::VOICE_FX_MODES.join(", ")));
             }
             changes.push(("assistant.voice_fx".into(), json!(fx)));
         }
@@ -480,45 +480,18 @@ async fn test(State(s): Shared, Json(req): Json<TestRequest>) -> Response {
     }
 }
 
-async fn credits(State(s): Shared) -> Json<Value> {
-    let id = identity::resolve(&s.runtime.settings, &load_profile(&s.runtime.settings));
-    if id.tts_engine != "elevenlabs" {
+async fn credits(State(s): Shared, Query(q): Query<std::collections::HashMap<String, String>>) -> Json<Value> {
+    if !crate::voice::credits::in_use(&s.runtime.settings) {
         return Json(json!({"ok": false, "in_use": false, "error": "ElevenLabs is not the voice engine"}));
     }
-    let Ok(key) = std::env::var("ELEVENLABS_API_KEY").map(|k| k.trim().to_string()) else {
-        return Json(json!({"ok": false, "in_use": true, "error": "ELEVENLABS_API_KEY is not set"}));
-    };
-    if key.is_empty() {
-        return Json(json!({"ok": false, "in_use": true, "error": "ELEVENLABS_API_KEY is not set"}));
+    let refresh = q.get("refresh").is_some_and(|v| v == "true" || v == "1");
+    match s.runtime.voice_credits.get(refresh).await {
+        Ok(credits) => {
+            let mut data = credits.as_json();
+            data["ok"] = json!(true);
+            data["in_use"] = json!(true);
+            Json(data)
+        }
+        Err(e) => Json(json!({"ok": false, "in_use": true, "error": e})),
     }
-    let resp = match reqwest::Client::new()
-        .get("https://api.elevenlabs.io/v1/user/subscription")
-        .header("xi-api-key", key)
-        .timeout(std::time::Duration::from_secs(10))
-        .send()
-        .await
-    {
-        Ok(r) => r,
-        Err(e) => return Json(json!({"ok": false, "in_use": true, "error": format!("ElevenLabs: {e}")})),
-    };
-    let status = resp.status().as_u16();
-    let body: Value = resp.json().await.unwrap_or_default();
-    if status >= 400 {
-        let detail = body["detail"]["message"].as_str().unwrap_or("request failed");
-        return Json(json!({"ok": false, "in_use": true, "error": format!("HTTP {status}: {detail}")}));
-    }
-    let count = body["character_count"].as_u64();
-    let limit = body["character_limit"].as_u64();
-    let remaining = match (count, limit) {
-        (Some(c), Some(l)) => Some(l.saturating_sub(c)),
-        _ => None,
-    };
-    Json(json!({
-        "ok": true,
-        "in_use": true,
-        "tier": body["tier"].as_str().unwrap_or(""),
-        "character_count": count,
-        "character_limit": limit,
-        "remaining": remaining,
-    }))
 }
