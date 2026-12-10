@@ -43,10 +43,7 @@ fn allowed(name: &str) -> bool {
 /// so `execvp` in child shells never aborts before reaching `/usr/bin`.
 fn sanitize_path_env(raw: &str) -> String {
     let kept: Vec<PathBuf> = std::env::split_paths(raw)
-        .filter(|dir| match std::fs::read_dir(dir) {
-            Err(e) if e.raw_os_error() == Some(libc::EIO) => false,
-            _ => true,
-        })
+        .filter(|dir| !matches!(std::fs::read_dir(dir), Err(e) if e.raw_os_error() == Some(libc::EIO)))
         .collect();
     std::env::join_paths(kept)
         .map(|os| os.to_string_lossy().into_owned())

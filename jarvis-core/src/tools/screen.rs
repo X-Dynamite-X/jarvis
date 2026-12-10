@@ -573,9 +573,7 @@ pub async fn display_geometry() -> Option<(u32, u32)> {
 }
 
 async fn active_window_rect(win_id: &str) -> Option<Rect> {
-    if which("xdotool").is_none() {
-        return None;
-    }
+    which("xdotool")?;
     let out = run(
         &["xdotool".into(), "getwindowgeometry".into(), "--shell".into(), win_id.into()],
         QUERY_TIMEOUT,
