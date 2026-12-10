@@ -25,7 +25,7 @@ fn voice_f64(settings: &Settings, key: &str, default: f64) -> f64 {
     settings.raw.get("voice").and_then(|v| v.get(key)).and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64))).unwrap_or(default)
 }
 
-fn voice_str(settings: &Settings, key: &str) -> String {
+pub(crate) fn voice_str(settings: &Settings, key: &str) -> String {
     settings.raw.get("voice").and_then(|v| v.get(key)).and_then(|v| v.as_str()).unwrap_or("").to_string()
 }
 

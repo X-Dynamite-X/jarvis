@@ -297,6 +297,15 @@ impl Catalog {
         Ok((provider.clone(), model.to_string()))
     }
 
+    /// Why `name` cannot be called: its key is missing (or it is not configured at all).
+    pub fn missing_key_hint(&self, name: &str) -> String {
+        match self.configs.get(name).map(|c| c.api_key_env.clone().unwrap_or_default()) {
+            None => format!("provider {name:?} is not configured"),
+            Some(env) if env.is_empty() => format!("{name}: API key not configured"),
+            Some(env) => format!("{name}: set {env} in .env"),
+        }
+    }
+
     pub fn is_configured(&self, name: &str) -> bool {
         match self.configs.get(name) {
             Some(cfg) if cfg.kind == "ollama" => {
@@ -373,14 +382,9 @@ impl Catalog {
     pub async fn list_models(&self) -> Vec<ProviderModels> {
         let jobs = self.providers.iter().map(|(name, provider)| {
             let configured = self.is_configured(name);
-            let env = self.configs.get(name).and_then(|c| c.api_key_env.clone()).unwrap_or_default();
+            let hint = self.missing_key_hint(name);
             async move {
                 if !configured {
-                    let hint = if env.is_empty() {
-                        format!("{name}: API key not configured")
-                    } else {
-                        format!("{name}: set {env} in .env")
-                    };
                     return ProviderModels {
                         name: name.clone(),
                         kind: provider.kind().into(),

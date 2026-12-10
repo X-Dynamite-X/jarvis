@@ -240,6 +240,7 @@ impl Registry {
     /// Incognito: nothing is saved or recalled and private tools are off.
     pub fn set_incognito(&self, active: bool) {
         self.incognito.store(active, std::sync::atomic::Ordering::Relaxed);
+        crate::logs::set_quiet(active);
         if let Some(bus) = &self.bus {
             bus.publish("incognito", json!({"active": active}));
         }

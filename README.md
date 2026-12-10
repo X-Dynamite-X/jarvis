@@ -19,7 +19,24 @@ cargo build --release
 ./target/release/jarvis serve           # or: the dashboard in a browser, port 8766
 ./target/release/jarvis chat            # or: chat in the terminal (--once "question")
 ./target/release/jarvis tools           # the tools and their risks
+./target/release/jarvis doctor          # is everything in place (keys, speech, providers…)
+./target/release/jarvis logs -f         # Jarvis's log, <data>/logs/jarvis.log, secrets masked
 ```
+
+To keep Jarvis running after you close the window (reminders, Telegram, phone calls):
+
+```bash
+./target/release/jarvis install-service --enable   # systemd --user unit jarvis-rs.service
+```
+
+The desktop app then opens that Jarvis instead of starting a second one. `jarvis serve`
+refuses to start while another Jarvis runs. `<data>/server.json` says where the running
+one listens; `scripts/twring_turn.py` reads it.
+
+Other commands: `jarvis memory` (list, search, add, forget, clear), `jarvis device`
+(a key for your phone or tablet, removable one by one), `jarvis hermes` (status, models,
+on/off, skills, update, rollback), `jarvis backup`, `jarvis usage`, `jarvis audit`,
+`jarvis eval`, `jarvis index`, `jarvis mcp`.
 
 Settings live in `config/jarvis.toml` (the same layout as the Python version's) and it also
 reads `config/prompts/`. Keys come from `.env`, never from the file.
@@ -70,7 +87,7 @@ permissions, the assistant loop and import.
 | 2 Voice | identity (8 dialects, 7 personas, gender agreement, Arabic numbers, Latin words in Arabic letters), wake word, whisper.cpp / Groq / ElevenLabs speech-to-text, edge / ElevenLabs / Piper voices, the voice loop, spoken confirmations, profile and voice routes | **done** (see below for what is left) |
 | 3 Life | reminders, notes and tasks, modes, calendar, Gmail inbox, morning digest, proactive offers, asking files, fact checks, the quick-ask popup, desktop routes | **done** (the quick ask's agent mode waits for phase 4 runs; `fact_check` from the screen waits for the phase 5 screen tools) |
 | 4 Agents | task runs, scheduler, council, agent pool, research, page monitor, coding-agent connectors and the `cli` provider, Hermes, router, learned skills, custom skills, MCP client and server, knowledge index | **done** (`jarvis index eval` comes with the phase 5 evals) |
-| 5 Rest | evals (including `jarvis index eval`), security tools, screen and AT-SPI control, embedded browser, Telegram, Twring, audit log, backup, usage and budget, evals, `.deb` | |
+| 5 Rest | evals (including `jarvis index eval`), security tools, screen and AT-SPI control, office files, apps and media, embedded browser (tools), Telegram, Twring calls, audit log, backup, checkpoints, usage and budget, fallback models, memory layers and map, the Hermes memory bridge, `doctor` / `logs` / `install-service` / `device` / `memory` / `hermes` commands | **mostly done**: the `.deb` package and the small commands (`models`, `voices`, `config`, `council`, `setup`, `popup`, `ptt`, `tts-test`, `voice-enroll`, `voice-verify`) are left |
 
 A route of a later phase answers `501` with a short reason. The dashboard shows that
 reason in the section and keeps working.
@@ -119,10 +136,13 @@ Still to do in the voice:
   is a danger.
 - **PDF text:** `pdftotext` (poppler-utils) instead of `pypdf`. Pages and their labels
   are the same; spacing inside a page can differ.
-- **Hermes:** the container, its settings, tasks, approvals and the task board are
-  ported. Sharing Jarvis's memory with Hermes, opening the apps it asks for, counting
-  its tokens in Jarvis's usage, and the `jarvis hermes` commands (update, rollback,
-  skills) come with phase 5.
+- **Hermes:** all of it, the memory bridge included. As in Jarvis, the bridge works only
+  when Hermes runs on this computer.
+- **The embedded browser:** its tools only (`browser_open`, `browser_read`,
+  `browser_click`, `browser_type`). The live view in the dashboard, app views, embedded
+  VS Code and `open_in_jarvis` are not ported, by choice.
+- **Images:** `image_edit` writes WebP without loss only (no lossy WebP encoder).
+- **The API guard:** `/ws` and every `/ws/*` route need the token too.
 - **MCP:** Jarvis's own JSON-RPC client and server instead of the MCP SDK; Rust's SDK
   (`rmcp`) has no client for the older HTTP + SSE transport. Stdio, Streamable HTTP and
   HTTP + SSE servers all work.

@@ -4,8 +4,8 @@
 //! Hermes asks for goes through Jarvis's own permission manager and is answered `once` or
 //! `deny`, never "always", and in no permission mode silently.
 //!
-//! Not yet here (Phase 5): sharing Jarvis's memory with Hermes, opening the apps it asks
-//! for, and adding its token use to Jarvis's accounting.
+//! Before each task the facts you chose to share go to Hermes's memory, and what Hermes
+//! noted comes back as proposals you approve ([`super::bridge`]); when it runs here only.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -250,16 +250,20 @@ pub struct HermesRuns {
     retry_delay: Duration,
     /// The apps the user lets Hermes ask Jarvis to open.
     apps: Option<Arc<crate::tools::apps::AppCatalog>>,
+    /// Jarvis's memory, shared one way (none when memory is off).
+    bridge: Option<super::bridge::MemoryBridge>,
 }
 
 impl HermesRuns {
-    pub fn new(service: Arc<HermesService>, registry: &Registry) -> Arc<Self> {
+    pub fn new(service: Arc<HermesService>, registry: &Registry, memory: Option<crate::memory::MemoryStore>) -> Arc<Self> {
+        let bridge = memory.map(|m| super::bridge::MemoryBridge::new(m, &service.root.join("data")));
         let runs = Arc::new(Self {
             service, permissions: registry.permissions.clone(), bus: registry.bus.clone(),
             incognito: registry.incognito.clone(), book: Mutex::default(), testing: AtomicBool::new(false),
             http: reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).build().unwrap_or_default(),
             retry_delay: Duration::from_secs(1),
             apps: registry.apps(),
+            bridge,
         });
         runs.load();
         runs
@@ -523,6 +527,7 @@ impl HermesRuns {
         let work = async {
             self.note(&id, "تشغيل Hermes…");
             self.service.ensure().await.map_err(Failure::Said)?;
+            self.share_memory();
             let limit = Duration::from_secs_f64(self.service.cfg.run_timeout);
             let task = async {
                 let remote = self.submit(&id).await?;
@@ -564,6 +569,7 @@ impl HermesRuns {
         if self.book.lock().unwrap().runs.get(&id).is_some_and(|r| r.state == "done") {
             self.open_requested(&id).await;
         }
+        self.collect_memory();
         let state = {
             let mut book = self.book.lock().unwrap();
             // The final record is always written.
@@ -579,6 +585,31 @@ impl HermesRuns {
         }
         self.book.lock().unwrap().live.remove(&id);
         let _ = done.send(true);
+    }
+
+    /// On another machine its files are not here; nothing is shared then.
+    fn bridge(&self) -> Option<&super::bridge::MemoryBridge> {
+        self.bridge.as_ref().filter(|_| !self.service.remote())
+    }
+
+    fn share_memory(&self) {
+        if let Some(Err(e)) = self.bridge().map(|b| b.export()) {
+            // A task runs even if sharing failed.
+            tracing::warn!("exporting memory to Hermes failed: {e}");
+        }
+    }
+
+    fn collect_memory(&self) {
+        let Some(bridge) = self.bridge() else { return };
+        match bridge.import_proposals() {
+            Ok(found) if !found.proposed.is_empty() => {
+                if let Some(bus) = &self.bus {
+                    bus.publish("memory_proposals", json!({"source": "hermes", "ids": found.proposed, "conflicts": found.conflicts}));
+                }
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!("reading Hermes memory failed: {e}"),
+        }
     }
 
     /// Open what Hermes asked for, only among the apps the user gave it.

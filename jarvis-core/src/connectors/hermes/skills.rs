@@ -71,7 +71,7 @@ pub fn tree_hash(folder: &Path) -> String {
 }
 
 /// Files that can run: by suffix, by the executable bit, or by a `#!` line.
-fn scripts_in(folder: &Path) -> Vec<String> {
+pub fn scripts_in(folder: &Path) -> Vec<String> {
     tree_files(folder)
         .iter()
         .filter(|path| {
@@ -83,7 +83,7 @@ fn scripts_in(folder: &Path) -> Vec<String> {
         .collect()
 }
 
-fn check_source(source: &Path) -> Result<PathBuf, String> {
+pub fn check_source(source: &Path) -> Result<PathBuf, String> {
     let source = crate::tools::paths::expand(&source.to_string_lossy());
     if !source.exists() {
         return Err(format!("{} does not exist", source.display()));

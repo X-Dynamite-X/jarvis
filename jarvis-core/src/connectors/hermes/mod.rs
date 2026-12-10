@@ -11,6 +11,7 @@
 //! Nothing here is on by default: turning it on is a choice in the dashboard
 //! (`profile.json` → `hermes.enabled`), and turning it off stops the container.
 
+pub mod bridge;
 pub mod profile;
 pub mod runs;
 pub mod skills;
@@ -533,7 +534,8 @@ impl HermesService {
         if self.remote() { format!("docker.io/{}", self.pinned()) } else { self.pinned() }
     }
 
-    /// Move to another pinned image: download, restart, check; back to the old one on failure.
+    /// Move to another pinned image: back up, download, restart, check; back to the old one
+    /// on failure.
     pub async fn update(self: &Arc<Self>, reference: &str) -> Result<Value, String> {
         let mut reference = reference.trim().to_string();
         if reference.starts_with("sha256:") {
@@ -547,6 +549,11 @@ impl HermesService {
         if reference == previous {
             return Ok(json!({"image": reference, "changed": false}));
         }
+        // Memory, profile and notes as they were, in case the new image goes wrong.
+        let data = self.root.parent().map(Path::to_path_buf).unwrap_or_default();
+        let saved = tokio::task::spawn_blocking(move || crate::backup::create(&data, "", "before-hermes-update"))
+            .await
+            .map_err(|e| e.to_string())??;
         let was_running = self.options().enabled && self.running().await?;
         self.pin(&reference, &previous)?;
         let moved = async {
@@ -566,7 +573,8 @@ impl HermesService {
             }
             return Err(format!("فشل التحديث فرجعت إلى الصورة السابقة: {e}"));
         }
-        Ok(json!({"image": reference, "previous": previous, "changed": true}))
+        let backup = saved.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        Ok(json!({"image": reference, "previous": previous, "changed": true, "backup": backup}))
     }
 
     /// Back to the image used before the last update.

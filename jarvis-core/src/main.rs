@@ -8,6 +8,8 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use jarvis::{config, import, runtime::Runtime, server};
 
+mod cli_hermes;
+
 #[derive(Parser)]
 #[command(name = "jarvis", version, about = "Jarvis — the Rust desktop version")]
 struct Cli {
@@ -119,6 +121,77 @@ enum Command {
         #[arg(long, short = 'n', default_value_t = 40)]
         limit: i64,
     },
+    /// Check the setup: config, data, memory, server, Telegram, Twring, speech, providers
+    Doctor,
+    /// Show Jarvis's log (secrets are masked when written)
+    Logs {
+        /// Keep printing new lines
+        #[arg(long, short)]
+        follow: bool,
+        #[arg(long, short = 'n', default_value_t = 60)]
+        lines: usize,
+    },
+    /// Start Jarvis at login (a systemd --user unit running `jarvis serve`)
+    InstallService {
+        /// Overwrite an existing unit file
+        #[arg(long)]
+        force: bool,
+        /// Also reload systemd and start the service now
+        #[arg(long)]
+        enable: bool,
+    },
+    /// Keys for your phone or tablet (one each, removable)
+    #[command(subcommand)]
+    Device(Device),
+    /// Long-term memory: list, search, add, forget, clear
+    #[command(subcommand)]
+    Memory(Memory),
+    /// The optional Hermes agent worker
+    #[command(subcommand)]
+    Hermes(cli_hermes::Hermes),
+}
+
+#[derive(Subcommand)]
+enum Memory {
+    /// Saved facts, newest first
+    List {
+        #[arg(long, short = 'n', default_value_t = 30)]
+        limit: usize,
+    },
+    /// Search long-term memory
+    Search {
+        query: String,
+        #[arg(long, short = 'n', default_value_t = 10)]
+        limit: usize,
+    },
+    /// Save a fact
+    Add {
+        text: String,
+        /// Comma-separated tags
+        #[arg(long, short, default_value = "")]
+        tags: String,
+    },
+    /// Delete one fact by its id
+    Forget { id: i64 },
+    /// Delete every saved fact (conversations are kept)
+    Clear {
+        /// Do not ask first
+        #[arg(long, short)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum Device {
+    /// Make a key for one device; it is shown once
+    Add {
+        /// e.g. phone
+        name: String,
+    },
+    /// Devices with a key
+    List,
+    /// Cut one device off at once
+    Remove { name: String },
 }
 
 #[derive(Subcommand)]
@@ -171,12 +244,9 @@ enum TokenAction {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_env("JARVIS_RS_LOG"))
-        .with_writer(std::io::stderr)
-        .init();
     let cli = Cli::parse();
     let settings = config::load(cli.config.as_deref())?;
+    jarvis::logs::init(Some(&settings.app.data_path()));
     match cli.command {
         Command::Import { from, force } => {
             let source = jarvis::tools::paths::expand(&from);
@@ -185,6 +255,10 @@ async fn main() -> Result<()> {
         Command::Serve { host, port } => {
             let host = host.unwrap_or_else(|| settings.server.host.clone());
             let port = port.unwrap_or(settings.server.port);
+            if let Some(other) = server::running(&settings.app.data_path()) {
+                eprintln!("Jarvis already runs (pid {}) at {} — stop it first", other.pid, other.url);
+                std::process::exit(jarvis::service::ALREADY_RUNNING);
+            }
             let runtime = Runtime::new(settings).await?;
             let (addr, token, task) = server::serve(runtime.clone(), &host, port, None).await?;
             println!("Jarvis dashboard → http://{addr}/?token={token}");
@@ -453,6 +527,34 @@ async fn main() -> Result<()> {
                     row["id"].as_i64().unwrap_or(0), text(&row["tool"]), text(&row["risk"]), text(&row["decision"]), text(&row["decided_by"]));
             }
         }
+        Command::Doctor => {
+            let runtime = Runtime::new(settings).await?;
+            println!("Jarvis doctor\n");
+            let checks = jarvis::doctor::run(&runtime).await;
+            for c in &checks {
+                println!("{:<26} {:<5} {}", c.label, if c.ok { "ok" } else { "FAIL" }, c.detail);
+            }
+            let failures = checks.iter().filter(|c| !c.ok).count();
+            if failures == 0 {
+                println!("\nEverything looks good.");
+            } else {
+                println!("\n{failures} check(s) need attention.");
+            }
+            runtime.close().await;
+        }
+        Command::Logs { follow, lines } => show_log(&jarvis::logs::log_file(&settings.app.data_path()), follow, lines)?,
+        Command::InstallService { force, enable } => {
+            match jarvis::service::install(settings.config_path.as_deref(), force, enable) {
+                Ok(done) => done.iter().for_each(|line| println!("{line}")),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Command::Device(action) => device(&settings.app.data_path(), action)?,
+        Command::Memory(action) => memory(&settings, action)?,
+        Command::Hermes(action) => cli_hermes::run(&settings, action).await?,
         Command::Tools => {
             let runtime = Runtime::new(settings).await?;
             for tool in runtime.tools.describe() {
@@ -466,6 +568,111 @@ async fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The last lines of the log; with `follow`, new lines as they come (Ctrl+C stops).
+fn show_log(path: &std::path::Path, follow: bool, lines: usize) -> Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    if !path.is_file() {
+        println!("no log yet: {}", path.display());
+        return Ok(());
+    }
+    jarvis::logs::tail(path, lines)?.iter().for_each(|line| println!("{line}"));
+    if !follow {
+        return Ok(());
+    }
+    let mut file = std::fs::File::open(path)?;
+    let mut at = file.seek(SeekFrom::End(0))?;
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        if size < at {
+            // A new file after rotation.
+            file = std::fs::File::open(path)?;
+            at = 0;
+        }
+        file.seek(SeekFrom::Start(at))?;
+        let mut new = String::new();
+        at += file.read_to_string(&mut new)? as u64;
+        print!("{new}");
+        std::io::stdout().flush()?;
+    }
+}
+
+fn device(data: &std::path::Path, action: Device) -> Result<()> {
+    let keys = jarvis::devices::DeviceKeys::new(data);
+    match action {
+        Device::Add { name } => {
+            let token = keys.add(&name).map_err(|e| anyhow::anyhow!(e))?;
+            println!("key for {name} (shown once — keep it like a password):\n{token}");
+            println!("Open the dashboard on that device and add ?token=<key> once. The device must reach");
+            println!("Jarvis: [server] host = \"0.0.0.0\" and its address in [server] allowed_hosts.");
+        }
+        Device::List => {
+            let found = keys.names();
+            for (name, added) in &found {
+                let day = chrono::DateTime::from_timestamp(*added, 0).map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string());
+                println!("{name}  (added {})", day.unwrap_or_default());
+            }
+            if found.is_empty() {
+                println!("no device keys");
+            }
+        }
+        Device::Remove { name } => match keys.remove(&name).map_err(|e| anyhow::anyhow!(e))? {
+            true => println!("removed {name}"),
+            false => println!("no device {name}"),
+        },
+    }
+    Ok(())
+}
+
+fn memory(settings: &config::Settings, action: Memory) -> Result<()> {
+    if !settings.memory.enabled {
+        println!("memory is disabled in config ([memory] enabled = false)");
+        return Ok(());
+    }
+    let store = jarvis::memory::MemoryStore::open(&settings.memory_path(), settings.memory.recall_limit)?;
+    let facts = match action {
+        Memory::List { limit } => store.list_facts(limit.clamp(1, 200), 0)?,
+        Memory::Search { query, limit } => store.search_facts(&query, limit.clamp(1, 200), false)?,
+        Memory::Add { text, tags } => {
+            let (id, created) = store.add_fact(&text, &tags, "user", "core")?;
+            println!("{} #{id}: {text}", if created { "saved" } else { "already known" });
+            return Ok(());
+        }
+        Memory::Forget { id } => {
+            println!("{}", if store.forget(id)? { format!("forgot #{id}") } else { format!("no memory #{id}") });
+            return Ok(());
+        }
+        Memory::Clear { yes } => {
+            if !yes && !confirm("Delete every saved fact?")? {
+                println!("nothing deleted");
+                return Ok(());
+            }
+            println!("removed {} facts", store.clear_facts()?);
+            return Ok(());
+        }
+    };
+    if facts.is_empty() {
+        println!("no memories yet");
+    }
+    for fact in &facts {
+        let tags = text(&fact["tags"]);
+        let tags = if tags.is_empty() { String::new() } else { format!("  [{tags}]") };
+        let updated: String = text(&fact["updated_at"]).chars().take(16).collect::<String>().replace('T', " ");
+        println!("#{:<5} {}{tags}  ({}, {updated})", number(&fact["id"]), text(&fact["text"]), text(&fact["tier"]));
+    }
+    let stats = store.stats()?;
+    println!("\n{} facts · {} saved turns · {}", stats["facts"], stats["turns"], store.path.display());
+    Ok(())
+}
+
+/// A yes/no question in the terminal; only "y" (or "نعم") is yes.
+fn confirm(question: &str) -> Result<bool> {
+    eprint!("{question} [y/N] ");
+    let mut answer = String::new();
+    std::io::stdin().lock().read_line(&mut answer)?;
+    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes" | "ن" | "نعم"))
 }
 
 /// Questions in the terminal: "y" approves, anything else refuses.

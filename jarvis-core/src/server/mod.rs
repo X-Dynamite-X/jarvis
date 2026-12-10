@@ -39,6 +39,8 @@ pub static UI: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../ui");
 pub struct AppState {
     pub runtime: Arc<Runtime>,
     pub token: String,
+    /// Keys for your phone or tablet (`jarvis device add`), accepted like the token.
+    pub devices: Arc<crate::devices::DeviceKeys>,
     pub allowed_hosts: Vec<String>,
     /// Listening on this computer only (a loopback address).
     pub local: bool,
@@ -117,7 +119,7 @@ async fn guard(State(state): Shared, request: Request, next: Next) -> Response {
     let protected = path.starts_with("/api/") || path == "/ws" || path.starts_with("/ws/") || path == "/ask";
     if protected {
         let presented = presented_token(request.headers(), request.uri().query());
-        if !same(&presented, &state.token) {
+        if !same(&presented, &state.token) && state.devices.check(&presented).is_none() {
             return error(StatusCode::UNAUTHORIZED, "missing or wrong token");
         }
         // A page of another site must not drive the API through your browser.
@@ -212,6 +214,42 @@ fn write_address(data: &std::path::Path, addr: SocketAddr, token: &str) -> std::
     std::fs::rename(&part, data.join(SERVER_FILE))
 }
 
+/// Another Jarvis that is running now, as its `server.json` says.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Running {
+    pub url: String,
+    pub token: String,
+    pub pid: u32,
+}
+
+impl Running {
+    /// The dashboard, signed in.
+    pub fn page(&self) -> String {
+        format!("{}/?token={}", self.url, self.token)
+    }
+}
+
+/// The Jarvis whose `server.json` is in `data`, if that process still runs (and is not
+/// this one). A file left by a Jarvis that crashed, or whose number now belongs to another
+/// program, does not count.
+pub fn running(data: &std::path::Path) -> Option<Running> {
+    let text = std::fs::read_to_string(data.join(SERVER_FILE)).ok()?;
+    let info: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let pid = u32::try_from(info.get("pid")?.as_u64()?).ok()?;
+    if pid == std::process::id() {
+        return None;
+    }
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    if !name.trim().starts_with("jarvis") {
+        return None;
+    }
+    Some(Running {
+        url: info.get("url")?.as_str()?.to_string(),
+        token: info.get("token")?.as_str()?.to_string(),
+        pid,
+    })
+}
+
 pub async fn serve(
     runtime: Arc<Runtime>,
     host: &str,
@@ -232,10 +270,60 @@ pub async fn serve(
         tracing::warn!("writing {SERVER_FILE}: {e}");
     }
     runtime.start_services();
-    let state = AppState { runtime, token: token.clone(), allowed_hosts, local: addr.ip().is_loopback() };
+    let devices = Arc::new(crate::devices::DeviceKeys::new(&runtime.settings.app.data_path()));
+    let state = AppState { runtime, token: token.clone(), devices, allowed_hosts, local: addr.ip().is_loopback() };
     let app = router(state);
     let task = tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
     Ok((addr, token, task))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Settings;
+
+    #[test]
+    fn running_ignores_this_process_and_missing_files() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(running(folder.path()), None);
+        let addr: SocketAddr = "127.0.0.1:9".parse().unwrap();
+        write_address(folder.path(), addr, "t").unwrap();
+        assert_eq!(running(folder.path()), None, "its own server.json");
+        let other = json!({"url": "http://127.0.0.1:9", "token": "t", "pid": 1}).to_string();
+        std::fs::write(folder.path().join(SERVER_FILE), other).unwrap();
+        assert_eq!(running(folder.path()), None, "pid 1 is not a Jarvis");
+    }
+
+    #[tokio::test]
+    async fn a_device_key_opens_the_api_until_it_is_removed() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut settings = Settings::default();
+        settings.app.data_dir = folder.path().to_string_lossy().to_string();
+        settings.memory.enabled = false;
+        let runtime = Runtime::new(settings).await.unwrap();
+        let devices = Arc::new(crate::devices::DeviceKeys::new(folder.path()));
+        let key = devices.add("phone").unwrap();
+        let state = AppState {
+            runtime,
+            token: "main-token".into(),
+            devices: devices.clone(),
+            allowed_hosts: vec!["127.0.0.1".into()],
+            local: true,
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/api/health", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router(state)).await });
+        let client = reqwest::Client::new();
+        let status = |token: String| {
+            let request = client.get(&url).bearer_auth(token);
+            async move { request.send().await.unwrap().status().as_u16() }
+        };
+        assert_ne!(status("main-token".into()).await, 401);
+        assert_ne!(status(key.clone()).await, 401);
+        assert_eq!(status("jd_guess".into()).await, 401);
+        devices.remove("phone").unwrap();
+        assert_eq!(status(key).await, 401);
+    }
 }

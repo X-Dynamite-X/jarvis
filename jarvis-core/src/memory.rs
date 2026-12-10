@@ -15,6 +15,8 @@ use serde_json::{json, Value};
 
 use crate::textsim::{fts_index_text, normalize_ar, semantic_similarity, tokens, variants};
 
+mod tiers;
+
 pub const TIERS: &[&str] = &["working", "episodic", "core", "archive"];
 
 fn half_life_days(tier: &str) -> f64 {
@@ -400,6 +402,13 @@ impl MemoryStore {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)", params![stamp, stamp, text, tags, source, tier, default_importance(tier), expires])?;
             Ok((c.last_insert_rowid(), true))
         })
+        .inspect(|(id, created)| {
+            if *created {
+                if let Err(e) = self.auto_link(*id) {
+                    tracing::warn!("linking memory #{id}: {e}");
+                }
+            }
+        })
     }
 
     pub fn list_facts(&self, limit: usize, offset: usize) -> Result<Vec<Value>> {
@@ -441,16 +450,6 @@ impl MemoryStore {
         Ok(scored.into_iter().take(limit.max(1)).map(|(_, _, v)| v).collect())
     }
 
-    pub fn touch(&self, ids: &[i64]) -> Result<()> {
-        let stamp = now();
-        self.with(|c| {
-            for id in ids {
-                c.execute("UPDATE facts SET uses = uses + 1, last_used = ? WHERE id = ?", params![stamp, id])?;
-            }
-            Ok(())
-        })
-    }
-
     pub fn forget(&self, id: i64) -> Result<bool> {
         self.with(|c| {
             c.execute("DELETE FROM fact_embeddings WHERE fact_id = ?", [id])?;
@@ -477,6 +476,10 @@ impl MemoryStore {
             let from = if tier == "archive" { current } else { String::new() };
             c.execute("UPDATE facts SET tier = ?, importance = ?, archived_from = ?, updated_at = ? WHERE id = ?",
                 params![tier, default_importance(tier), from, now(), id])?;
+            // Moved up or brought back: it is kept now, not only for today.
+            if tier != "working" && tier != "archive" {
+                c.execute("UPDATE facts SET expires_at = '' WHERE id = ?", [id])?;
+            }
             Ok(true)
         })
     }

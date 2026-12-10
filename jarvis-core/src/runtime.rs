@@ -178,7 +178,12 @@ impl Runtime {
         let permissions = PermissionManager::new(&mode, Some(bus.clone()), settings.permissions.confirm_timeout)?;
 
         let memory = if settings.memory.enabled {
-            Some(MemoryStore::open(&settings.memory_path(), settings.memory.recall_limit)?)
+            let store = MemoryStore::open(&settings.memory_path(), settings.memory.recall_limit)?;
+            // Upkeep must never stop Jarvis from starting.
+            if let Err(e) = store.maintain() {
+                tracing::warn!("memory upkeep failed: {e}");
+            }
+            Some(store)
         } else {
             None
         };
@@ -266,7 +271,7 @@ impl Runtime {
             crate::connectors::telegram::register(&mut registry, telegram.clone());
             crate::connectors::twring::register(&mut registry, twring.clone());
         }
-        let hermes = HermesRuns::new(HermesService::new(settings.hermes.clone(), &data, Some(bus.clone())), &registry);
+        let hermes = HermesRuns::new(HermesService::new(settings.hermes.clone(), &data, Some(bus.clone())), &registry, memory.clone());
         if settings.tools.enabled {
             crate::connectors::hermes::runs::register(&hermes, &mut registry);
         }
@@ -370,12 +375,21 @@ impl Runtime {
     /// What a long-running Jarvis keeps doing in the background: connect the MCP servers
     /// (their tools arrive when they are ready) and keep the document index fresh.
     pub fn start_services(&self) {
-        // A copy of the memory and profile once a day (the last seven kept).
+        // A copy of the memory and profile once a day (the last seven kept); faded and
+        // expired memories go to the archive (checked every hour, as Jarvis may run for days).
         let (data, incognito) = (self.settings.app.data_path(), self.tools.incognito.clone());
+        let memory = self.memory.clone();
         tokio::spawn(async move {
             let mut hourly = tokio::time::interval(std::time::Duration::from_secs(3600));
             loop {
                 hourly.tick().await;
+                if let Some(memory) = memory.clone() {
+                    match tokio::task::spawn_blocking(move || memory.maintain()).await {
+                        Ok(Ok((expired, faded))) if expired + faded > 0 => tracing::info!("memory upkeep: {expired} expired, {faded} faded"),
+                        Ok(Err(e)) => tracing::warn!("memory upkeep failed: {e}"),
+                        _ => {}
+                    }
+                }
                 if incognito.load(std::sync::atomic::Ordering::Relaxed) {
                     continue;
                 }
@@ -517,13 +531,32 @@ impl Runtime {
 
     pub async fn ai_settings(&self) -> Value {
         let saved = self.profile.load();
+        let current = self.assistant.model().await;
+        // Each fallback says why it would not help, if it would not.
+        let fallbacks: Vec<Value> = saved["ai"]["fallbacks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| {
+                let model = item["model"].as_str().unwrap_or("");
+                let provider = model.split('/').next().unwrap_or("");
+                let problem = if model == current {
+                    "هذا هو النموذج المختار نفسه، فلن يفيد بديلًا عنه.".to_string()
+                } else if self.catalog.is_configured(provider) {
+                    String::new()
+                } else {
+                    self.catalog.missing_key_hint(provider)
+                };
+                json!({"model": model, "enabled": item["enabled"].as_bool() != Some(false), "problem": problem})
+            })
+            .collect();
         json!({
             "saved_model": saved["ai"]["model"].as_str().unwrap_or(""),
             "saved_permission_mode": saved["ai"]["permission_mode"].as_str().unwrap_or(""),
             "default_model": self.settings.models.default,
-            "current_model": self.assistant.model().await,
+            "current_model": current,
             "permission_mode": self.tools.permissions.mode(),
-            "fallbacks": saved["ai"]["fallbacks"].as_array().cloned().unwrap_or_default(),
+            "fallbacks": fallbacks,
             "allow_cloud_fallback": saved["ai"]["allow_cloud_fallback"].as_bool().unwrap_or(false),
             "restore": {},
         })

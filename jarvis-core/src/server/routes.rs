@@ -28,6 +28,7 @@ pub fn api() -> Router<AppState> {
         .route("/api/model", post(set_model))
         .route("/api/ai-settings", get(ai_settings))
         .route("/api/ai-settings/reset", post(ai_reset))
+        .route("/api/ai-settings/fallbacks", post(set_fallbacks))
         .route("/api/incognito", get(get_incognito).post(set_incognito))
         .route("/api/permissions", post(set_permissions))
         .route("/api/tools", get(tools))
@@ -40,6 +41,7 @@ pub fn api() -> Router<AppState> {
         .route("/api/conversations/{id}/export", get(conversation_export))
         .route("/api/memory", get(memory_list).post(memory_add))
         .route("/api/memory/clear", post(memory_clear))
+        .route("/api/memory/graph", get(memory_graph))
         .route("/api/memory/{id}", axum::routing::delete(memory_forget))
         .route("/api/memory/{id}/{action}", post(memory_layer))
         .route("/api/usage", get(usage))
@@ -169,6 +171,45 @@ async fn set_model(State(s): Shared, Json(req): Json<ModelRequest>) -> Response 
 
 async fn ai_settings(State(s): Shared) -> Json<Value> {
     Json(s.runtime.ai_settings().await)
+}
+
+/// How many fallback models one list keeps.
+const MAX_FALLBACKS: usize = 12;
+
+#[derive(Deserialize)]
+struct Fallback {
+    model: String,
+    #[serde(default = "yes")]
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct Fallbacks {
+    fallbacks: Vec<Fallback>,
+    allow_cloud: Option<bool>,
+}
+
+/// The models the assistant may move to when its own cannot answer, best first.
+async fn set_fallbacks(State(s): Shared, Json(req): Json<Fallbacks>) -> Response {
+    let mut kept: Vec<Value> = Vec::new();
+    for item in &req.fallbacks {
+        let model = item.model.trim();
+        let known = model.split_once('/').is_some_and(|(p, m)| s.runtime.catalog.providers.contains_key(p) && !m.is_empty());
+        if !known {
+            return error(StatusCode::BAD_REQUEST, format!("نموذج غير معروف: {}", model.chars().take(120).collect::<String>()));
+        }
+        if kept.len() < MAX_FALLBACKS && !kept.iter().any(|k| k["model"] == model) {
+            kept.push(json!({"model": model, "enabled": item.enabled}));
+        }
+    }
+    let mut changes = vec![("ai.fallbacks", json!(kept))];
+    if let Some(allow) = req.allow_cloud {
+        changes.push(("ai.allow_cloud_fallback", json!(allow)));
+    }
+    if let Err(e) = s.runtime.profile.update(&changes) {
+        return internal(e);
+    }
+    Json(s.runtime.ai_settings().await).into_response()
 }
 
 async fn ai_reset(State(s): Shared) -> Json<Value> {
@@ -441,13 +482,28 @@ async fn memory_layer(State(s): Shared, Path((id, action)): Path<(i64, String)>)
     let m = match memory(&s) { Ok(m) => m, Err(r) => return r };
     let result = match action.as_str() {
         "restore" => m.restore(id),
-        "archive" => m.set_tier(id, "archive").map(|_| "archive".to_string()),
-        "promote" => m.set_tier(id, "core").map(|_| "core".to_string()),
+        "archive" => match m.set_tier(id, "archive") {
+            Ok(true) => Ok("archive".to_string()),
+            Ok(false) => return error(StatusCode::NOT_FOUND, "fact not found"),
+            Err(e) => Err(e),
+        },
+        "promote" => m.promote(id),
         _ => return error(StatusCode::NOT_FOUND, "unknown action"),
     };
     match result {
         Ok(tier) => Json(json!({"ok": true, "tier": tier})).into_response(),
         Err(e) => error(StatusCode::NOT_FOUND, e.to_string()),
+    }
+}
+
+/// The memory map: the newest facts (`limit`, at most 500) and the links between them.
+async fn memory_graph(State(s): Shared, Query(q): Q) -> Response {
+    let m = match memory(&s) { Ok(m) => m.clone(), Err(r) => return r };
+    let limit = q.get("limit").and_then(|l| l.parse::<usize>().ok()).unwrap_or(250).clamp(1, 500);
+    match tokio::task::spawn_blocking(move || m.graph(limit)).await {
+        Ok(Ok(graph)) => Json(graph).into_response(),
+        Ok(Err(e)) => internal(e),
+        Err(e) => internal(e),
     }
 }
 
@@ -497,6 +553,7 @@ mod tests {
         let runtime = Runtime::new(settings).await.unwrap();
         runtime.set_incognito(true);
         let state = AppState {
+            devices: std::sync::Arc::new(crate::devices::DeviceKeys::new(dir.path())),
             runtime,
             token: "test".into(),
             allowed_hosts: vec!["127.0.0.1".into()],
