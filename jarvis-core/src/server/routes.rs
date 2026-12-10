@@ -33,7 +33,8 @@ pub fn api() -> Router<AppState> {
         .route("/api/permissions", post(set_permissions))
         .route("/api/tools", get(tools))
         .route("/api/confirm", post(confirm))
-        .route("/api/chat", post(chat))
+        .route("/api/chat", post(chat).layer(axum::extract::DefaultBodyLimit::max(CHAT_BODY_LIMIT)))
+        .route("/api/attachments/{conversation}/{name}", get(attachment))
         .route("/api/clear", post(clear))
         .route("/api/conversations", get(conversations).post(conversation_new))
         .route("/api/conversations/{id}", get(conversation_get).patch(conversation_update).delete(conversation_delete))
@@ -281,16 +282,33 @@ async fn confirm(State(s): Shared, Json(req): Json<Confirm>) -> Response {
 
 // ------------------------------------------------------------------------ chat
 
+/// Room for a few pictures or one large file, base64 grown by a third.
+const CHAT_BODY_LIMIT: usize = crate::attachments::MAX_BYTES * 3 / 2 + 1024 * 1024;
+
 #[derive(Deserialize)]
 struct Chat {
+    #[serde(default)]
     text: String,
     #[serde(default)]
     attach_screen: bool,
+    /// Pictures the user added (base64 or `data:` URLs).
+    #[serde(default)]
+    images: Vec<String>,
+    /// Other files the user added.
+    #[serde(default)]
+    files: Vec<ChatFile>,
+}
+
+#[derive(Deserialize)]
+struct ChatFile {
+    name: String,
+    /// Base64 (a `data:` URL is accepted too).
+    data: String,
 }
 
 async fn chat(State(s): Shared, Json(req): Json<Chat>) -> Response {
     let text = req.text.trim().to_string();
-    if text.is_empty() {
+    if text.is_empty() && req.images.is_empty() && req.files.is_empty() {
         return error(StatusCode::BAD_REQUEST, "empty message");
     }
     if req.attach_screen && s.runtime.incognito() {
@@ -299,9 +317,10 @@ async fn chat(State(s): Shared, Json(req): Json<Chat>) -> Response {
             "screen capture is disabled in incognito mode (رؤية الشاشة معطّلة في وضع التخفي)",
         );
     }
-    let images = if req.attach_screen {
+    let mut images: Vec<String> = req.images.iter().map(|i| strip_data_url(i).to_string()).collect();
+    if req.attach_screen {
         match crate::tools::screen::capture_png_base64(&crate::tools::screen::CaptureTarget::Full).await {
-            Ok(b64) => vec![b64],
+            Ok(b64) => images.push(b64),
             Err(e) => {
                 return error(
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -309,24 +328,73 @@ async fn chat(State(s): Shared, Json(req): Json<Chat>) -> Response {
                 );
             }
         }
-    } else {
-        vec![]
-    };
+    }
+    let mut files = Vec::new();
+    for file in &req.files {
+        use base64::Engine;
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(strip_data_url(&file.data)) else {
+            return error(StatusCode::BAD_REQUEST, format!("{}: not base64", file.name));
+        };
+        match s.runtime.assistant.keep_file(&file.name, &bytes).await {
+            Ok(path) => files.push(path),
+            Err(e) => return error(StatusCode::BAD_REQUEST, e.to_string()),
+        }
+    }
+    let text = if text.is_empty() { "(see the attachments)".to_string() } else { text };
     let runtime = s.runtime.clone();
     tokio::spawn(async move {
         let _turn = runtime.chat_lock.lock().await;
         runtime.bus.set_state("thinking");
         // Errors were already published by the assistant.
-        if images.is_empty() {
+        if images.is_empty() && files.is_empty() {
             let _ = runtime.assistant.ask(&text).await;
         } else {
-            let _ = runtime.assistant.ask_with_images(&text, images, None, false).await;
+            let turn = crate::assistant::UserTurn { text, images, files, ..Default::default() };
+            let _ = runtime.assistant.ask_turn(turn, None, false).await;
         }
         if runtime.bus.state() != "speaking" {
             runtime.bus.set_state("idle");
         }
     });
     Json(json!({"ok": true})).into_response()
+}
+
+fn strip_data_url(data: &str) -> &str {
+    data.split_once("base64,").map_or(data, |(_, rest)| rest).trim()
+}
+
+/// A picture or file kept with a conversation. Pictures are shown in place; anything
+/// else is only downloaded, so a kept page can never run inside the dashboard.
+async fn attachment(State(s): Shared, Path((conversation, name)): Path<(String, String)>) -> Response {
+    let store = crate::attachments::Attachments::new(&s.runtime.settings.app.data_path());
+    let Some(path) = store.find(&conversation, &name) else {
+        return error(StatusCode::NOT_FOUND, "attachment not found");
+    };
+    let Ok(bytes) = tokio::fs::read(&path).await else {
+        return error(StatusCode::NOT_FOUND, "attachment not found");
+    };
+    let picture = match name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        _ => None,
+    };
+    let disposition = match picture {
+        Some(_) => "inline".to_string(),
+        None => format!("attachment; filename=\"{}\"", name.replace(['"', '\\'], "_")),
+    };
+    (
+        [
+            (axum::http::header::CONTENT_TYPE, picture.unwrap_or("application/octet-stream").to_string()),
+            (axum::http::header::CONTENT_DISPOSITION, disposition),
+            (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (axum::http::header::CACHE_CONTROL, "private, max-age=3600".to_string()),
+        ],
+        bytes,
+    )
+        .into_response()
 }
 
 async fn clear(State(s): Shared, Query(q): Q) -> Json<Value> {
@@ -408,6 +476,7 @@ async fn conversation_delete(State(s): Shared, Path(id): Path<String>) -> Respon
     if !m.delete_conversation(&id).unwrap_or(false) {
         return error(StatusCode::NOT_FOUND, "conversation not found");
     }
+    crate::attachments::Attachments::new(&s.runtime.settings.app.data_path()).remove_conversation(&id);
     if s.runtime.assistant.conversation_id().await == id {
         s.runtime.assistant.new_conversation("").await;
     }
@@ -561,7 +630,7 @@ mod tests {
         };
         let resp = chat(
             State(state),
-            Json(Chat { text: "look".into(), attach_screen: true }),
+            Json(Chat { text: "look".into(), attach_screen: true, images: vec![], files: vec![] }),
         )
         .await;
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);

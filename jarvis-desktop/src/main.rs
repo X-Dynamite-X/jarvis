@@ -46,6 +46,12 @@ fn show(app: &tauri::AppHandle) {
 }
 
 fn main() -> anyhow::Result<()> {
+    // A file picker GTK draws in this window can abort the whole app when one of its
+    // icons fails to load: the chat's paperclip uses zenity (`/api/desktop/pick`), and any
+    // other picker goes through the desktop portal, in a process of its own.
+    if std::env::var_os("GTK_USE_PORTAL").is_none() {
+        std::env::set_var("GTK_USE_PORTAL", "1");
+    }
     if std::env::args().any(|arg| arg == "--overlay") {
         return overlay::run();
     }
@@ -63,6 +69,8 @@ fn main() -> anyhow::Result<()> {
                 .title("Jarvis")
                 .inner_size(1360.0, 860.0)
                 .min_inner_size(900.0, 600.0)
+                // Tells the page it runs in this window (see the chat's paperclip).
+                .initialization_script("window.JARVIS_DESKTOP = true;")
                 .build()?;
 
             let open = MenuItem::with_id(app, "open", "Open Jarvis", true, None::<&str>)?;

@@ -5,6 +5,7 @@
 //! talks to (the same routes and events as Jarvis's Python server).
 
 pub mod agents;
+pub mod attachments;
 pub mod config;
 pub mod connectors;
 pub mod evals;

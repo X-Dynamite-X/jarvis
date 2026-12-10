@@ -326,9 +326,17 @@ impl Session {
                 Err(_) => {}
             }
         }
-        let text = prompt(&words, screen.as_ref(), &circled, seconds);
+        // Their words (and the pictures) are kept with the conversation; how the pictures
+        // were taken is for the model only.
+        let words = words.trim();
+        let turn = crate::assistant::UserTurn {
+            text: if words.is_empty() { SILENT.into() } else { words.into() },
+            note: note(words.is_empty(), screen.as_ref(), &circled, seconds),
+            images,
+            files: vec![],
+        };
         let _turn = runtime.chat_lock.lock().await;
-        voice.answer_with_images(&text, spoken.as_deref(), images).await;
+        voice.answer_with_images(turn, spoken.as_deref()).await;
         runtime.bus.set_state("idle");
     }
 }
@@ -365,16 +373,16 @@ fn area_text(r: &Rect) -> String {
     format!("x {}–{}, y {}–{}", r.x, r.x + r.width as i64, r.y, r.y + r.height as i64)
 }
 
-/// What the model is told: the user's words, then what each image is, in screen pixels so
-/// that a click can be aimed.
-fn prompt(words: &str, screen: Option<&Rect>, circled: &[(f64, Rect)], seconds: f64) -> String {
-    let words = words.trim();
-    let mut text = if words.is_empty() {
-        "(The user circled this without saying anything: tell them what it is.)".to_string()
-    } else {
-        words.to_string()
-    };
-    text.push_str("\n\n[Pointing] The user held the talk key and showed you their screen while speaking.");
+/// What a silent circle says in the conversation.
+const SILENT: &str = "(circled on the screen)";
+
+/// What the model is told with the pictures: what each one is, in screen pixels so that a
+/// click can be aimed.
+fn note(silent: bool, screen: Option<&Rect>, circled: &[(f64, Rect)], seconds: f64) -> String {
+    let mut text = String::from("[Pointing] The user held the talk key and showed you their screen while speaking.");
+    if silent {
+        text = String::from("[Pointing] The user circled this without saying anything: tell them what it is.");
+    }
     let mut number = 1;
     if let Some(screen) = screen {
         text.push_str(&format!(" Image 1 is the whole monitor under their cursor (screen pixels {}).", area_text(screen)));
@@ -417,8 +425,8 @@ mod tests {
     fn the_prompt_names_each_image() {
         let screen = monitor_rect(&SCREEN);
         let area = Rect { x: 2385, y: 385, width: 130, height: 110 };
-        let text = prompt(" ما هذا؟ ", Some(&screen), &[(1.24, area)], 3.0);
-        assert!(text.starts_with("ما هذا؟\n\n[Pointing]"));
+        let text = note(false, Some(&screen), &[(1.24, area)], 3.0);
+        assert!(text.starts_with("[Pointing] The user held the talk key"));
         assert!(text.contains("Image 1 is the whole monitor under their cursor (screen pixels x 1920–3840, y 0–1080)"));
         assert!(text.contains("one area with the mouse during 3.0 s of speech: image 2 circled at 1.2 s (x 2385–2515, y 385–495)"));
     }
@@ -426,8 +434,8 @@ mod tests {
     #[test]
     fn a_silent_circle_asks_what_it_is() {
         let area = Rect { x: 0, y: 0, width: 80, height: 80 };
-        let text = prompt("", None, &[(0.5, area), (1.0, area)], 1.5);
-        assert!(text.starts_with("(The user circled this without saying anything"));
+        let text = note(true, None, &[(0.5, area), (1.0, area)], 1.5);
+        assert!(text.starts_with("[Pointing] The user circled this without saying anything"));
         assert!(text.contains("2 areas") && text.contains("image 1 circled at 0.5 s") && text.contains("image 2 circled"));
     }
 

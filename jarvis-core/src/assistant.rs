@@ -36,6 +36,19 @@ pub const DAILY_FREE_LIMIT: &str = "free-models-per-day";
 /// (reference, provider, model).
 type Candidate = (String, Arc<dyn Provider>, String);
 
+/// What the user sent in one turn.
+#[derive(Default)]
+pub struct UserTurn {
+    /// Their words: shown and kept in the conversation.
+    pub text: String,
+    /// Told to the model with this turn only (how the pictures were taken, say).
+    pub note: String,
+    /// Base64 pictures: sent to the model now, and kept with the conversation.
+    pub images: Vec<String>,
+    /// Files already kept with the conversation (`Assistant::keep_file`).
+    pub files: Vec<String>,
+}
+
 pub struct Assistant {
     pub settings: Settings,
     pub catalog: Arc<Catalog>,
@@ -291,9 +304,53 @@ impl Assistant {
             .await
             .history
             .iter()
-            .filter(|m| matches!(m.role.as_str(), "user" | "assistant") && !m.content.trim().is_empty())
-            .map(|m| json!({"role": m.role, "content": m.content}))
+            .filter(|m| matches!(m.role.as_str(), "user" | "assistant") && !(m.content.trim().is_empty() && m.attachments.is_empty()))
+            .map(|m| self.message_payload(m))
             .collect()
+    }
+
+    /// One message as the dashboard shows it: its kept pictures and files by address.
+    fn message_payload(&self, m: &Message) -> Value {
+        let store = crate::attachments::Attachments::new(&self.settings.app.data_path());
+        let kept: Vec<Value> = m
+            .attachments
+            .iter()
+            .map(|path| {
+                let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                json!({"name": name, "url": store.url(path), "image": crate::attachments::is_image(path)})
+            })
+            .collect();
+        let mut payload = json!({"role": m.role, "content": m.content});
+        if !kept.is_empty() {
+            payload["attachments"] = json!(kept);
+        }
+        payload
+    }
+
+    /// The conversation this turn belongs to, made now when there is none yet.
+    async fn current_conversation(&self) -> String {
+        let mut state = self.state.lock().await;
+        if state.conversation_id.is_empty() {
+            state.conversation_id = format!("conv_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+        }
+        state.conversation_id.clone()
+    }
+
+    /// Whether this turn is written to the conversation (not in incognito, saving on).
+    fn keeps_turns(&self) -> bool {
+        self.memory.is_some() && !self.incognito() && self.settings.memory.save_turns
+    }
+
+    /// Keep a file the user sent with the conversation; its path. In incognito it goes to a
+    /// temporary folder, outside the conversations.
+    pub async fn keep_file(&self, name: &str, bytes: &[u8]) -> std::io::Result<String> {
+        let store = if self.keeps_turns() {
+            crate::attachments::Attachments::new(&self.settings.app.data_path())
+        } else {
+            crate::attachments::Attachments::new(&std::env::temp_dir().join("jarvis-rs-unsaved"))
+        };
+        let conversation = if self.keeps_turns() { self.current_conversation().await } else { "incognito".into() };
+        Ok(store.save_file(&conversation, name, bytes)?.to_string_lossy().into_owned())
     }
 
     /// Restore the newest conversation (or the given one) from memory.
@@ -358,6 +415,7 @@ impl Assistant {
         if let Some(memory) = &self.memory {
             let _ = memory.clear_turns(&cid);
         }
+        crate::attachments::Attachments::new(&self.settings.app.data_path()).remove_conversation(&cid);
         self.bus.publish("history_cleared", json!({"messages": []}));
     }
 
@@ -366,13 +424,7 @@ impl Assistant {
             return;
         }
         let Some(memory) = &self.memory else { return };
-        let cid = {
-            let mut state = self.state.lock().await;
-            if state.conversation_id.is_empty() {
-                state.conversation_id = format!("conv_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
-            }
-            state.conversation_id.clone()
-        };
+        let cid = self.current_conversation().await;
         let _ = memory.add_turn(
             &message.role,
             &message.content,
@@ -382,6 +434,7 @@ impl Assistant {
             &json!(message.tool_calls),
             message.tool_call_id.as_deref().unwrap_or(""),
             message.name.as_deref().unwrap_or(""),
+            &message.attachments,
         );
     }
 
@@ -408,7 +461,7 @@ impl Assistant {
         self.ask_with_images(text, vec![], on_delta, voice).await
     }
 
-    /// One turn with optional attached base64 PNG images on the user message (never persisted).
+    /// One turn with base64 pictures on the user message: they are kept with the conversation.
     pub async fn ask_with_images(
         &self,
         text: &str,
@@ -416,15 +469,40 @@ impl Assistant {
         on_delta: Option<&(dyn Fn(&str) + Send + Sync)>,
         voice: bool,
     ) -> Result<String, ProviderError> {
+        self.ask_turn(UserTurn { text: text.into(), images, ..Default::default() }, on_delta, voice).await
+    }
+
+    /// One turn: the user's words, a note for the model, pictures and files.
+    pub async fn ask_turn(
+        &self,
+        turn: UserTurn,
+        on_delta: Option<&(dyn Fn(&str) + Send + Sync)>,
+        voice: bool,
+    ) -> Result<String, ProviderError> {
+        let UserTurn { text, note, images, files } = turn;
+        let text = text.as_str();
         let model_ref = self.model().await;
-        let user = Message::user(text);
+        let mut user = Message::user(text);
+        user.attachments = files;
+        if self.keeps_turns() && !images.is_empty() {
+            let store = crate::attachments::Attachments::new(&self.settings.app.data_path());
+            let cid = self.current_conversation().await;
+            for image in &images {
+                match store.save_image(&cid, image) {
+                    Ok(path) => user.attachments.push(path.to_string_lossy().into_owned()),
+                    Err(e) => tracing::warn!("keeping a picture: {e}"),
+                }
+            }
+        }
         {
             let mut state = self.state.lock().await;
             state.history.push(user.clone());
         }
         self.save_turn(&user, &model_ref).await;
         let cid = self.conversation_id().await;
+        let shown = self.message_payload(&user);
         self.bus.publish("user_text", json!({"text": text, "model": model_ref, "conversation_id": cid,
+            "attachments": shown.get("attachments").cloned().unwrap_or(json!([])),
             "source": if voice { "voice" } else { "chat" }}));
 
         let found = match self.candidates(&model_ref) {
@@ -458,11 +536,25 @@ impl Assistant {
             let mut messages = vec![Message::system(&system)];
             // A voice that is not the owner's: no history, no memory, no personal facts.
             let skip = if guest { state.history.len().saturating_sub(1) } else { 0 };
-            messages.extend(state.history.iter().skip(skip).cloned());
+            // Earlier pictures and files are named, not sent again: the model looks again
+            // with a tool when it needs to.
+            messages.extend(state.history.iter().skip(skip).map(|m| {
+                let mut m = m.clone();
+                let kept = crate::attachments::note(&m.attachments);
+                if !kept.is_empty() {
+                    m.content = format!("{}\n\n{kept}", m.content);
+                }
+                m
+            }));
             messages
         };
         // Facts and the clock go with this message only: the start stays cache-friendly.
         let mut attached = text.to_string();
+        for extra in [note.trim().to_string(), crate::attachments::note(&user.attachments)] {
+            if !extra.is_empty() {
+                attached = format!("{attached}\n\n{extra}");
+            }
+        }
         if let (Some(memory), false, true, false) = (&self.memory, self.incognito(), self.settings.memory.auto_recall, guest) {
             let block = memory.recall_block(text, Some(self.settings.memory.recall_limit));
             if !block.is_empty() {
@@ -612,6 +704,9 @@ fn turn_to_message(turn: &Value) -> Option<Message> {
     if let Some(name) = turn["name"].as_str().filter(|s| !s.is_empty()) {
         message.name = Some(name.into());
     }
+    if let Some(kept) = turn["attachments"].as_array() {
+        message.attachments = kept.iter().filter_map(|p| p.as_str().map(String::from)).collect();
+    }
     Some(message)
 }
 
@@ -735,6 +830,7 @@ mod tests {
         let provider = Scripted::new(vec![says("I see the editor"), says("Follow up")]);
         let catalog = provider.catalog();
         let mut settings = Settings::default();
+        settings.app.data_dir = dir.path().to_string_lossy().to_string();
         settings.providers.insert("fake".into(), Default::default());
         let bus = EventBus::new();
         let registry = Registry::new(PermissionManager::new("balanced", None, 1.0).unwrap(), Some(bus.clone()));
@@ -768,5 +864,67 @@ mod tests {
         for t in turns {
             assert!(!t.to_string().contains("iVBORw0KGgo="));
         }
+    }
+
+    #[tokio::test]
+    async fn pictures_and_files_stay_with_the_conversation() {
+        let dir = tempfile::tempdir().unwrap();
+        let memory = MemoryStore::open(&dir.path().join("m.db"), 5).unwrap();
+        let provider = Scripted::new(vec![says("a cat"), says("still a cat")]);
+        let catalog = provider.catalog();
+        let mut settings = Settings::default();
+        settings.app.data_dir = dir.path().to_string_lossy().to_string();
+        settings.providers.insert("fake".into(), Default::default());
+        let bus = EventBus::new();
+        let mut rx = bus.subscribe();
+        let registry = Registry::new(PermissionManager::new("balanced", None, 1.0).unwrap(), Some(bus.clone()));
+        let assistant = Assistant::new(settings, Arc::new(catalog), bus, Arc::new(registry), Some(memory.clone()), "web", Some("fake/m".into()));
+
+        let report = assistant.keep_file("report.pdf", b"%PDF-1.4").await.unwrap();
+        let turn = UserTurn {
+            text: "what is this?".into(),
+            note: "[Pointing] image 1 is the whole monitor".into(),
+            images: vec!["iVBORw0KGgo=".into()],
+            files: vec![report.clone()],
+        };
+        assert_eq!(assistant.ask_turn(turn, None, false).await.unwrap(), "a cat");
+        assert_eq!(assistant.ask("and now?").await.unwrap(), "still a cat");
+
+        // Kept on disk, in the conversation's folder.
+        let cid = assistant.conversation_id().await;
+        let folder = dir.path().join("attachments").join(&cid);
+        assert!(report.starts_with(folder.to_string_lossy().as_ref()));
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+
+        // The model saw the picture, the note and where both are kept; later only where.
+        let seen = provider.seen.lock().unwrap().clone();
+        let first = seen[0].messages.last().unwrap();
+        assert_eq!(first.images.len(), 1);
+        assert!(first.content.contains("[Pointing]") && first.content.contains("report.pdf") && first.content.contains("image_look"));
+        let earlier = seen[1].messages.iter().find(|m| m.content.starts_with("what is this?")).unwrap();
+        assert!(earlier.content.contains("report.pdf") && !earlier.content.contains("[Pointing]"));
+        assert!(seen[1].messages.iter().all(|m| m.images.is_empty()));
+
+        // The conversation shows the words and both attachments, never the note.
+        let shown = assistant.history_payload().await;
+        assert_eq!(shown[0]["content"], "what is this?");
+        let kept = shown[0]["attachments"].as_array().unwrap();
+        assert_eq!(kept.len(), 2);
+        assert!(kept.iter().any(|a| a["image"] == true && a["url"].as_str().unwrap().starts_with(&format!("/api/attachments/{cid}/image-"))));
+        assert!(kept.iter().any(|a| a["name"] == "report.pdf" && a["image"] == false));
+        let mut told = false;
+        while let Ok(ev) = rx.try_recv() {
+            if ev["type"] == "user_text" && ev["text"] == "what is this?" {
+                told = ev["attachments"].as_array().unwrap().len() == 2;
+            }
+        }
+        assert!(told, "the dashboard hears of the attachments");
+
+        // Opening the conversation again brings them back; clearing it deletes them.
+        assistant.new_conversation("").await;
+        assistant.switch_conversation(&cid).await.unwrap();
+        assert_eq!(assistant.history_payload().await[0]["attachments"].as_array().unwrap().len(), 2);
+        assistant.reset().await;
+        assert!(!folder.exists());
     }
 }

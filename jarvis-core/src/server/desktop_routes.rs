@@ -34,6 +34,61 @@ pub fn routes() -> Router<AppState> {
         .route("/api/desktop/web", post(web))
         .route("/api/desktop/tasks", get(list_tasks).post(add_task))
         .route("/api/desktop/tasks/{id}/complete", post(complete_task))
+        .route("/api/desktop/pick", post(pick).layer(axum::extract::DefaultBodyLimit::disable()))
+}
+
+/// Pictures the chat can show as such, by extension.
+fn picture_type(name: &str) -> Option<&'static str> {
+    match name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
+/// Choose files to attach, in a picker of its own (zenity) on this computer's screen:
+/// a picker inside the desktop window can take the whole window down with it.
+async fn pick(State(s): Shared) -> Response {
+    if !s.local {
+        return error(StatusCode::FORBIDDEN, "the file picker opens on this computer only");
+    }
+    let run = tokio::process::Command::new("zenity")
+        .args(["--file-selection", "--multiple", "--separator=\n", "--title=Jarvis — attach files"])
+        .kill_on_drop(true)
+        .output()
+        .await;
+    let output = match run {
+        Ok(output) => output,
+        Err(e) => return error(StatusCode::NOT_IMPLEMENTED, format!("no file picker (zenity): {e}")),
+    };
+    match output.status.code() {
+        Some(0) => {}
+        Some(1) => return Json(json!({"files": [], "skipped": []})).into_response(), // cancelled
+        _ => return error(StatusCode::INTERNAL_SERVER_ERROR, "the file picker closed unexpectedly"),
+    }
+    use base64::Engine;
+    let (mut files, mut skipped) = (vec![], vec![]);
+    for line in String::from_utf8_lossy(&output.stdout).lines().filter(|l| !l.trim().is_empty()) {
+        let path = FsPath::new(line.trim());
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        match tokio::fs::read(path).await {
+            Ok(bytes) if bytes.len() <= crate::attachments::MAX_BYTES => {
+                let picture = picture_type(&name);
+                let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                files.push(json!({
+                    "name": name,
+                    "image": picture.is_some(),
+                    "data": format!("data:{};base64,{data}", picture.unwrap_or("application/octet-stream")),
+                }));
+            }
+            Ok(_) => skipped.push(json!({"name": name, "reason": "too_large"})),
+            Err(e) => skipped.push(json!({"name": name, "reason": e.to_string()})),
+        }
+    }
+    Json(json!({"files": files, "skipped": skipped})).into_response()
 }
 
 fn param<'q>(query: &'q HashMap<String, String>, key: &str) -> &'q str {

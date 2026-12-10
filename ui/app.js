@@ -17,6 +17,7 @@
     voiceBooting: false,
     autoSpeak: false,
     attachScreen: false,
+    attachments: [],
     incognito: false,
     messages: [],
     streaming: "",
@@ -539,14 +540,74 @@
 
   async function sendChat(text, opts = {}) {
     const clean = text.trim();
-    if (!clean) return;
+    const pending = opts.attachments || [];
+    if (!clean && !pending.length) return;
     state.streaming = "";
-    const payload = opts.attachScreen ? { text: clean, attach_screen: true } : { text: clean };
+    const payload = { text: clean };
+    if (opts.attachScreen) payload.attach_screen = true;
+    const images = pending.filter((a) => a.image).map((a) => a.data);
+    const files = pending.filter((a) => !a.image).map((a) => ({ name: a.name, data: a.data }));
+    if (images.length) payload.images = images;
+    if (files.length) payload.files = files;
     try {
       await api("/api/chat", { method: "POST", body: JSON.stringify(payload) });
+      return true;
     } catch (err) {
       toast(err.message, "err");
+      return false;
     }
+  }
+
+  /* Pictures and files waiting to go with the next message. */
+  const MAX_ATTACHMENT = 25 * 1024 * 1024;
+  const PICTURE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/bmp", "image/gif"];
+
+  function addAttachments(fileList) {
+    for (const file of Array.from(fileList || [])) {
+      if (file.size > MAX_ATTACHMENT) {
+        toast(window.JarvisI18n.tr("attachTooLarge", { n: file.name }), "warn");
+        continue;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        state.attachments.push({
+          name: file.name || "pasted.png",
+          image: PICTURE_TYPES.includes(file.type),
+          data: String(reader.result || ""),
+        });
+        renderPending();
+      };
+      reader.readAsDataURL(file);
+    }
+  }
+
+  /* The message box grows with its text up to its CSS max-height, then scrolls. */
+  function fitChatInput() {
+    const box = $("chatInput");
+    if (!box) return;
+    box.style.height = "auto";
+    const limit = parseFloat(getComputedStyle(box).maxHeight) || 200;
+    const height = Math.min(box.scrollHeight + 2, limit);
+    box.style.height = `${height}px`;
+    box.classList.toggle("scrolls", box.scrollHeight + 2 > limit);
+  }
+
+  function renderPending() {
+    const box = $("chatPending");
+    if (!box) return;
+    box.hidden = !state.attachments.length;
+    box.innerHTML = state.attachments.map((a, i) => `
+      <span class="chat-chip">
+        ${a.image ? `<img src="${a.data}" alt="">` : `<span class="chat-chip-icon" aria-hidden="true">📄</span>`}
+        <span class="chat-chip-name">${V.esc(a.name)}</span>
+        <button type="button" data-drop-attachment="${i}" title="${V.esc(t("attachRemove"))}" aria-label="${V.esc(t("attachRemove"))}">×</button>
+      </span>`).join("");
+    box.querySelectorAll("[data-drop-attachment]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.attachments.splice(Number(btn.dataset.dropAttachment), 1);
+        renderPending();
+      });
+    });
   }
 
   async function resolveConfirmation(id, approved) {
@@ -820,7 +881,7 @@
     } else if (type === "state") {
       setSystemState(msg.state);
     } else if (type === "user_text") {
-      state.messages.push({ role: "user", content: msg.text });
+      state.messages.push({ role: "user", content: msg.text, attachments: msg.attachments || [] });
       state.streaming = "";
       state.awaitingReply = true;
       V.renderChat(state.messages, "", chatHandlers());
@@ -1114,12 +1175,77 @@
       toast(t(state.attachScreen ? "screenAttachOnTip" : "screenAttachTip"));
     });
     syncScreenAttachBtn();
-    $("chatForm")?.addEventListener("submit", (e) => {
+    $("chatForm")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const inp = $("chatInput");
-      if (!inp || !inp.value.trim()) return;
-      sendChat(inp.value, { attachScreen: Boolean(state.attachScreen && !state.incognito) });
+      if (!inp || (!inp.value.trim() && !state.attachments.length)) return;
+      const attachments = state.attachments;
+      const text = inp.value;
+      state.attachments = [];
       inp.value = "";
+      fitChatInput();
+      renderPending();
+      const sent = await sendChat(text, { attachScreen: Boolean(state.attachScreen && !state.incognito), attachments });
+      if (!sent) {
+        // Nothing was lost: put the message back.
+        state.attachments = attachments.concat(state.attachments);
+        if (!inp.value) inp.value = text;
+        fitChatInput();
+        renderPending();
+      }
+    });
+    $("chatAttachBtn")?.addEventListener("click", async () => {
+      // In the desktop window the picker opens in a program of its own: GTK's picker
+      // inside the window can take the whole app down.
+      if (!window.JARVIS_DESKTOP) {
+        $("chatFileInput")?.click();
+        return;
+      }
+      try {
+        const picked = await api("/api/desktop/pick", { method: "POST", body: "{}" });
+        state.attachments.push(...(picked.files || []));
+        for (const s of picked.skipped || []) {
+          toast(s.reason === "too_large" ? window.JarvisI18n.tr("attachTooLarge", { n: s.name }) : `${s.name}: ${s.reason}`, "warn");
+        }
+        renderPending();
+      } catch (err) {
+        toast(`${err.message} — ${t("attachPasteInstead")}`, "err");
+      }
+    });
+    $("chatFileInput")?.addEventListener("change", (e) => {
+      addAttachments(e.target.files);
+      e.target.value = "";
+    });
+    // Enter sends; Shift+Enter starts a new line (as does Enter while a word is composed).
+    $("chatInput")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        $("chatForm")?.requestSubmit();
+      }
+    });
+    $("chatInput")?.addEventListener("input", fitChatInput);
+    $("chatInput")?.addEventListener("paste", (e) => {
+      const files = e.clipboardData?.files;
+      if (files && files.length) {
+        e.preventDefault();
+        addAttachments(files);
+      }
+    });
+    const chatView = $("view-chat");
+    chatView?.addEventListener("dragover", (e) => {
+      if (Array.from(e.dataTransfer?.types || []).includes("Files")) {
+        e.preventDefault();
+        chatView.classList.add("dropping");
+      }
+    });
+    chatView?.addEventListener("dragleave", (e) => {
+      if (!chatView.contains(e.relatedTarget)) chatView.classList.remove("dropping");
+    });
+    chatView?.addEventListener("drop", (e) => {
+      if (!e.dataTransfer?.files?.length) return;
+      e.preventDefault();
+      chatView.classList.remove("dropping");
+      addAttachments(e.dataTransfer.files);
     });
     $("chatSpeakToggle")?.addEventListener("click", () => {
       state.autoSpeak = !state.autoSpeak;

@@ -78,9 +78,13 @@ pub struct Message {
     pub tool_call_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Base64 PNG/JPEG images attached to a user message (never saved).
+    /// Base64 PNG/JPEG images attached to a user message (sent once, never saved as such).
     #[serde(skip)]
     pub images: Vec<String>,
+    /// Pictures and files that came with this message, kept on disk (paths; see
+    /// `crate::attachments`).
+    #[serde(skip)]
+    pub attachments: Vec<String>,
 }
 
 impl Message {

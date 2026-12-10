@@ -195,6 +195,20 @@ the turn. A short tap does nothing.
 - **Settings:** `[point]` turns it off, picks another key (`Control_L`, `Alt_R`, `F9`…)
   or changes the number of circled areas.
 - **Limits:** X11 only. The key is read through XInput2 and never taken from other apps.
+- **In the conversation:** your words and the pictures are kept with it. Where each
+  picture sits on the screen is told to the model only.
+
+## Pictures and files
+
+In the chat, the paperclip adds pictures and files (up to 25 MB each); pasting or
+dropping them works too. Pictures go to the model with the message; files are named to it,
+and it reads them with `file_ask` (PDF, Word, Excel, PowerPoint, text) or `read_file`.
+
+Both are kept with the conversation under `<data>/attachments/<conversation>/` and shown
+in it. In later questions the model is told where they are, and looks at a picture again
+with `image_look`, which also works for any picture on disk. Deleting or clearing the
+conversation deletes them. In incognito mode, files are kept in a temporary folder and
+pictures are not kept at all.
 
 ## Differences from Jarvis today
 
