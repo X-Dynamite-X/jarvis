@@ -551,18 +551,20 @@ pub fn on_battery() -> bool {
     })
 }
 
+/// The address of the configured Ollama, else the usual local one.
+pub fn ollama_base(settings: &Settings) -> String {
+    settings
+        .providers
+        .values()
+        .find(|p| p.kind == "ollama" && p.base_url.as_deref().is_some_and(|b| !b.is_empty()))
+        .and_then(|p| p.base_url.clone())
+        .unwrap_or_else(|| "http://localhost:11434".into())
+}
+
 /// The index for these settings: words only, or with meaning from Ollama.
 pub fn build(settings: &Settings) -> Result<Arc<KnowledgeIndex>, String> {
     let model = settings.knowledge.embedding_model.trim();
-    let embed = (!model.is_empty()).then(|| {
-        let base = settings
-            .providers
-            .values()
-            .find(|p| p.kind == "ollama" && p.base_url.as_deref().is_some_and(|b| !b.is_empty()))
-            .and_then(|p| p.base_url.clone())
-            .unwrap_or_else(|| "http://localhost:11434".into());
-        ollama_embedder(model, &base)
-    });
+    let embed = (!model.is_empty()).then(|| ollama_embedder(model, &ollama_base(settings)));
     KnowledgeIndex::new(&settings.app.data_path(), &settings.knowledge.folders, embed).map(Arc::new)
 }
 

@@ -7,6 +7,7 @@
 pub mod agents;
 pub mod config;
 pub mod connectors;
+pub mod evals;
 pub mod events;
 pub mod google;
 pub mod mcp;
@@ -24,6 +25,7 @@ pub mod assistant;
 pub mod import;
 pub mod audit;
 pub mod backup;
+pub mod browser;
 pub mod budget;
 pub mod checkpoints;
 pub mod knowledge;

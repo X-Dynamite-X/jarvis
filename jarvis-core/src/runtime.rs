@@ -126,6 +126,16 @@ pub struct Runtime {
     pub mcp_server: JarvisMcp,
     /// The folders of your documents, searchable.
     pub knowledge: Arc<KnowledgeIndex>,
+    /// Jarvis's own browser, for the browser tools.
+    pub browser: Arc<tools::browser::BrowserAgent>,
+    /// The Telegram bot, once connected.
+    pub telegram: crate::connectors::telegram::BotSlot,
+    /// The Twring connector (None while Twring is off), and what rings on its own.
+    pub twring: Option<Arc<crate::connectors::twring::TwringLink>>,
+    twring_notifier: std::sync::OnceLock<Arc<crate::connectors::twring::TwringNotifier>>,
+    /// Phone calls have their own conversation, made on the first call; one turn at a time.
+    pub twring_chat: tokio::sync::OnceCell<Arc<Assistant>>,
+    pub twring_lock: Arc<Mutex<()>>,
     /// The machine's security posture, for the dashboard.
     pub security: tools::security::PostureCache,
     pub profile: ProfileStore,
@@ -174,6 +184,12 @@ impl Runtime {
         };
 
         let catalog = Arc::new(Catalog::new(&settings));
+        let downloads = tools::office::DownloadWatcher::new(Some(bus.clone()), None);
+        let browser = tools::browser::BrowserAgent::new(crate::browser::EmbeddedBrowser::new(&data, ""));
+        let telegram = crate::connectors::telegram::BotSlot::default();
+        let twring = settings.twring.enabled.then(|| {
+            Arc::new(crate::connectors::twring::TwringLink::new(&settings.twring.connector, &settings.twring.agent))
+        });
         let saved_model = saved["ai"]["model"].as_str().unwrap_or("").to_string();
         let model = if !saved_model.is_empty() && catalog.resolve(&saved_model).is_ok() {
             saved_model
@@ -214,6 +230,8 @@ impl Runtime {
             let apps = Arc::new(tools::apps::AppCatalog::new(&data, registry.incognito.clone()));
             tools::apps::register(&mut registry, &apps);
             tools::media::register(&mut registry, &apps);
+            tools::office::register(&mut registry, &downloads);
+            tools::browser::register(&mut registry, &browser);
             let screen_cell = screen_assistant.clone();
             let screen_fallback_model = model.clone();
             let current_model_fn: tools::screen::CurrentModelFn = Arc::new(move || {
@@ -227,7 +245,15 @@ impl Runtime {
                     }
                 })
             });
+            // The vision model of the config, else the one the conversation uses.
+            let vision = settings.models.vision.clone();
+            let ui_model: tools::screen::CurrentModelFn = if vision.is_empty() {
+                current_model_fn.clone()
+            } else {
+                Arc::new(move || Box::pin(std::future::ready(vision.clone())))
+            };
             tools::screen::register(&mut registry, catalog.clone(), current_model_fn, data.clone());
+            tools::ui::register(&mut registry, catalog.clone(), ui_model);
             tools::web::register(&mut registry, settings.server.port);
             tools::security::register(&mut registry, &settings.server.host);
             crate::connectors::agents::register(&crate::connectors::agents::Connectors::new(&settings, Some(bus.clone())), &mut registry);
@@ -237,6 +263,8 @@ impl Runtime {
             }
             tools::bridge::register(&mut registry, settings.tools.allow_shell);
             tools::voice_profile::register(&mut registry, &settings, &data);
+            crate::connectors::telegram::register(&mut registry, telegram.clone());
+            crate::connectors::twring::register(&mut registry, twring.clone());
         }
         let hermes = HermesRuns::new(HermesService::new(settings.hermes.clone(), &data, Some(bus.clone())), &registry);
         if settings.tools.enabled {
@@ -305,6 +333,12 @@ impl Runtime {
             mcp,
             mcp_server: JarvisMcp::new(&data),
             knowledge,
+            browser,
+            telegram,
+            twring,
+            twring_notifier: std::sync::OnceLock::new(),
+            twring_chat: tokio::sync::OnceCell::new(),
+            twring_lock: Arc::new(Mutex::new(())),
             security,
             profile,
             life,
@@ -324,6 +358,13 @@ impl Runtime {
         self.hermes.close().await;
         self.mcp.stop().await;
         self.knowledge.stop();
+        self.browser.shut_down().await;
+        if let Some(bot) = self.telegram.write().unwrap().take() {
+            bot.close();
+        }
+        if let Some(notifier) = self.twring_notifier.get() {
+            notifier.close();
+        }
     }
 
     /// What a long-running Jarvis keeps doing in the background: connect the MCP servers
@@ -355,6 +396,45 @@ impl Runtime {
         });
         let every = std::time::Duration::from_secs(self.settings.knowledge.rescan_seconds.max(10));
         self.knowledge.start_watch(every);
+        self.start_telegram();
+        if let Some(link) = self.twring.clone().filter(|link| link.ready()) {
+            let notifier = crate::connectors::twring::TwringNotifier::new(link, self.bus.clone(), &self.settings.twring);
+            notifier.start();
+            let _ = self.twring_notifier.set(notifier);
+        }
+    }
+
+    /// The private Telegram bot, when it is on and `.env` has its token and owner ids. It
+    /// has its own conversation, with the same tools, memory and permissions.
+    fn start_telegram(&self) {
+        let config = &self.settings.telegram;
+        if !config.enabled {
+            return;
+        }
+        let chat = Arc::new(Assistant::new(
+            self.settings.clone(), self.catalog.clone(), EventBus::new(), self.tools.clone(),
+            self.memory.clone(), "telegram", None,
+        ));
+        let permissions = Some(self.tools.permissions.clone());
+        use crate::connectors::telegram::TelegramBot;
+        let Some(bot) = TelegramBot::from_env(chat.clone(), permissions, self.bus.clone(), &config.notify) else {
+            return;
+        };
+        let (model, main, bus, slot) =
+            (config.model.clone(), self.assistant.clone(), self.bus.clone(), self.telegram.clone());
+        tokio::spawn(async move {
+            let model = if model.is_empty() { main.model().await } else { model };
+            if let Err(e) = chat.set_model(&model).await {
+                tracing::warn!("telegram model {model}: {e}");
+            }
+            if let Err(e) = bot.start().await {
+                bot.close();
+                bus.publish("error", json!({"message": format!("Telegram: {e}")}));
+                return;
+            }
+            chat.load_history(None).await;
+            *slot.write().unwrap() = Some(bot);
+        });
     }
 
     /// The voice loop (made on first use; it loads nothing until started).

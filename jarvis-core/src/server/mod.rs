@@ -11,6 +11,7 @@ mod app_routes;
 mod hermes_routes;
 mod mcp_routes;
 mod skill_routes;
+mod twring_routes;
 mod day_routes;
 mod desktop_routes;
 mod google_routes;
@@ -113,7 +114,7 @@ async fn guard(State(state): Shared, request: Request, next: Next) -> Response {
     }
     let path = request.uri().path().to_string();
     // `/ask` carries the token in its page, so it needs the token too (`/ask?token=…`).
-    let protected = path.starts_with("/api/") || path == "/ws" || path == "/ask";
+    let protected = path.starts_with("/api/") || path == "/ws" || path.starts_with("/ws/") || path == "/ask";
     if protected {
         let presented = presented_token(request.headers(), request.uri().query());
         if !same(&presented, &state.token) {
@@ -182,6 +183,7 @@ pub fn router(state: AppState) -> Router {
         .merge(skill_routes::routes())
         .merge(mcp_routes::routes())
         .merge(app_routes::routes())
+        .merge(twring_routes::routes())
         .fallback(|| async { error(StatusCode::NOT_IMPLEMENTED, "Jarvis: this part of Jarvis comes in a later phase") })
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
@@ -194,6 +196,22 @@ pub fn new_token() -> String {
 }
 
 /// Bind and serve; returns the bound address (port 0 = any free port) and the task.
+/// Where the running server says how to reach it (for scripts/twring_turn.py).
+pub const SERVER_FILE: &str = "server.json";
+
+/// `<data>/server.json`: the address and token of this server, readable by you only. The
+/// desktop app takes a new port and token each run, so a script cannot guess them.
+fn write_address(data: &std::path::Path, addr: SocketAddr, token: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::create_dir_all(data)?;
+    let part = data.join(format!("{SERVER_FILE}.part"));
+    let _ = std::fs::remove_file(&part);
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&part)?;
+    file.write_all(json!({"url": format!("http://{addr}"), "token": token, "pid": std::process::id()}).to_string().as_bytes())?;
+    std::fs::rename(&part, data.join(SERVER_FILE))
+}
+
 pub async fn serve(
     runtime: Arc<Runtime>,
     host: &str,
@@ -210,6 +228,9 @@ pub async fn serve(
     let mut allowed_hosts: Vec<String> = vec!["127.0.0.1".into(), "localhost".into(), "::1".into(), host.to_string()];
     allowed_hosts.extend(runtime.settings.server.allowed_hosts.iter().cloned());
     crate::tools::web::FORBIDDEN_PORTS.write().unwrap().push(addr.port());
+    if let Err(e) = write_address(&runtime.settings.app.data_path(), addr, &token) {
+        tracing::warn!("writing {SERVER_FILE}: {e}");
+    }
     runtime.start_services();
     let state = AppState { runtime, token: token.clone(), allowed_hosts, local: addr.ip().is_loopback() };
     let app = router(state);

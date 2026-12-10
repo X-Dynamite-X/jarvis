@@ -32,6 +32,17 @@ tokio::task_local! {
     pub static UNATTENDED: Deferred;
 }
 
+tokio::task_local! {
+    /// Set while a turn arrived from afar (the Telegram bot): dangerous actions are then
+    /// asked on the dashboard whatever the mode, since the phone may not be in your hand.
+    pub static REMOTE: ();
+}
+
+/// True inside a turn that arrived from afar.
+pub fn remote() -> bool {
+    REMOTE.try_with(|_| ()).is_ok()
+}
+
 /// The current unattended job's list, when there is one.
 pub fn unattended() -> Option<Deferred> {
     UNATTENDED.try_with(Clone::clone).ok()
@@ -174,6 +185,11 @@ impl PermissionManager {
         Ok(mode.into())
     }
 
+    /// Where the questions and answers are published.
+    pub fn bus(&self) -> Option<&EventBus> {
+        self.bus.as_ref()
+    }
+
     /// Who else may answer, named for the audit log ("terminal", "voice").
     pub fn set_confirmer(&self, name: &str, confirmer: Option<Confirmer>) {
         *self.confirmer.lock().unwrap() = confirmer.map(|c| (name.to_string(), c));
@@ -247,7 +263,10 @@ impl PermissionManager {
 
     /// Whether the action may run, and who decided: the mode, the dashboard, the
     /// terminal or the voice, a timeout. Writes no audit row (the caller does).
-    pub async fn decide(&self, tool: &str, arguments: &Value, risk: Risk, summary: &str, ask: Ask) -> (bool, String) {
+    pub async fn decide(&self, tool: &str, arguments: &Value, risk: Risk, summary: &str, mut ask: Ask) -> (bool, String) {
+        if risk == Risk::Dangerous && remote() {
+            ask.on_screen = true;
+        }
         let always_ask = ask.always || ask.on_screen;
         if let Some(deferred) = unattended() {
             if matches!(risk, Risk::Read | Risk::Safe) && !always_ask {

@@ -6,12 +6,14 @@
 
 pub mod apps;
 pub mod bridge;
+pub mod browser;
 pub mod calc;
 pub mod documents;
 pub mod exec;
 pub mod files;
 pub mod hints;
 pub mod media;
+pub mod office;
 pub mod meta;
 pub mod memory_tools;
 pub mod paths;
@@ -19,6 +21,7 @@ pub mod screen;
 pub mod security;
 pub mod shell;
 pub mod shell_policy;
+pub mod ui;
 pub mod system;
 pub mod utility;
 pub mod voice_profile;

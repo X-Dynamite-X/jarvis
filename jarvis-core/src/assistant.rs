@@ -27,6 +27,8 @@ pub struct Assistant {
     pub tools: Arc<Registry>,
     pub memory: Option<MemoryStore>,
     pub surface: String,
+    /// Added to the system prompt of this conversation only (e.g. how a phone call goes).
+    note: String,
     state: Mutex<State>,
     budget: crate::budget::BudgetGate,
 }
@@ -122,9 +124,16 @@ impl Assistant {
             tools,
             memory,
             surface: surface.into(),
+            note: String::new(),
             state: Mutex::new(State { model, conversation_id: String::new(), history: vec![] }),
             budget: crate::budget::BudgetGate::default(),
         }
+    }
+
+    /// The same assistant with `note` added to its system prompt.
+    pub fn with_note(mut self, note: &str) -> Self {
+        self.note = note.into();
+        self
     }
 
     /// Past the spending cap, a cloud model needs your "yes" (asked once a day).
@@ -325,6 +334,10 @@ impl Assistant {
             }
         };
         let mut system = build_system_prompt(&self.settings);
+        if !self.note.is_empty() {
+            system.push('\n');
+            system.push_str(&self.note);
+        }
         let identity = crate::voice::identity::resolve(&self.settings, &load_profile(&self.settings));
         if voice {
             system.push_str("\n\n");

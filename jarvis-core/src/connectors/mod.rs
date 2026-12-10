@@ -4,3 +4,5 @@
 pub mod agents;
 pub mod hermes;
 pub mod router;
+pub mod telegram;
+pub mod twring;

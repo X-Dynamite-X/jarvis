@@ -83,6 +83,27 @@ enum Command {
         #[arg(long, short, default_value = "day")]
         period: String,
     },
+    /// Check models on your kind of requests (tool choice, facts, Arabic); nothing runs
+    Eval {
+        /// Comma-separated provider/model refs
+        #[arg(long, short)]
+        models: String,
+        /// Only one kind: tool | contains | arabic
+        #[arg(long, default_value = "")]
+        kind: String,
+        /// The first N tasks only (a quick check)
+        #[arg(long, default_value_t = 0)]
+        limit: usize,
+        /// N tasks of each kind (mixed, quicker)
+        #[arg(long, default_value_t = 0)]
+        per_kind: usize,
+        /// Continue the last stopped run (errors are asked again)
+        #[arg(long)]
+        resume: bool,
+        /// Seconds per answer
+        #[arg(long, default_value_t = 180.0)]
+        timeout: f64,
+    },
     /// What Jarvis ran on this machine and who allowed it
     Audit {
         /// list | verify
@@ -110,6 +131,13 @@ enum Index {
     Status,
     /// Read every file again (after changing the embedding model)
     Rebuild,
+    /// Which embedding model finds the right passage in your own files (top 5)
+    Eval {
+        /// JSONL: {"q": "...", "file": "part of the path"}
+        questions: PathBuf,
+        #[arg(long, short, default_value = "bge-m3,nomic-embed-text")]
+        models: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -337,6 +365,7 @@ async fn main() -> Result<()> {
                     }
                 }
                 Index::Rebuild => println!("{}", shown(index.update(true).await.map_err(|e| anyhow::anyhow!(e))?)),
+                Index::Eval { questions, models } => index_eval(&settings, &index.folders(), &questions, &models).await?,
             }
         }
         Command::Backup { action, name, encrypt, force } => {
@@ -400,6 +429,9 @@ async fn main() -> Result<()> {
             } else if !as_of.is_empty() {
                 println!("prices as of {as_of}");
             }
+        }
+        Command::Eval { models, kind, limit, per_kind, resume, timeout } => {
+            model_eval(settings, &models, &kind, limit, per_kind, resume, timeout).await?;
         }
         Command::Audit { action, tool, query, decision, limit } => {
             let log = jarvis::audit::AuditLog::new(&settings.app.data_path().join(jarvis::audit::AUDIT_FILE), Arc::default());
@@ -485,6 +517,85 @@ fn read_password(prompt: &str) -> Result<String> {
     }
     read?;
     Ok(line.trim_end_matches(['\r', '\n']).to_string())
+}
+
+/// A share as a whole percent; "—" when there is none.
+fn percent(value: &serde_json::Value) -> String {
+    value.as_f64().map_or("—".into(), |v| format!("{:.0}%", v * 100.0))
+}
+
+async fn model_eval(
+    settings: config::Settings,
+    models: &str,
+    kind: &str,
+    limit: usize,
+    per_kind: usize,
+    resume: bool,
+    timeout: f64,
+) -> Result<()> {
+    use jarvis::evals::{self, Evaluator, KINDS};
+    let kinds: Vec<&str> = if KINDS.contains(&kind) { vec![kind] } else { KINDS.to_vec() };
+    let mut tasks = evals::load_tasks(&kinds).map_err(|e| anyhow::anyhow!(e))?;
+    if per_kind > 0 {
+        tasks = evals::sample(&tasks, per_kind);
+    }
+    if limit > 0 {
+        tasks.truncate(limit);
+    }
+    let refs: Vec<String> = models.split(',').map(str::trim).filter(|m| !m.is_empty()).map(String::from).collect();
+    let folder = settings.app.data_path().join("evals");
+    let runtime = Runtime::new(settings.clone()).await?;
+    let evaluator = Evaluator { settings, catalog: runtime.catalog.clone(), registry: runtime.tools.clone() };
+    let done = if resume { evals::load_results(&folder.join("latest.json")) } else { vec![] };
+    if !done.is_empty() {
+        println!("resuming: {} results kept from the last run", done.len());
+    }
+    println!("{} tasks × {} models — one at a time…", tasks.len(), refs.len());
+    let progress = |r: &evals::Outcome| {
+        let line = format!("{} {} {} {:.1}s {}", if r.ok { "✓" } else { "✗" }, r.model, r.task, r.seconds, r.detail);
+        println!("{}", line.chars().take(160).collect::<String>());
+    };
+    let timeout = std::time::Duration::from_secs_f64(timeout.max(1.0));
+    let results = evaluator.run(&refs, &tasks, done, Some(&folder), timeout, progress).await;
+    println!("\nModel check-up");
+    println!("{:<44} {:>8} {:>6} {:>9} {:>7} {:>7} {:>10}", "model", "success", "tool", "contains", "arabic", "avg s", "cost $");
+    for row in evals::table(&results) {
+        let cost = row["cost"].as_f64().map_or("unknown".into(), |c| format!("{c:.4}"));
+        println!("{:<44} {:>8} {:>6} {:>9} {:>7} {:>7.1} {cost:>10}", text(&row["model"]), percent(&row["success"]),
+            percent(&row["tool"]), percent(&row["contains"]), percent(&row["arabic"]), row["seconds"].as_f64().unwrap_or(0.0));
+    }
+    for r in results.iter().filter(|r| !r.ok) {
+        println!("✗ {} {}: {}", r.model, r.task, r.detail);
+    }
+    println!("saved {}", evals::save(&folder, &results, "")?.display());
+    runtime.close().await;
+    Ok(())
+}
+
+async fn index_eval(settings: &config::Settings, folders: &[String], questions: &std::path::Path, models: &str) -> Result<()> {
+    use jarvis::evals::index::{compare, load_questions, GOAL, WORDS};
+    let asked = load_questions(questions).map_err(|e| anyhow::anyhow!(e))?;
+    let base = jarvis::knowledge::ollama_base(settings);
+    let wanted: Vec<String> = models.split(',').map(str::trim).filter(|m| !m.is_empty()).map(String::from).collect();
+    println!("{} questions · {} folders · building one index per model (this takes a while)…", asked.len(), folders.len());
+    let embedder = |model: &str| jarvis::knowledge::ollama_embedder(model, &base);
+    let scores = compare(folders, &asked, &wanted, embedder).await.map_err(|e| anyhow::anyhow!(e))?;
+    println!("\nFound in the first 5 (goal {:.0}%)", GOAL * 100.0);
+    println!("{:<28} {:>9} {:>6} {:>11}  note", "model", "found", "rate", "s/question");
+    for score in &scores {
+        let note = if !score.error.is_empty() { score.error.clone() } else if score.rate() >= GOAL { "✓".into() } else { String::new() };
+        println!("{:<28} {:>9} {:>5.0}% {:>11.2}  {note}", score.model, format!("{}/{}", score.found, score.total),
+            score.rate() * 100.0, score.seconds);
+    }
+    let out = settings.app.data_path().join("evals").join(format!("index-{}.json", chrono::Local::now().format("%Y%m%d-%H%M")));
+    std::fs::create_dir_all(out.parent().unwrap_or(std::path::Path::new(".")))?;
+    let saved: Vec<serde_json::Value> = scores.iter().map(|s| s.as_json()).collect();
+    std::fs::write(&out, serde_json::to_string_pretty(&saved)?)?;
+    if let Some(best) = scores.iter().find(|s| s.error.is_empty() && s.model != WORDS) {
+        println!("best: {} — set [knowledge] embedding_model = \"{}\" and run `jarvis index rebuild`", best.model, best.model);
+    }
+    println!("saved {}", out.display());
+    Ok(())
 }
 
 fn number(value: &serde_json::Value) -> i64 {

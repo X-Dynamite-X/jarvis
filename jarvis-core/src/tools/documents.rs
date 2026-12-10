@@ -86,7 +86,7 @@ async fn read_pdf(path: &Path) -> Result<Vec<(String, String)>, String> {
     Ok(pages.iter().enumerate().map(|(n, page)| (format!("صفحة {}", n + 1), page.to_string())).collect())
 }
 
-fn read_local(path: &Path, extension: &str) -> Result<Vec<(String, String)>, String> {
+pub(crate) fn read_local(path: &Path, extension: &str) -> Result<Vec<(String, String)>, String> {
     match extension {
         "docx" => word(&mut Package::open(path)?),
         "xlsx" | "xlsm" => workbook(&mut Package::open(path)?),

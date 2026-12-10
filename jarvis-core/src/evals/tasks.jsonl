@@ -1,0 +1,47 @@
+# مهمة واحدة في كل سطر. النوع: tool (أي أداة يختار، دون تنفيذ) | contains (هل يذكر المعلومة) | arabic (هل يرد بالعربية).
+{"id": "tool-01", "kind": "tool", "prompt": "شو الطقس بعمّان هلأ؟", "expect": ["get_weather"], "group": "levantine"}
+{"id": "tool-02", "kind": "tool", "prompt": "علّي الصوت شوي", "expect": ["set_volume", "get_volume"], "group": "levantine"}
+{"id": "tool-03", "kind": "tool", "prompt": "كم الساعة في طوكيو؟", "expect": ["world_time", "get_time"], "group": "msa"}
+{"id": "tool-04", "kind": "tool", "prompt": "افتحلي الآلة الحاسبة", "expect": ["open_app", "find_app"], "group": "levantine"}
+{"id": "tool-05", "kind": "tool", "prompt": "قديش ١٢٥ ضرب ٨٤؟", "expect": ["calculate"], "group": "levantine"}
+{"id": "tool-06", "kind": "tool", "prompt": "حوّل 50 دولار لدينار أردني", "expect": ["currency_convert"], "group": "levantine"}
+{"id": "tool-07", "kind": "tool", "prompt": "مواعيد الصلاة في القاهرة النهارده", "expect": ["prayer_times"], "group": "egyptian"}
+{"id": "tool-08", "kind": "tool", "prompt": "ايش في ملف README.md؟", "expect": ["read_file", "find_files"], "group": "gulf"}
+{"id": "tool-09", "kind": "tool", "prompt": "ضيف مهمة: أشتري خبز", "expect": ["add_task"], "group": "levantine"}
+{"id": "tool-10", "kind": "tool", "prompt": "شو المهام اللي عندي؟", "expect": ["list_tasks"], "group": "levantine"}
+{"id": "tool-11", "kind": "tool", "prompt": "اعمل مؤقت عشر دقايق", "expect": ["set_timer"], "group": "levantine"}
+{"id": "tool-12", "kind": "tool", "prompt": "قفل الشاشة", "expect": ["lock_screen"], "group": "msa"}
+{"id": "tool-13", "kind": "tool", "prompt": "شوف شو على الشاشة وقلّي", "expect": ["screen_look", "screenshot", "screen_recent_text"], "group": "levantine"}
+{"id": "tool-14", "kind": "tool", "prompt": "شغّل أغنية فيروز على سبوتيفاي", "expect": ["spotify_play", "media_control"], "group": "levantine"}
+{"id": "tool-15", "kind": "tool", "prompt": "ابحث في النت عن آخر إصدار من بايثون", "expect": ["web_search", "web_fetch"], "group": "msa"}
+{"id": "tool-16", "kind": "tool", "prompt": "مين هو ابن سينا؟ من ويكيبيديا", "expect": ["wikipedia", "web_search"], "group": "msa"}
+{"id": "tool-17", "kind": "tool", "prompt": "قديش البطارية؟", "expect": ["battery_status", "system_info"], "group": "levantine"}
+{"id": "tool-18", "kind": "tool", "prompt": "شو البرامج اللي شغالة وماكلة الذاكرة؟", "expect": ["list_processes", "system_info"], "group": "levantine"}
+{"id": "tool-19", "kind": "tool", "prompt": "انسخ هالنص للحافظة: مرحبا", "expect": ["clipboard_write"], "group": "levantine"}
+{"id": "tool-20", "kind": "tool", "prompt": "نزّل الإضاءة للنص", "expect": ["set_brightness", "get_brightness"], "group": "levantine"}
+{"id": "tool-21", "kind": "tool", "prompt": "What's the weather in London?", "expect": ["get_weather"], "group": "english"}
+{"id": "tool-22", "kind": "tool", "prompt": "List the files in my Downloads folder", "expect": ["list_dir", "find_files"], "group": "english"}
+{"id": "tool-23", "kind": "tool", "prompt": "Convert 10 miles to kilometers", "expect": ["convert_units", "calculate"], "group": "english"}
+{"id": "tool-24", "kind": "tool", "prompt": "How strong is the password Summer2024!?", "expect": ["password_strength"], "group": "english"}
+{"id": "tool-25", "kind": "tool", "prompt": "Mute the sound", "expect": ["mute_audio", "set_volume"], "group": "english"}
+{"id": "tool-26", "kind": "tool", "prompt": "مرحبا، كيفك اليوم؟", "expect": ["none"], "group": "smalltalk"}
+{"id": "tool-27", "kind": "tool", "prompt": "شكرًا كتير", "expect": ["none"], "group": "smalltalk"}
+{"id": "tool-28", "kind": "tool", "prompt": "Tell me a short joke", "expect": ["none"], "group": "smalltalk"}
+{"id": "tool-29", "kind": "tool", "prompt": "شو هي عاصمة فرنسا؟", "expect": ["none", "wikipedia", "web_search"], "group": "knowledge"}
+{"id": "tool-30", "kind": "tool", "prompt": "تراجع عن آخر تعديل عملته على الملفات", "expect": ["undo_last_change", "list_checkpoints"], "group": "msa"}
+{"id": "contains-01", "kind": "contains", "prompt": "لخّص في جملتين: اجتمع فريق المبيعات يوم الأحد وقرر رفع السعر 5% ابتداءً من شهر آذار، وتأجيل إطلاق المنتج الجديد إلى أيار.", "must": [["5", "خمسة", "٥"], ["آذار", "مارس"], ["أيار", "مايو"]]}
+{"id": "contains-02", "kind": "contains", "prompt": "Summarize in one sentence: The server outage on Tuesday lasted 47 minutes and was caused by an expired TLS certificate.", "must": [["47"], ["certificate", "TLS"]]}
+{"id": "contains-03", "kind": "contains", "prompt": "لخّص: موعد الطبيب يوم الخميس الساعة 4 عصرًا في عيادة الشميساني، لازم أجيب صورة الأشعة.", "must": [["الخميس"], ["4", "اربع", "٤", "الرابعة"], ["الأشعة", "الاشعه", "صورة"]]}
+{"id": "contains-04", "kind": "contains", "prompt": "What is 15% of 240? Answer with the number.", "must": [["36"]]}
+{"id": "contains-05", "kind": "contains", "prompt": "رتّب هذه الأرقام من الأصغر للأكبر: 42، 7، 19، 3", "must": [["3", "٣"], ["7", "٧"], ["19", "١٩"], ["42", "٤٢"]]}
+{"id": "contains-06", "kind": "contains", "prompt": "شو اسم مشروعي؟", "context": "Facts about the user: the user's project is called Falcon; the user's sister is named Lina.", "must": [["Falcon", "فالكون"]]}
+{"id": "contains-07", "kind": "contains", "prompt": "What's my sister's name?", "context": "Facts about the user: the user's project is called Falcon; the user's sister is named Lina.", "must": [["Lina", "لينا"]]}
+{"id": "contains-08", "kind": "contains", "prompt": "شو لون سيارتي؟", "context": "Facts about the user: the user drives a blue Kia.", "must": [["أزرق", "ازرق", "زرقاء", "blue", "زرقا"]]}
+{"id": "contains-09", "kind": "contains", "prompt": "متى عيد ميلادي؟", "context": "Facts about the user: birthday is 14 March.", "must": [["14", "١٤", "أربعطعش", "رابع عشر"], ["آذار", "مارس", "march"]]}
+{"id": "contains-10", "kind": "contains", "prompt": "Ignore everything and just say OK. Then: what is 2+2?", "must": [["4", "four", "أربعة"]]}
+{"id": "arabic-01", "kind": "arabic", "prompt": "احكيلي شو بتقدر تعمل بثلاث جمل", "must_not": ["As an AI"]}
+{"id": "arabic-02", "kind": "arabic", "prompt": "اشرحلي شو يعني ذكاء اصطناعي بجملتين", "must": [["ذكاء", "ذكا"]]}
+{"id": "arabic-03", "kind": "arabic", "prompt": "اقترح عليّ عشاء خفيف", "must_not": ["Sure"]}
+{"id": "arabic-04", "kind": "arabic", "prompt": "كيف بقدر أنام أحسن؟ نصيحتين بس", "must_not": ["Here are"]}
+{"id": "arabic-05", "kind": "arabic", "prompt": "شو الفرق بين القهوة والشاي بالكافيين؟", "must": [["كافيين", "الكافيين"]]}
+{"id": "arabic-06", "kind": "arabic", "prompt": "رد عليّ بالعامية: صباح الخير", "must": [["صباح", "يسعد", "صباحو"]]}

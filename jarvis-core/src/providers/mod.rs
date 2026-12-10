@@ -355,7 +355,10 @@ impl Catalog {
             match event? {
                 StreamEvent::Delta(delta) => done.text.push_str(&delta),
                 StreamEvent::ToolCalls(calls) => done.calls.extend(calls),
-                StreamEvent::Done(_) => break,
+                StreamEvent::Done(usage) => {
+                    done.usage = Some(usage);
+                    break;
+                }
             }
         }
         if done.calls.is_empty() && writes_calls_as_text(provider.kind()) {
@@ -418,6 +421,8 @@ pub(crate) fn parse_arguments(raw: &Value) -> Value {
 pub struct Completion {
     pub text: String,
     pub calls: Vec<ToolCall>,
+    /// The tokens the provider counted, when it said.
+    pub usage: Option<Usage>,
 }
 
 /// Tool calls that some local models write as JSON text instead of using the tool channel

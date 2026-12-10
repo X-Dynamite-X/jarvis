@@ -389,6 +389,59 @@ impl Default for KnowledgeConfig {
     }
 }
 
+/// The private Telegram bot (`crate::connectors::telegram`). The token and the owner ids
+/// live in `.env` (TELEGRAM_BOT_TOKEN, TELEGRAM_ALLOWED_USERS), never here.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TelegramConfig {
+    /// Still needs both variables in `.env`.
+    pub enabled: bool,
+    /// Empty = the dashboard's active model.
+    pub model: String,
+    /// Sent to the phone unasked: reminder, monitor, schedule, schedule_stopped, digest, research.
+    pub notify: Vec<String>,
+}
+
+impl Default for TelegramConfig {
+    fn default() -> Self {
+        let notify = ["reminder", "monitor", "schedule", "schedule_stopped", "digest"];
+        Self { enabled: true, model: String::new(), notify: notify.map(String::from).to_vec() }
+    }
+}
+
+/// Phone calls through Twring (`crate::connectors::twring`). Pair the connector with
+/// `scripts/twring_setup.sh`; its token stays in ~/.config/cord-connect, never here.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TwringConfig {
+    pub enabled: bool,
+    /// Empty = the dashboard's active model.
+    pub model: String,
+    /// Empty = TWRING_CONNECTOR or ~/.local/share/jarvis/twring/twring-connect.mjs.
+    pub connector: String,
+    /// The connector agent id that rings; empty = the one running twring_turn.py.
+    pub agent: String,
+    /// Jarvis rings you for these on its own: reminder, monitor, schedule, schedule_stopped,
+    /// digest, research, confirm (an approval waiting on you). [] = only when you ask.
+    pub ring: Vec<String>,
+    /// …and writes these in your Twring chat without ringing.
+    pub message: Vec<String>,
+}
+
+impl Default for TwringConfig {
+    fn default() -> Self {
+        let words = |list: &[&str]| list.iter().map(|w| w.to_string()).collect();
+        Self {
+            enabled: true,
+            model: String::new(),
+            connector: String::new(),
+            agent: String::new(),
+            ring: words(&["reminder", "monitor", "schedule_stopped", "confirm"]),
+            message: words(&["schedule", "digest", "research"]),
+        }
+    }
+}
+
 /// Spending caps for cloud models (`crate::budget`). 0 = no cap.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -513,6 +566,8 @@ pub struct Settings {
     pub mcp: McpConfig,
     pub knowledge: KnowledgeConfig,
     pub budget: BudgetConfig,
+    pub telegram: TelegramConfig,
+    pub twring: TwringConfig,
     pub system_prompt: String,
     pub security_prompt: String,
     #[serde(skip)]
@@ -543,6 +598,8 @@ impl Default for Settings {
             mcp: McpConfig::default(),
             knowledge: KnowledgeConfig::default(),
             budget: BudgetConfig::default(),
+            telegram: TelegramConfig::default(),
+            twring: TwringConfig::default(),
             system_prompt: FALLBACK_PROMPT.into(),
             security_prompt: String::new(),
             config_path: None,

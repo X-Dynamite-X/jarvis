@@ -428,15 +428,15 @@ pub fn capture_plan(
     }
 }
 
-struct TempPng(PathBuf);
+pub struct TempPng(PathBuf);
 
 impl TempPng {
-    fn new(prefix: &str) -> Self {
+    pub fn new(prefix: &str) -> Self {
         let name = format!("{prefix}-{}.png", uuid::Uuid::new_v4().simple());
         Self(std::env::temp_dir().join(name))
     }
 
-    fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -952,6 +952,7 @@ pub fn register(
         .tags(&["screen", "vision"]),
     );
 
+    let (catalog_for_region, model_for_region) = (catalog.clone(), current_model.clone());
     registry.add(
         Tool::new(
             "screen_point",
@@ -989,6 +990,186 @@ pub fn register(
         .with_summary(|_| "فحص ما يشير إليه المؤشر".into())
         .tags(&["screen", "vision"]),
     );
+
+    let cat = catalog_for_region;
+    let model_fn = model_for_region;
+    registry.add(
+        Tool::new(
+            "screen_region",
+            "Ask the user to drag a rectangle on the screen, then look only at it.",
+            schema(json!({"question": {"type": "string", "description": "What to find out"}}), &[]),
+            Risk::Read,
+            move |args| {
+                let cat = cat.clone();
+                let model_fn = model_fn.clone();
+                async move {
+                    let picture = select_region().await?;
+                    let bytes = std::fs::read(picture.path()).map_err(|e| e.to_string())?;
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                    vision_describe(&cat, || (model_fn)(), &b64, &arg_str(&args, "question"), "").await
+                }
+            },
+        )
+        .private()
+        .untrusted()
+        .with_summary(|_| "النظر إلى منطقة تحددها أنت".into())
+        .tags(&["screen", "vision"]),
+    );
+    registry.add(
+        Tool::new(
+            "screen_recent_text",
+            "Read the text on the screen locally with OCR (Arabic and English).",
+            schema(json!({}), &[]),
+            Risk::Read,
+            |_| async {
+                let picture = TempPng::new("jarvis-ocr-screen");
+                capture_to_file(picture.path(), &CaptureTarget::Full).await?;
+                let text: String = ocr(picture.path()).await?.chars().take(12_000).collect();
+                Ok(if text.is_empty() { "no readable text on the screen".into() } else { text })
+            },
+        )
+        .private()
+        .untrusted()
+        .with_summary(|_| "قراءة نص الشاشة على جهازك".into())
+        .tags(&["screen"]),
+    );
+}
+
+
+// -- reading text on the screen ------------------------------------------------------------
+const OCR_LANGS: &[&str] = &["ara", "eng"];
+const OCR_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Let the user drag a rectangle; a picture of only that part of the screen.
+pub async fn select_region() -> Result<TempPng, String> {
+    let picture = TempPng::new("jarvis-region");
+    if which("slop").is_some() {
+        let argv: Vec<String> = ["slop", "-f", "%x %y %w %h"].map(String::from).to_vec();
+        let out = run(&argv, Duration::from_secs(60), None, None, None).await;
+        let numbers: Vec<i64> = out.stdout.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+        let [x, y, w, h] = numbers[..] else {
+            return Err(if out.stderr.trim().is_empty() { "selection cancelled".into() } else { out.stderr.trim().to_string() });
+        };
+        if out.code != 0 {
+            return Err("selection cancelled".into());
+        }
+        let rect = clamp_crop(x, y, w, h, display_geometry().await)?;
+        capture_to_file(picture.path(), &CaptureTarget::Crop(rect)).await?;
+        return Ok(picture);
+    }
+    if which("import").is_none() {
+        return Err("install slop (or ImageMagick) to select a region".into());
+    }
+    let argv = vec!["import".into(), "-silent".into(), picture.path().to_string_lossy().into_owned()];
+    let out = run(&argv, Duration::from_secs(60), None, None, None).await;
+    if !picture.path().metadata().is_ok_and(|m| m.len() > 0) {
+        let detail = [out.stderr.trim(), out.stdout.trim()].into_iter().find(|d| !d.is_empty()).unwrap_or("selection cancelled");
+        return Err(detail.to_string());
+    }
+    Ok(picture)
+}
+
+async fn ocr_langs() -> String {
+    let argv: Vec<String> = ["tesseract", "--list-langs"].map(String::from).to_vec();
+    let listed = run(&argv, Duration::from_secs(10), None, None, None).await.stdout;
+    let have: Vec<&str> = listed.split_whitespace().collect();
+    let langs: Vec<&str> = OCR_LANGS.iter().copied().filter(|l| have.contains(l)).collect();
+    if langs.is_empty() { "eng".into() } else { langs.join("+") }
+}
+
+/// Grey and twice the size: small interface text reads much better so.
+fn enlarged(png: &Path) -> Result<TempPng, String> {
+    let picture = image::open(png).map_err(|e| e.to_string())?.to_luma8();
+    let (w, h) = (picture.width() * 2, picture.height() * 2);
+    let big = image::imageops::resize(&picture, w, h, image::imageops::FilterType::CatmullRom);
+    let out = TempPng::new("jarvis-ocr");
+    big.save(out.path()).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+async fn tesseract(png: &Path, tsv: bool) -> Result<String, String> {
+    if which("tesseract").is_none() {
+        return Err("tesseract is not installed: sudo apt install tesseract-ocr tesseract-ocr-ara".into());
+    }
+    let langs = ocr_langs().await;
+    let source = png.to_path_buf();
+    let big = tokio::task::spawn_blocking(move || enlarged(&source)).await.map_err(|e| e.to_string())??;
+    let mut argv = vec!["tesseract".into(), big.path().to_string_lossy().into_owned(), "-".into(), "-l".into(), langs];
+    if tsv {
+        argv.push("tsv".into());
+    }
+    let out = run(&argv, OCR_TIMEOUT, None, None, None).await;
+    if out.code != 0 {
+        return Err(if out.stderr.trim().is_empty() { "tesseract failed".into() } else { out.stderr.trim().to_string() });
+    }
+    Ok(out.stdout)
+}
+
+/// The text of a picture, read on this machine with tesseract (Arabic + English).
+pub async fn ocr(png: &Path) -> Result<String, String> {
+    let text = tesseract(png, false).await?;
+    Ok(text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n"))
+}
+
+fn squashed(text: &str) -> String {
+    text.to_lowercase().chars().filter(|c| c.is_alphanumeric() || *c == '_').collect()
+}
+
+/// Where `wanted` is in tesseract's TSV of a picture read at twice its size.
+pub fn find_in_tsv(tsv: &str, wanted: &str) -> Option<(i64, i64)> {
+    let target = squashed(wanted);
+    if target.is_empty() {
+        return None;
+    }
+    struct Word { line: [i64; 4], text: String, left: i64, top: i64, width: i64, height: i64 }
+    let words: Vec<Word> = tsv
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let cells: Vec<&str> = line.split('\t').collect();
+            if cells.len() != 12 || cells[11].trim().is_empty() || matches!(cells[10], "-1" | "") {
+                return None;
+            }
+            let n = |i: usize| cells[i].trim().parse::<i64>().ok();
+            Some(Word {
+                line: [n(1)?, n(2)?, n(3)?, n(4)?], // page, block, paragraph, line
+                text: squashed(cells[11]),
+                left: n(6)? / 2,
+                top: n(7)? / 2,
+                width: n(8)? / 2,
+                height: n(9)? / 2,
+            })
+        })
+        .collect();
+    let target_len = target.chars().count();
+    // One word, or a run of words on the same line, that spells the target.
+    for (start, first) in words.iter().enumerate() {
+        let (mut text, mut boxes): (String, Vec<&Word>) = (String::new(), vec![]);
+        for word in &words[start..] {
+            if word.line != first.line || text.chars().count() >= target_len {
+                break;
+            }
+            text.push_str(&word.text);
+            boxes.push(word);
+            if text == target || (target_len >= 4 && text.contains(&target) && boxes.len() == 1) {
+                let x0 = boxes.iter().map(|b| b.left).min()?;
+                let y0 = boxes.iter().map(|b| b.top).min()?;
+                let x1 = boxes.iter().map(|b| b.left + b.width).max()?;
+                let y1 = boxes.iter().map(|b| b.top + b.height).max()?;
+                return Some(((x0 + x1) / 2, (y0 + y1) / 2));
+            }
+        }
+    }
+    None
+}
+
+/// The centre of the words `wanted` on a picture, found by OCR. Vision models name the
+/// right button but often miss it by a few dozen pixels; the text itself does not.
+pub async fn locate_text(png: &Path, wanted: &str) -> Option<(i64, i64)> {
+    if squashed(wanted).is_empty() {
+        return None;
+    }
+    find_in_tsv(&tesseract(png, true).await.ok()?, wanted)
 }
 
 #[cfg(test)]
@@ -1163,5 +1344,15 @@ mod tests {
             .unwrap_err();
         assert!(err.contains("OpenRouter") && err.contains("Gemini"));
         assert!(err.contains("تعذر تحليل صورة الشاشة"));
+    }
+
+    #[test]
+    fn finds_words_in_ocr_tsv() {
+        let row = |line: i64, left: i64, text: &str| format!("5\t1\t1\t1\t{line}\t1\t{left}\t100\t40\t20\t90\t{text}");
+        let tsv = ["header".to_string(), row(1, 100, "Save"), row(1, 200, "As…"), row(2, 100, "Cancel")].join("\n");
+        assert_eq!(find_in_tsv(&tsv, "save as"), Some((85, 55)));
+        assert_eq!(find_in_tsv(&tsv, "cancel"), Some((60, 55)));
+        assert_eq!(find_in_tsv(&tsv, "Save Cancel"), None); // not on one line
+        assert_eq!(find_in_tsv(&tsv, "..."), None);
     }
 }
