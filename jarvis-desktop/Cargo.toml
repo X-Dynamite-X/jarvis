@@ -17,5 +17,7 @@ anyhow.workspace = true
 jarvis-core.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["tray-icon"] }
+# The same GTK as Tauri's: the overlay windows are marked as docks (see overlay.rs).
+gtk = "0.19"
 tokio.workspace = true
 tracing.workspace = true

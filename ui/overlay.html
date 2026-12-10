@@ -1,0 +1,203 @@
+<!doctype html>
+<!-- Point and ask: drawn over one monitor by `jarvis-desktop --overlay` (transparent and
+     click-through). It follows the `point` events of the running Jarvis: the cursor's
+     trail while the talk key is held, the numbered areas the user circled, and a small
+     pill on the monitor being talked about. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+const query = new URLSearchParams(location.search);
+// This window's monitor, in desktop pixels; events use desktop pixels too.
+const origin = { x: +query.get("x") || 0, y: +query.get("y") || 0 };
+const scale = +query.get("scale") || 1;
+const TRAIL_MS = 360;          // how long a stretch of trail stays visible
+const FADE_MS = { end: 450, cancel: 160 };
+const CYAN = "34, 211, 238";
+const BLUE = "56, 189, 248";
+
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+let trail = [], shots = [];
+let session = null;            // {monitor, since}
+let fading = null;             // {since, ms}
+let flash = null;              // {since, color}
+let frame = 0;
+
+function resize() {
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(innerWidth * ratio);
+  canvas.height = Math.round(innerHeight * ratio);
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+}
+addEventListener("resize", resize);
+resize();
+
+// Desktop pixels to this page's pixels.
+const local = (x, y) => [(x - origin.x) / scale, (y - origin.y) / scale];
+const onThisMonitor = (m) => m && m.x === origin.x && m.y === origin.y;
+
+function wake() {
+  if (!frame) frame = requestAnimationFrame(draw);
+}
+
+function onPoint(ev) {
+  const now = performance.now();
+  switch (ev.phase) {
+    case "start":
+      trail = []; shots = []; fading = null; flash = null;
+      session = { monitor: ev.monitor, since: now };
+      break;
+    case "trail":
+      if (session) trail.push({ x: ev.x, y: ev.y, t: now });
+      break;
+    case "clear":
+      trail = [];
+      break;
+    case "shot":
+      if (session && ev.ok) shots.push({ n: ev.n, area: ev.area, since: now });
+      break;
+    case "limit":
+    case "blocked":
+      flash = { since: now, color: "248, 113, 113" };
+      if (!session) session = { monitor: null, since: now, brief: true };
+      break;
+    case "end":
+    case "cancel":
+      if (session) fading = { since: now, ms: FADE_MS[ev.phase] };
+      break;
+  }
+  wake();
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+// The cursor's recent path as a smooth curve: each point is a control point and the
+// midpoint between two points an anchor, so sparse samples do not look faceted.
+function drawTrail(now) {
+  trail = trail.filter((p) => now - p.t < TRAIL_MS);
+  if (trail.length < 2) return;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (let i = 1; i < trail.length; i++) {
+    const a = trail[i - 1], b = trail[i];
+    const life = 1 - (now - b.t) / TRAIL_MS;
+    const [ax, ay] = local(a.x, a.y), [bx, by] = local(b.x, b.y);
+    const prev = trail[i - 2];
+    const [sx, sy] = prev ? local((prev.x + a.x) / 2, (prev.y + a.y) / 2) : [ax, ay];
+    ctx.strokeStyle = `rgba(${CYAN}, ${0.85 * life})`;
+    ctx.lineWidth = 2 + 4 * life;
+    ctx.shadowColor = `rgba(${CYAN}, ${0.7 * life})`;
+    ctx.shadowBlur = 12 * life;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.quadraticCurveTo(ax, ay, (ax + bx) / 2, (ay + by) / 2);
+    ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+}
+
+function drawShot(shot, now) {
+  const [x, y] = local(shot.area.x, shot.area.y);
+  const w = shot.area.width / scale, h = shot.area.height / scale;
+  const pop = Math.min(1, (now - shot.since) / 180);
+  ctx.save();
+  ctx.globalAlpha *= pop;
+  roundRect(x, y, w, h, 10);
+  ctx.fillStyle = `rgba(${BLUE}, 0.08)`;
+  ctx.fill();
+  ctx.strokeStyle = `rgba(${BLUE}, 0.95)`;
+  ctx.lineWidth = 2.5;
+  ctx.shadowColor = `rgba(${BLUE}, 0.6)`;
+  ctx.shadowBlur = 10;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  const r = 13 * (0.6 + 0.4 * pop);
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = `rgb(${BLUE})`;
+  ctx.fill();
+  ctx.fillStyle = "#04121f";
+  ctx.font = "bold 14px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(String(shot.n), x, y + 0.5);
+  ctx.restore();
+}
+
+// A small pill at the bottom of the monitor being talked about: Jarvis is listening.
+function drawPill(now) {
+  const m = session.monitor;
+  if (!session.brief && !onThisMonitor(m)) return;
+  const width = innerWidth, w = 84, h = 34;
+  const x = (width - w) / 2, y = innerHeight - h - 28;
+  const flashing = flash && now - flash.since < 600;
+  const tone = flashing ? flash.color : CYAN;
+  roundRect(x, y, w, h, h / 2);
+  ctx.fillStyle = "rgba(6, 18, 35, 0.88)";
+  ctx.fill();
+  ctx.strokeStyle = `rgba(${tone}, 0.7)`;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  // Five bars that move like a voice level.
+  for (let i = 0; i < 5; i++) {
+    const level = 0.35 + 0.65 * Math.abs(Math.sin(now / 170 + i * 1.3));
+    const bh = 6 + 12 * level, bx = x + 22 + i * 10;
+    ctx.fillStyle = `rgba(${tone}, 0.95)`;
+    roundRect(bx, y + (h - bh) / 2, 4, bh, 2);
+    ctx.fill();
+  }
+  if (session.brief && !flashing) session = null;
+}
+
+function draw() {
+  frame = 0;
+  const now = performance.now();
+  ctx.clearRect(0, 0, innerWidth, innerHeight);
+  if (!session) return;
+  let alpha = 1;
+  if (fading) {
+    alpha = 1 - (now - fading.since) / fading.ms;
+    if (alpha <= 0) {
+      session = null; fading = null; trail = []; shots = [];
+      return;
+    }
+  }
+  ctx.globalAlpha = Math.max(0, alpha);
+  shots.forEach((shot) => drawShot(shot, now));
+  drawTrail(now);
+  drawPill(now);
+  ctx.globalAlpha = 1;
+  if (session) wake();
+}
+
+function connect() {
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  const socket = new WebSocket(`${scheme}://${location.host}/ws?token=${encodeURIComponent(query.get("token") || "")}`);
+  socket.onmessage = (message) => {
+    let ev;
+    try { ev = JSON.parse(message.data); } catch { return; }
+    if (ev.type === "point") onPoint(ev);
+  };
+  socket.onclose = () => setTimeout(connect, 2000);
+}
+connect();
+</script>
+</body>
+</html>

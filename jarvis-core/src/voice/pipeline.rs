@@ -406,6 +406,50 @@ impl VoicePipeline {
         }
     }
 
+    // -- held-key turns (point and ask) ------------------------------------------------
+    /// A microphone of its own, on the input the voice loop uses, for a turn recorded while
+    /// a key is held.
+    pub fn open_mic(&self) -> std::io::Result<Mic> {
+        Mic::start(&self.input_device)
+    }
+
+    /// Load the speech-to-text model ahead of the first turn (it takes a while once).
+    pub async fn warm_up(&self) -> anyhow::Result<()> {
+        let problem = self.stt.problem();
+        if !problem.is_empty() {
+            anyhow::bail!(problem);
+        }
+        let stt = self.stt.clone();
+        tokio::task::spawn_blocking(move || stt.warm_up()).await?
+    }
+
+    /// The words in `audio`, and the language they were spoken in.
+    pub async fn transcribe(&self, audio: Vec<i16>) -> anyhow::Result<(String, Option<String>)> {
+        let language = self.speech_language();
+        let hint = self.stt_hint(language.as_deref());
+        self.stt.transcribe(audio, language, hint).await
+    }
+
+    /// Answer aloud a question that comes with images (what the user showed on the screen).
+    /// Nothing listens for barge-in here: the key is held again to ask the next question.
+    pub async fn answer_with_images(self: &Arc<Self>, text: &str, spoken: Option<&str>, images: Vec<String>) {
+        let language = self.reply_language(spoken);
+        let (tx, rx) = mpsc::unbounded_channel::<String>();
+        let speaker = {
+            let me = self.clone();
+            tokio::spawn(async move { me.speak_stream(rx, &language).await })
+        };
+        let send = move |delta: &str| {
+            let _ = tx.send(delta.to_string());
+        };
+        self.interrupted.store(false, Ordering::Relaxed);
+        if let Err(e) = self.assistant.ask_with_images(text, images, Some(&send), true).await {
+            tracing::warn!("point reply failed: {}", e.message);
+        }
+        drop(send);
+        let _ = speaker.await;
+    }
+
     /// Answer `text` aloud: the reply streams into sentences that are spoken in order.
     /// True when the user talked over it (the reply stopped; their words are in
     /// `barge_preroll`).

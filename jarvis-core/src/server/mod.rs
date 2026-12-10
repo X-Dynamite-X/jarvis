@@ -270,6 +270,7 @@ pub async fn serve(
         tracing::warn!("writing {SERVER_FILE}: {e}");
     }
     runtime.start_services();
+    crate::point::start(runtime.clone());
     let devices = Arc::new(crate::devices::DeviceKeys::new(&runtime.settings.app.data_path()));
     let state = AppState { runtime, token: token.clone(), devices, allowed_hosts, local: addr.ip().is_loopback() };
     let app = router(state);
