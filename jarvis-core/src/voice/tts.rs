@@ -573,6 +573,7 @@ fn live_audio_limit(text: &str) -> Duration {
     Duration::from_secs_f64((20.0 + 0.2 * text.chars().count() as f64).min(600.0))
 }
 
+#[derive(Clone, Copy)]
 enum LiveAudioTarget<'a> {
     Buffer,
     Play(&'a Player),
@@ -583,9 +584,14 @@ enum LiveAudioOutcome {
     Played(PlayedClip),
 }
 
+/// The Gemini Live server and the API key it takes.
+struct LiveServer<'a> {
+    host: &'a str,
+    key: &'a str,
+}
+
 async fn gemini_live_once_inner(
-    host: &str,
-    key: &str,
+    server: &LiveServer<'_>,
     model: &str,
     speech: &Speech,
     language: &str,
@@ -593,6 +599,7 @@ async fn gemini_live_once_inner(
     voice_name: &str,
     target: LiveAudioTarget<'_>,
 ) -> Result<LiveAudioOutcome, TtsError> {
+    let LiveServer { host, key } = *server;
     let url = format!(
         "wss://{host}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={key}"
     );
@@ -791,12 +798,9 @@ async fn gemini_live_tts_with_target(
     let candidates = gemini_live_candidates(settings);
     let voice_name = gemini_voice_for(&speech.voice.id, &speech.voice.gender);
     let mut errors: Vec<String> = vec![];
+    let server = LiveServer { host: &host, key: &key };
     for model in candidates {
-        let model_target = match target {
-            LiveAudioTarget::Buffer => LiveAudioTarget::Buffer,
-            LiveAudioTarget::Play(player) => LiveAudioTarget::Play(player),
-        };
-        match gemini_live_once_inner(&host, &key, &model, speech, language, &clean, voice_name, model_target).await {
+        match gemini_live_once_inner(&server, &model, speech, language, &clean, voice_name, target).await {
             Ok(outcome) => return Ok(outcome),
             Err(e @ (TtsError::Unavailable(_) | TtsError::Playback(_))) => return Err(e),
             Err(TtsError::Failed(reason)) => errors.push(format!("{model}: {reason}")),
