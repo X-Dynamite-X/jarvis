@@ -35,8 +35,22 @@ one listens; `scripts/twring_turn.py` reads it.
 
 Other commands: `jarvis memory` (list, search, add, forget, clear), `jarvis device`
 (a key for your phone or tablet, removable one by one), `jarvis hermes` (status, models,
-on/off, skills, update, rollback), `jarvis backup`, `jarvis usage`, `jarvis audit`,
-`jarvis eval`, `jarvis index`, `jarvis mcp`.
+on/off, skills, update, rollback), `jarvis models`, `jarvis config` (`--prompt`),
+`jarvis council "task"`, `jarvis popup` (`--install-hotkey` on XFCE), `jarvis backup`,
+`jarvis usage`, `jarvis audit`, `jarvis eval`, `jarvis index`, `jarvis mcp`.
+
+## Debian package
+
+```bash
+scripts/build_deb.sh            # release build, then target/debian/jarvis-rs_<version>_<arch>.deb
+sudo apt install ./target/debian/jarvis-rs_0.1.0_amd64.deb
+systemctl --user enable --now jarvis-rs.service   # optional: keep it running
+```
+
+The package holds both programs, a menu entry, the default config in
+`/usr/share/jarvis-rs/config` (used when no other `jarvis.toml` is found; copy it to
+`~/.config/jarvis-rs/` to change it), the Twring scripts, and a `systemd --user` unit that
+nobody has enabled yet.
 
 Settings live in `config/jarvis.toml` (the same layout as the Python version's) and it also
 reads `config/prompts/`. Keys come from `.env`, never from the file.
@@ -87,7 +101,7 @@ permissions, the assistant loop and import.
 | 2 Voice | identity (8 dialects, 7 personas, gender agreement, Arabic numbers, Latin words in Arabic letters), wake word, whisper.cpp / Groq / ElevenLabs speech-to-text, edge / ElevenLabs / Piper voices, the voice loop, spoken confirmations, profile and voice routes | **done** (see below for what is left) |
 | 3 Life | reminders, notes and tasks, modes, calendar, Gmail inbox, morning digest, proactive offers, asking files, fact checks, the quick-ask popup, desktop routes | **done** (the quick ask's agent mode waits for phase 4 runs; `fact_check` from the screen waits for the phase 5 screen tools) |
 | 4 Agents | task runs, scheduler, council, agent pool, research, page monitor, coding-agent connectors and the `cli` provider, Hermes, router, learned skills, custom skills, MCP client and server, knowledge index | **done** (`jarvis index eval` comes with the phase 5 evals) |
-| 5 Rest | evals (including `jarvis index eval`), security tools, screen and AT-SPI control, office files, apps and media, embedded browser (tools), Telegram, Twring calls, audit log, backup, checkpoints, usage and budget, fallback models, memory layers and map, the Hermes memory bridge, `doctor` / `logs` / `install-service` / `device` / `memory` / `hermes` commands | **mostly done**: the `.deb` package and the small commands (`models`, `voices`, `config`, `council`, `setup`, `popup`, `ptt`, `tts-test`, `voice-enroll`, `voice-verify`) are left |
+| 5 Rest | evals (including `jarvis index eval`), security tools, screen and AT-SPI control, office files, apps and media, embedded browser (tools), Telegram, Twring calls, audit log, backup, checkpoints, usage and budget, fallback models, memory layers and map, the Hermes memory bridge, `doctor` / `logs` / `install-service` / `device` / `memory` / `hermes` commands | **done**, with the `.deb` package and the commands `models`, `config`, `council`, `popup`, `setup`, `voices`, `tts-test`, `ptt`, `voice-enroll` / `voice-verify` |
 
 A route of a later phase answers `501` with a short reason. The dashboard shows that
 reason in the section and keeps working.
@@ -98,7 +112,21 @@ reason in the section and keeps working.
 ./target/release/jarvis voice-setup     # once: Whisper large-v3-turbo (q5_0, 550 MB)
 ./target/release/jarvis say "أهلين"      # check the voice
 ./target/release/jarvis voice           # say "hey jarvis" (--no-wake: listen at once)
+./target/release/jarvis ptt             # one question, no wake word
+./target/release/jarvis setup           # your name and gender, the assistant's dialect and voice
+./target/release/jarvis voices          # every voice (--elevenlabs, --search for ElevenLabs ones)
+./target/release/jarvis tts-test --voice egyptian.f2   # hear one without saving it
 ```
+
+**Speaker voiceprint (optional).** `jarvis voice-enroll` records five sentences and keeps
+your voiceprint in `<data>/voiceprint.json` (the speaker model, about 25 MB, is downloaded
+once). With `[voice] speaker_id = true`, every spoken turn is compared with it:
+- your voice: everything works as before;
+- maybe yours: Jarvis answers, but a spoken "yes" approves nothing (the screen decides);
+- someone else's: only the time and the weather, no memory, no other tool.
+
+`jarvis voice-verify` shows how your voice scores (`--forget` deletes the voiceprint).
+A recording or a cloned voice can fool it: it is a convenience, not strong security.
 
 The dashboard's voice button, push-to-talk, "speak this reply" and the voice settings
 work the same as in the Python version.
@@ -124,13 +152,15 @@ Still to do in the voice:
 - **Speed:** a faster local speech-to-text, via CTranslate2 bindings or a smaller model.
 - **Interrupting by speaking:** the stop button works; talking over a reply does not stop
   it yet.
-- **Not ported yet:** echo cancellation, the speaker voiceprint, the "jarvis" voice
-  effect, and the ElevenLabs credits display.
+- **Not ported yet:** echo cancellation, the "jarvis" voice effect, and the ElevenLabs
+  credits display.
 
 ## Differences from Jarvis today
 
 - **Voice:** Rust-native engines only. XTTS, Audar and Kokoro are not ported (decided
-  2026-12-05).
+  2026-12-05), and with them `voice-clone` and `voice-bootstrap-audar`.
+- **`popup` and `ptt`:** they find the running Jarvis through `<data>/server.json`, so
+  there is no `--port`. `ptt` uses the running Jarvis when there is one.
 - **The shell policy:** its own bash tokenizer instead of `bashlex`, with the same rule.
   Anything it cannot prove to be a read is at least a write, and text it cannot parse
   is a danger.

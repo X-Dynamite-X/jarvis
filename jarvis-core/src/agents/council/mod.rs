@@ -199,6 +199,9 @@ pub struct CouncilRequest {
     pub workers: Option<Vec<String>>,
     pub critics: Option<Vec<String>>,
     pub judge: Option<String>,
+    /// Extra material for every member (e.g. a file given to `jarvis council --context`).
+    #[serde(default)]
+    pub context: String,
 }
 
 fn debate() -> String {
@@ -207,7 +210,8 @@ fn debate() -> String {
 
 impl CouncilRequest {
     pub fn new(text: &str) -> Self {
-        Self { text: text.into(), mode: debate(), cwd: String::new(), rounds: None, workers: None, critics: None, judge: None }
+        Self { text: text.into(), mode: debate(), cwd: String::new(), rounds: None, workers: None, critics: None, judge: None,
+            context: String::new() }
     }
 
     fn project_mode(&self) -> bool {
@@ -380,7 +384,8 @@ impl Council {
             "judge": judge.as_json(),
         }));
 
-        let mut debate = Debate { task: &request.text, context: String::new(), board: Mutex::default(), worktrees: None };
+        let given = request.context.trim().to_string();
+        let mut debate = Debate { task: &request.text, context: given.clone(), board: Mutex::default(), worktrees: None };
         let outcome = async {
             if mode == "project" && !cwd.is_empty() {
                 let mut trees = Worktrees::new(cwd, &self.settings.app.data_path())?;
@@ -389,7 +394,7 @@ impl Council {
                 let prepared = trees.prepare(&names).await;
                 debate.worktrees = Some(tokio::sync::Mutex::new(trees));
                 prepared?;
-                debate.context = project_overview(Path::new(cwd));
+                debate.context = format!("{given}\n\n{}", project_overview(Path::new(cwd))).trim().to_string();
             }
             self.debate(&debate, &workers, &critics, &judge, rounds, mode, cwd).await
         }

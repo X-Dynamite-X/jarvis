@@ -13,6 +13,7 @@ use tokio::sync::{mpsc, Mutex, Notify};
 
 use super::audio::{self, Mic, Player, BLOCK_MS};
 use super::identity::{self, Identity};
+use super::speaker::{Level, SpeakerId, SPEAKER};
 use super::stt::{EnergyVad, Transcriber};
 use super::tts::{clean_for_speech, extract_sentences, TtsEngine};
 use super::wake::WakeWord;
@@ -25,7 +26,7 @@ fn voice_f64(settings: &Settings, key: &str, default: f64) -> f64 {
     settings.raw.get("voice").and_then(|v| v.get(key)).and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64))).unwrap_or(default)
 }
 
-pub(crate) fn voice_str(settings: &Settings, key: &str) -> String {
+pub fn voice_str(settings: &Settings, key: &str) -> String {
     settings.raw.get("voice").and_then(|v| v.get(key)).and_then(|v| v.as_str()).unwrap_or("").to_string()
 }
 
@@ -65,12 +66,18 @@ pub struct VoicePipeline {
     interrupted: Arc<AtomicBool>,
     mic: Arc<Mutex<Option<Mic>>>,
     task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Whose voice it is, with `[voice] speaker_id = true`.
+    speaker_id: Option<Arc<SpeakerId>>,
+    /// The level of the turn being answered (None: not checked). Kept here as well as in
+    /// the task-local, since the voice confirmer answers from another task.
+    speaker: std::sync::Mutex<Option<Level>>,
 }
 
 impl VoicePipeline {
     pub fn new(settings: Settings, assistant: Arc<Assistant>, bus: EventBus, permissions: PermissionManager) -> Arc<Self> {
         let data = settings.app.data_path();
         let stt = Transcriber::new(&voice_str(&settings, "stt_engine"), &data, voice_f64(&settings, "stt_beam", 1.0) as i32);
+        let speaker_id = voice_bool(&settings, "speaker_id", false).then(|| Arc::new(SpeakerId::from_settings(&settings)));
         Arc::new(Self {
             tts: Arc::new(TtsEngine::new(settings.clone(), Some(bus.clone()))),
             stt: Arc::new(stt),
@@ -84,6 +91,8 @@ impl VoicePipeline {
             interrupted: Arc::new(AtomicBool::new(false)),
             mic: Arc::new(Mutex::new(None)),
             task: std::sync::Mutex::new(None),
+            speaker_id,
+            speaker: std::sync::Mutex::new(None),
         })
     }
 
@@ -160,6 +169,25 @@ impl VoicePipeline {
         *self.task.lock().unwrap() = Some(task);
         self.bus.publish("voice", json!({"active": true, "wake_word": !no_wake}));
         self.bus.set_state("idle");
+        Ok(())
+    }
+
+    /// One turn without the wake word: listen, answer, then stop.
+    pub async fn push_to_talk(self: &Arc<Self>) -> anyhow::Result<()> {
+        let mut events = self.bus.subscribe();
+        self.start(true).await?;
+        // Done when the loop is back to idle after a reply (or nothing was said for 2 minutes).
+        let mut heard = false;
+        while let Ok(Ok(event)) = tokio::time::timeout(Duration::from_secs(120), events.recv()).await {
+            if event["type"] == "state" {
+                match event["state"].as_str() {
+                    Some("thinking") | Some("speaking") => heard = true,
+                    Some("idle") if heard => break,
+                    _ => {}
+                }
+            }
+        }
+        self.stop().await;
         Ok(())
     }
 
@@ -284,6 +312,7 @@ impl VoicePipeline {
         self.bus.set_state("thinking");
         let language = self.speech_language();
         let hint = self.stt_hint(language.as_deref());
+        let audio_copy = if self.speaker_id.is_some() { audio.clone() } else { vec![] };
         let (text, spoken) = match self.stt.transcribe(audio, language, hint).await {
             Ok(result) => result,
             Err(e) => {
@@ -296,8 +325,31 @@ impl VoicePipeline {
             self.bus.set_state("idle");
             return;
         }
-        self.converse(&text, spoken.as_deref()).await;
+        let level = self.identify(audio_copy).await;
+        *self.speaker.lock().unwrap() = level;
+        match level {
+            Some(level) => SPEAKER.scope(level, self.converse(&text, spoken.as_deref())).await,
+            None => self.converse(&text, spoken.as_deref()).await,
+        }
+        *self.speaker.lock().unwrap() = None;
         self.bus.set_state("idle");
+    }
+
+    /// known / unsure / stranger for this utterance; None when the check is off.
+    async fn identify(&self, audio: Vec<i16>) -> Option<Level> {
+        let ids = self.speaker_id.clone().filter(|ids| ids.enrolled())?;
+        let checked = tokio::task::spawn_blocking(move || ids.check(&audio)).await;
+        match checked.map_err(|e| e.to_string()).and_then(|verdict| verdict) {
+            Ok(verdict) => {
+                self.bus.publish("speaker", json!({"level": verdict.level.as_str(), "score": (verdict.score * 1000.0).round() / 1000.0}));
+                Some(verdict.level)
+            }
+            // A broken check must not silence Jarvis, nor let a voice approve anything.
+            Err(e) => {
+                tracing::warn!("speaker check failed: {e}");
+                Some(Level::Unsure)
+            }
+        }
     }
 
     /// Answer `text` aloud: the reply streams into sentences that are spoken in order.
@@ -467,12 +519,20 @@ impl VoicePipeline {
         let identity = self.identity();
         let arabic = self.reply_language(None) == "ar";
         let female = identity.user_gender == "female";
-        if request.risk == "danger" {
-            // Anyone in the room (or a TV) can say "yes": the screen decides.
+        // The voice did not sound like the owner's: a spoken yes does not count. And anyone
+        // in the room (or a TV) can say "yes": a dangerous action is decided on the screen.
+        let unknown_voice = !matches!(*self.speaker.lock().unwrap(), None | Some(Level::Known));
+        if unknown_voice || request.risk == "danger" {
+            let why = match (unknown_voice, arabic) {
+                (true, true) => "لم أتعرّف على صوتك",
+                (true, false) => "I did not recognise your voice",
+                (false, true) => "هذا إجراء خطير",
+                (false, false) => "This is a dangerous action",
+            };
             let text = match (arabic, female) {
-                (true, true) => format!("هذا إجراء خطير: {}. وافقي عليه من الشاشة إن أردتِ.", request.summary),
-                (true, false) => format!("هذا إجراء خطير: {}. وافق عليه من الشاشة إن أردت.", request.summary),
-                _ => format!("This is a dangerous action: {}. Approve it on the screen.", request.summary),
+                (true, true) => format!("{why}: {}. وافقي عليه من الشاشة إن أردتِ.", request.summary),
+                (true, false) => format!("{why}: {}. وافق عليه من الشاشة إن أردت.", request.summary),
+                _ => format!("{why}: {}. Approve it on the screen.", request.summary),
             };
             self.bus.publish("confirm_voice", json!({"tool": request.tool, "summary": request.summary, "screen": true}));
             self.say(&text, Some(if arabic { "ar" } else { "en" })).await;

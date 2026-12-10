@@ -309,6 +309,10 @@ impl Registry {
     /// Schemas for one request: all of them, or the lean set trimmed by the request.
     pub fn specs_for(&self, profile: &str, query: Option<&str>) -> Vec<ToolSpec> {
         let tools = self.all();
+        if crate::voice::speaker::guest() {
+            // Someone else's voice: time and weather only.
+            return tools.iter().filter(|t| crate::voice::speaker::guest_allows(&t.name)).map(Tool::spec).collect();
+        }
         let chosen = hints::select(&tools, profile, query);
         tools.iter().filter(|t| chosen.contains(&t.name)).map(Tool::spec).collect()
     }
@@ -378,6 +382,10 @@ impl Registry {
             trail.decision = Some("unknown");
             return refuse(&format!("unknown tool {name:?}"));
         };
+        if !crate::voice::speaker::guest_allows(name) {
+            (trail.decision, trail.by) = (Some("denied"), "voice".into());
+            return refuse("not available: this voice is not the owner's (only time and weather)");
+        }
         if tool.private && self.incognito.load(std::sync::atomic::Ordering::Relaxed) {
             (trail.decision, trail.by) = (Some("blocked"), "incognito".into());
             return refuse("not available in incognito mode");

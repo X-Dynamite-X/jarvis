@@ -57,6 +57,11 @@ struct State {
     history: Vec<Message>,
 }
 
+/// Told to the model when the voice of this turn is not the owner's.
+const GUEST_NOTE: &str = "\n\nThe person speaking now is NOT the owner of this computer. Answer only \
+    questions about the time or the weather. Do not reveal anything about the owner (messages, files, \
+    memory, plans); politely say you can only help the owner with that.";
+
 /// The user's saved choices (`<data>/profile.json`), read fresh each turn.
 pub fn load_profile(settings: &Settings) -> Value {
     std::fs::read_to_string(settings.app.data_path().join("profile.json"))
@@ -444,15 +449,21 @@ impl Assistant {
             system.push_str("\n\n");
             system.push_str(&crate::voice::identity::spoken_reply_prompt(&identity));
         }
+        let guest = crate::voice::speaker::guest();
+        if guest {
+            system.push_str(GUEST_NOTE);
+        }
         let mut turn_messages = {
             let state = self.state.lock().await;
             let mut messages = vec![Message::system(&system)];
-            messages.extend(state.history.iter().cloned());
+            // A voice that is not the owner's: no history, no memory, no personal facts.
+            let skip = if guest { state.history.len().saturating_sub(1) } else { 0 };
+            messages.extend(state.history.iter().skip(skip).cloned());
             messages
         };
         // Facts and the clock go with this message only: the start stays cache-friendly.
         let mut attached = text.to_string();
-        if let (Some(memory), false, true) = (&self.memory, self.incognito(), self.settings.memory.auto_recall) {
+        if let (Some(memory), false, true, false) = (&self.memory, self.incognito(), self.settings.memory.auto_recall, guest) {
             let block = memory.recall_block(text, Some(self.settings.memory.recall_limit));
             if !block.is_empty() {
                 attached = format!("{block}\n\n## User message\n{attached}");

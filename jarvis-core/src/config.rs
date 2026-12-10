@@ -649,6 +649,9 @@ impl Settings {
     }
 }
 
+/// The default config the `.deb` package installs; used when no other is found.
+pub const PACKAGED_CONFIG: &str = "/usr/share/jarvis-rs/config/jarvis.toml";
+
 pub fn candidates(explicit: Option<&Path>) -> Vec<PathBuf> {
     if let Some(path) = explicit {
         return vec![path.to_path_buf()];
@@ -667,6 +670,7 @@ pub fn candidates(explicit: Option<&Path>) -> Vec<PathBuf> {
         }
     }
     out.push(expand("~/.config/jarvis-rs/jarvis.toml"));
+    out.push(PathBuf::from(PACKAGED_CONFIG));
     out
 }
 

@@ -13,6 +13,9 @@ pub const UNIT: &str = "jarvis-rs.service";
 /// start it again and again.
 pub const ALREADY_RUNNING: i32 = 3;
 
+/// Where the `.deb` package puts the unit (for every user; each enables it for themself).
+pub const PACKAGED_UNIT: &str = "/usr/lib/systemd/user/jarvis-rs.service";
+
 pub fn unit_path() -> PathBuf {
     dirs::config_dir().unwrap_or_else(|| PathBuf::from("~/.config")).join("systemd/user").join(UNIT)
 }
@@ -102,7 +105,7 @@ pub fn install(config: Option<&Path>, force: bool, enable: bool) -> Result<Vec<S
 
 /// "active", "inactive", "failed"…, or "not installed".
 pub fn state() -> String {
-    if !unit_path().exists() {
+    if !unit_path().exists() && !Path::new(PACKAGED_UNIT).exists() {
         return "not installed".into();
     }
     Command::new("systemctl")

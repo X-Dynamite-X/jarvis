@@ -8,7 +8,10 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use jarvis::{config, import, runtime::Runtime, server};
 
+mod cli_assistant;
 mod cli_hermes;
+mod cli_popup;
+mod cli_voice;
 
 #[derive(Parser)]
 #[command(name = "jarvis", version, about = "Jarvis — the Rust desktop version")]
@@ -149,6 +152,82 @@ enum Command {
     /// The optional Hermes agent worker
     #[command(subcommand)]
     Hermes(cli_hermes::Hermes),
+    /// The models every configured provider offers
+    Models,
+    /// The configuration in use
+    Config {
+        /// Also print the whole system prompt
+        #[arg(long)]
+        prompt: bool,
+    },
+    /// A debate: workers propose, critics review, a judge decides
+    Council(cli_assistant::CouncilArgs),
+    /// The small silent-ask window of a running Jarvis
+    Popup {
+        /// Bind a free keyboard shortcut to it (XFCE)
+        #[arg(long)]
+        install_hotkey: bool,
+        /// The shortcut to bind, e.g. '<Super>space'
+        #[arg(long, default_value = "")]
+        keys: String,
+        #[arg(long)]
+        remove_hotkey: bool,
+    },
+    /// Push-to-talk: one spoken question, answered aloud
+    Ptt {
+        #[arg(long, short)]
+        model: Option<String>,
+        /// Only on a running Jarvis
+        #[arg(long, short)]
+        remote: bool,
+    },
+    /// Your name and gender, and the assistant's dialect, voice and personality
+    Setup,
+    /// Jarvis's voices and their ElevenLabs mapping, or ElevenLabs voices to map
+    Voices {
+        /// Your ElevenLabs voices
+        #[arg(long)]
+        elevenlabs: bool,
+        /// Search the ElevenLabs voice library
+        #[arg(long)]
+        search: bool,
+        /// Library filter: language code
+        #[arg(long = "lang", default_value = "ar")]
+        language: String,
+        /// Library filter: female | male
+        #[arg(long, default_value = "female")]
+        gender: String,
+        /// Library filter, e.g. levantine, egyptian
+        #[arg(long, default_value = "")]
+        accent: String,
+    },
+    /// Hear a sample with another dialect, voice or engine (the saved choice stays)
+    TtsTest {
+        #[arg(long)]
+        dialect: Option<String>,
+        /// e.g. egyptian.f2
+        #[arg(long)]
+        voice: Option<String>,
+        /// gemini_live | gemini | elevenlabs | edge | piper
+        #[arg(long)]
+        engine: Option<String>,
+        #[arg(long)]
+        text: Option<String>,
+    },
+    /// Record five sentences so Jarvis knows your voice (others get only time and weather)
+    VoiceEnroll {
+        /// Length of each sentence
+        #[arg(long, default_value_t = 5.0)]
+        seconds: f64,
+    },
+    /// Say something and see whether Jarvis takes it for your voice
+    VoiceVerify {
+        #[arg(long, default_value_t = 4.0)]
+        seconds: f64,
+        /// Delete the voiceprint
+        #[arg(long)]
+        forget: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -555,6 +634,21 @@ async fn main() -> Result<()> {
         Command::Device(action) => device(&settings.app.data_path(), action)?,
         Command::Memory(action) => memory(&settings, action)?,
         Command::Hermes(action) => cli_hermes::run(&settings, action).await?,
+        Command::Models => cli_assistant::models(&settings).await,
+        Command::Config { prompt } => cli_assistant::config(&settings, prompt),
+        Command::Council(args) => cli_assistant::council(settings, args).await?,
+        Command::Popup { install_hotkey, keys, remove_hotkey } => cli_popup::run(&settings, install_hotkey, &keys, remove_hotkey)?,
+        Command::Ptt { model, remote } => cli_voice::ptt(settings, model, remote).await?,
+        Command::Setup => cli_voice::setup(&settings).await?,
+        Command::Voices { elevenlabs, search, language, gender, accent } => {
+            let args = cli_voice::VoicesArgs { elevenlabs, search, language: &language, gender: &gender, accent: &accent };
+            cli_voice::voices(&settings, args).await?;
+        }
+        Command::TtsTest { dialect, voice, engine, text } => {
+            cli_voice::tts_test(&settings, dialect.as_deref(), voice.as_deref(), engine.as_deref(), text.as_deref()).await?;
+        }
+        Command::VoiceEnroll { seconds } => cli_voice::voice_enroll(&settings, seconds).await?,
+        Command::VoiceVerify { seconds, forget } => cli_voice::voice_verify(&settings, seconds, forget).await?,
         Command::Tools => {
             let runtime = Runtime::new(settings).await?;
             for tool in runtime.tools.describe() {

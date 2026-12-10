@@ -337,23 +337,9 @@ async fn ptt(State(s): Shared) -> Json<Value> {
     }
     let bus = s.runtime.bus.clone();
     tokio::spawn(async move {
-        if let Err(e) = voice.start(true).await {
+        if let Err(e) = voice.push_to_talk().await {
             bus.publish("error", json!({"message": format!("ptt failed: {e}")}));
-            return;
         }
-        // One turn, then stop: wait for the loop to come back to idle after a reply.
-        let mut rx = bus.subscribe();
-        let mut heard = false;
-        while let Ok(Ok(event)) = tokio::time::timeout(std::time::Duration::from_secs(120), rx.recv()).await {
-            if event["type"] == "state" {
-                match event["state"].as_str() {
-                    Some("thinking") | Some("speaking") => heard = true,
-                    Some("idle") if heard => break,
-                    _ => {}
-                }
-            }
-        }
-        voice.stop().await;
     });
     Json(json!({"ok": true}))
 }
