@@ -432,7 +432,7 @@ impl VoicePipeline {
 
     /// Answer aloud a question that comes with images (what the user showed on the screen).
     /// Nothing listens for barge-in here: the key is held again to ask the next question.
-    pub async fn answer_with_images(self: &Arc<Self>, text: &str, spoken: Option<&str>, images: Vec<String>) {
+    pub async fn answer_with_images(self: &Arc<Self>, turn: crate::assistant::UserTurn, spoken: Option<&str>) {
         let language = self.reply_language(spoken);
         let (tx, rx) = mpsc::unbounded_channel::<String>();
         let speaker = {
@@ -443,7 +443,7 @@ impl VoicePipeline {
             let _ = tx.send(delta.to_string());
         };
         self.interrupted.store(false, Ordering::Relaxed);
-        if let Err(e) = self.assistant.ask_with_images(text, images, Some(&send), true).await {
+        if let Err(e) = self.assistant.ask_turn(turn, Some(&send), true).await {
             tracing::warn!("point reply failed: {}", e.message);
         }
         drop(send);

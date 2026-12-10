@@ -77,6 +77,7 @@ fn fact_json(row: &Row) -> rusqlite::Result<Value> {
 
 fn turn_json(row: &Row) -> rusqlite::Result<Value> {
     let calls: String = row.get("tool_calls_json")?;
+    let kept: String = row.get("attachments_json")?;
     Ok(json!({
         "id": row.get::<_, i64>("id")?, "created_at": row.get::<_, String>("created_at")?,
         "surface": row.get::<_, String>("surface")?, "role": row.get::<_, String>("role")?,
@@ -84,6 +85,7 @@ fn turn_json(row: &Row) -> rusqlite::Result<Value> {
         "conversation_id": row.get::<_, String>("conversation_id")?,
         "tool_calls": serde_json::from_str::<Value>(&calls).unwrap_or(json!([])),
         "tool_call_id": row.get::<_, String>("tool_call_id")?, "name": row.get::<_, String>("name")?,
+        "attachments": serde_json::from_str::<Value>(&kept).unwrap_or(json!([])),
     }))
 }
 
@@ -155,6 +157,10 @@ impl MemoryStore {
         let conv = columns("conversations")?;
         if !conv.iter().any(|c| c == "summary") {
             conn.execute("ALTER TABLE conversations ADD COLUMN summary TEXT NOT NULL DEFAULT ''", [])?;
+        }
+        // Pictures and files that came with a message (paths, JSON list).
+        if !columns("turns")?.iter().any(|c| c == "attachments_json") {
+            conn.execute("ALTER TABLE turns ADD COLUMN attachments_json TEXT NOT NULL DEFAULT ''", [])?;
         }
         let facts = columns("facts")?;
         for (name, ddl) in [
@@ -303,10 +309,12 @@ impl MemoryStore {
 
     // -- turns --------------------------------------------------------------------
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub fn add_turn(&self, role: &str, content: &str, surface: &str, model: &str, conversation_id: &str,
-                    tool_calls: &Value, tool_call_id: &str, name: &str) -> Result<()> {
+                    tool_calls: &Value, tool_call_id: &str, name: &str, attachments: &[String]) -> Result<()> {
         let stamp = now();
         let calls = if tool_calls.as_array().is_some_and(|a| !a.is_empty()) { tool_calls.to_string() } else { String::new() };
+        let kept = if attachments.is_empty() { String::new() } else { json!(attachments).to_string() };
         self.with(|c| {
             if !conversation_id.is_empty() {
                 let existing: Option<String> = c.query_row("SELECT title FROM conversations WHERE id = ?", [conversation_id], |r| r.get(0)).optional()?;
@@ -323,8 +331,8 @@ impl MemoryStore {
                     }
                 }
             }
-            c.execute("INSERT INTO turns (created_at, surface, role, content, model, conversation_id, tool_calls_json, tool_call_id, name)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", params![stamp, surface, role, content, model, conversation_id, calls, tool_call_id, name])?;
+            c.execute("INSERT INTO turns (created_at, surface, role, content, model, conversation_id, tool_calls_json, tool_call_id, name, attachments_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", params![stamp, surface, role, content, model, conversation_id, calls, tool_call_id, name, kept])?;
             Ok(())
         })
     }
@@ -633,14 +641,17 @@ mod tests {
         let (_d, m) = store();
         let conv = m.ensure_conversation(None, "web", "x/y").unwrap();
         let cid = conv["id"].as_str().unwrap().to_string();
-        m.add_turn("user", "اشتريت حليب وخبز", "web", "x/y", &cid, &json!([]), "", "").unwrap();
-        m.add_turn("assistant", "تمام", "web", "x/y", &cid, &json!([]), "", "").unwrap();
+        m.add_turn("user", "اشتريت حليب وخبز", "web", "x/y", &cid, &json!([]), "", "", &["/k/image-1.png".into()]).unwrap();
+        m.add_turn("assistant", "تمام", "web", "x/y", &cid, &json!([]), "", "", &[]).unwrap();
         let list = m.list_conversations(None, 10, false).unwrap();
         assert_eq!(list[0]["turns"], 2);
         assert_eq!(list[0]["title"], "اشتريت حليب وخبز");
         let hits = m.search_turns("الحليب", 5).unwrap();
         assert_eq!(hits.len(), 1);
-        assert_eq!(m.recent_turns(10, Some(&cid)).unwrap().len(), 2);
+        let turns = m.recent_turns(10, Some(&cid)).unwrap();
+        assert_eq!(turns.len(), 2);
+        assert_eq!(turns[0]["attachments"], json!(["/k/image-1.png"]));
+        assert_eq!(turns[1]["attachments"], json!([]));
         assert!(m.export_markdown(&cid).unwrap().unwrap().contains("حليب"));
         assert!(m.delete_conversation(&cid).unwrap());
     }

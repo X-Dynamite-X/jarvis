@@ -633,6 +633,10 @@
         </div>`;
       }
       const rendered = role === "tool" ? `<pre class="md-code"><code>${esc(content)}</code></pre>` : formatMarkdown(content);
+      const kept = (Array.isArray(m.attachments) ? m.attachments : []).filter((a) => a && a.url);
+      const keptHtml = kept.length ? `<div class="msg-attachments">${kept.map((a) => a.image
+        ? `<a href="${esc(a.url)}" target="_blank" rel="noopener"><img src="${esc(a.url)}" alt="${esc(a.name)}" loading="lazy"></a>`
+        : `<a class="msg-file" href="${esc(a.url)}" download="${esc(a.name)}">📄 ${esc(a.name)}</a>`).join("")}</div>` : "";
       return `
         <div class="msg-bubble ${esc(role)}">
           <div class="msg-head">
@@ -642,7 +646,7 @@
               ${role !== "tool" ? `<button class="hud-btn sm" type="button" data-speak-msg="${idx}" title="${esc(t("speakBtn"))}" aria-label="${esc(t("speakBtn"))}">🔊</button>` : ""}
             </span>
           </div>
-          <div class="msg-body">${rendered}</div>
+          ${keptHtml}<div class="msg-body">${rendered}</div>
         </div>
       `;
     });

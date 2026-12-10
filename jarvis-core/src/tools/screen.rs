@@ -810,6 +810,24 @@ where
     ))
 }
 
+/// A picture file as base64 PNG, no side longer than `MAX_VISION_DIMENSION`.
+async fn picture_for_vision(path: &Path) -> Result<String, String> {
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let picture = image::open(&path).map_err(|e| format!("{} is not a picture I can read: {e}", path.display()))?;
+        let picture = if picture.width() > MAX_VISION_DIMENSION || picture.height() > MAX_VISION_DIMENSION {
+            picture.resize(MAX_VISION_DIMENSION, MAX_VISION_DIMENSION, image::imageops::FilterType::Triangle)
+        } else {
+            picture
+        };
+        let mut png = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut png, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+        Ok(base64::engine::general_purpose::STANDARD.encode(png.into_inner()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn format_vision_output(context: &str, answer: &str) -> String {
     if context.trim().is_empty() {
         answer.to_string()
@@ -858,6 +876,39 @@ pub fn register(
             if t == "active" { "رؤية النافذة النشطة".into() } else { "رؤية الشاشة".into() }
         })
         .tags(&["screen", "vision"]),
+    );
+
+    let cat = catalog.clone();
+    let model_fn = current_model.clone();
+    registry.add(
+        Tool::new(
+            "image_look",
+            "Look at a picture file (one the user sent, or any PNG/JPEG/WebP/BMP on disk) with a vision \
+             model and answer a question about it.",
+            schema(
+                json!({
+                    "path": {"type": "string", "description": "The picture's path"},
+                    "question": {"type": "string", "description": "What to find out about it"}
+                }),
+                &["path"],
+            ),
+            Risk::Read,
+            move |args| {
+                let cat = cat.clone();
+                let model_fn = model_fn.clone();
+                async move {
+                    let path = resolve_path(arg_str(&args, "path").trim(), true)?;
+                    let b64 = picture_for_vision(&path).await?;
+                    let ctx = format!("[Picture: {}]", path.display());
+                    vision_describe(&cat, || (model_fn)(), &b64, &arg_str(&args, "question"), &ctx).await
+                }
+            },
+        )
+        .with_assess(super::files::read_risk)
+        .private()
+        .untrusted()
+        .with_summary(|a| format!("النظر في الصورة {}", arg_str(a, "path")))
+        .tags(&["vision", "file"]),
     );
 
     let screenshots_root = data_dir.join("screenshots");

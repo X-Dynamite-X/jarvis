@@ -1395,8 +1395,47 @@ button:disabled,
   text-transform: uppercase;
 }
 
-.chat-composer { display: flex; align-items: center; gap: 8px; }
+.chat-composer { display: flex; align-items: flex-end; gap: 8px; }
 .chat-composer .hud-input { flex: 1; }
+/* Grows with what is written, up to a limit; past it, it scrolls. */
+.chat-input {
+  min-height: 35px;
+  max-height: 200px;
+  box-sizing: border-box;
+  resize: none;
+  overflow-y: hidden;
+  font: inherit;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+.chat-input.scrolls { overflow-y: auto; }
+
+/* Pictures and files waiting to be sent, and those kept in a message. */
+.chat-pending { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 8px; }
+.chat-pending[hidden] { display: none; }
+.chat-chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 220px;
+  padding: 3px 4px 3px 3px; border: 1px solid var(--border-hi); border-radius: 8px;
+  background: rgba(34, 211, 238, 0.08); font-size: 12px;
+}
+.chat-chip img { width: 34px; height: 34px; object-fit: cover; border-radius: 5px; }
+.chat-chip-icon { font-size: 18px; padding: 0 4px; }
+.chat-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-chip button {
+  border: 0; background: none; color: var(--text-dim); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px;
+}
+.chat-chip button:hover { color: var(--cyan-bright); }
+#view-chat.dropping .chat-messages { outline: 2px dashed var(--cyan-bright); outline-offset: -6px; }
+.msg-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.msg-attachments img {
+  max-width: 220px; max-height: 160px; border-radius: 8px; border: 1px solid var(--border-hi); display: block;
+}
+.msg-file {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 8px;
+  border: 1px solid var(--border-hi); color: var(--cyan-bright); text-decoration: none; font-size: 12px;
+}
 
 .screen-attach-btn {
   width: auto;

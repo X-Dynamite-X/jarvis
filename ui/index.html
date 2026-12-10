@@ -456,7 +456,14 @@
             </div>
           </div>
           <div class="chat-messages" id="chatMessages"></div>
+          <div class="chat-pending" id="chatPending" hidden></div>
           <form class="chat-composer" id="chatForm">
+            <button class="icon-btn screen-attach-btn" id="chatAttachBtn" type="button" data-i18n-title="attachTip" data-i18n-aria="attachLabel" title="Attach pictures or files" aria-label="Attach">
+              <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                <path d="M15.5 9.5l-5.8 5.8a3.6 3.6 0 01-5.1-5.1l6.4-6.4a2.4 2.4 0 013.4 3.4l-6.3 6.3a1.2 1.2 0 01-1.7-1.7l5.6-5.6"/>
+              </svg>
+            </button>
+            <input id="chatFileInput" type="file" multiple hidden>
             <button class="icon-btn screen-attach-btn" id="chatScreenToggle" type="button" aria-pressed="false" data-i18n-title="screenAttachTip" data-i18n-aria="screenAttachLabel" title="See Screen — attach current screenshot to message" aria-label="See Screen">
               <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
                 <rect x="2.5" y="3.5" width="15" height="10.5" rx="1.6"/>
@@ -464,7 +471,7 @@
                 <circle cx="10" cy="8.75" r="2.1"/>
               </svg>
             </button>
-            <input class="hud-input" id="chatInput" type="text" data-i18n-ph="chatInputPh" placeholder="Message JARVIS AI Core..." autocomplete="off">
+            <textarea class="hud-input chat-input" id="chatInput" rows="1" dir="auto" data-i18n-ph="chatInputPh" placeholder="Message JARVIS AI Core..." autocomplete="off"></textarea>
             <button class="hud-btn primary" type="submit" data-i18n="sendBtn">Send</button>
           </form>
         </section>

@@ -93,6 +93,7 @@
       if (!input || !form) return;
       document.querySelector('[data-view="chat"]')?.click();
       input.value = data.text;
+      input.dispatchEvent(new Event("input"));
       replyWanted = true;
       form.requestSubmit();
     } catch (err) {
