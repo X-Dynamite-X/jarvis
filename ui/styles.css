@@ -1325,6 +1325,11 @@ button:disabled,
 .row-title { font-weight: 600; color: var(--text); word-break: break-word; }
 .row-sub { font-size: 11px; color: var(--text-dim); margin-top: 2px; word-break: break-word; }
 .row-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+/* An app card has two level pickers and a button: they go under the name, or the name is
+   squeezed to one letter per line in a narrow column. */
+.app-card { flex-wrap: wrap; }
+.app-card .row-main { flex: 1 1 100%; }
+.app-card .row-actions { flex-wrap: wrap; flex-shrink: 1; }
 
 /* CHAT VIEW */
 .chat-messages {
