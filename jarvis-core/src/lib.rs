@@ -13,6 +13,7 @@ pub mod google;
 pub mod mcp;
 pub mod memory;
 pub mod permissions;
+pub mod point;
 pub mod providers;
 pub mod quick;
 pub mod pyjson;

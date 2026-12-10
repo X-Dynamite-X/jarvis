@@ -168,6 +168,14 @@ speaker_unsure = 0.45
 # "en-US.f1"    = { audio = "~/voices/en-us-f1.wav", text = "Exact transcript of the clip." }
 
 # -------------------------------------------------------------- permissions
+[point]
+# Point and ask: hold the key, talk, and circle things on the screen with the mouse (no
+# button held). Jarvis sees the monitor under the cursor and each circled area, answers
+# aloud and does the task. Nothing is captured in incognito mode. X11 only.
+enabled = true
+key = "Control_R"             # Control_R | Control_L | Alt_R | Super_L | Super_R | Menu | F1–F12
+max_shots = 8                 # circled areas per question
+
 [permissions]
 mode = "balanced"            # strict | balanced | full
 confirm_timeout = 90.0       # seconds to wait for a confirmation before denying

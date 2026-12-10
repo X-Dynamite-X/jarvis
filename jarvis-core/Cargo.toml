@@ -59,6 +59,7 @@ flate2.workspace = true
 similar.workspace = true
 shlex.workspace = true
 image.workspace = true
+x11rb.workspace = true
 tempfile = "3"
 yaml_serde.workspace = true
 quick-xml.workspace = true

@@ -175,6 +175,27 @@ but turns Arabic numbers wrong ("ساعة عشرة" → "19"), so it is not used
 and OpenMP are not quicker. `[voice] stt_engine = "groq"` is quicker again, but sends the
 audio over the internet.
 
+## Point and ask
+
+Hold **Right Ctrl**, say what you want, and circle things on the screen with the mouse
+(no button held) while you talk. When you let go, Jarvis answers aloud and does the task
+with its tools. It sees two kinds of picture:
+
+- the monitor under the cursor, taken when the key went down;
+- each circled area, numbered 1, 2, 3… on the screen as you circle it (8 at most).
+
+The model is told where each picture sits on the screen, so a click can be aimed. Ctrl+C,
+Ctrl+click and Ctrl+scroll still work: a shortcut soon after the key goes down cancels
+the turn. A short tap does nothing.
+
+- **The drawing:** done by `jarvis-desktop --overlay`, which Jarvis starts by itself. It
+  makes one transparent, click-through window per monitor, shown only while the key is
+  held. Without it, point and ask still works, with nothing drawn.
+- **Privacy:** nothing is captured in incognito mode.
+- **Settings:** `[point]` turns it off, picks another key (`Control_L`, `Alt_R`, `F9`…)
+  or changes the number of circled areas.
+- **Limits:** X11 only. The key is read through XInput2 and never taken from other apps.
+
 ## Differences from Jarvis today
 
 - **Voice:** Rust-native engines only. XTTS, Audar and Kokoro are not ported (decided

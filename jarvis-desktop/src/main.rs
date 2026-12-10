@@ -9,6 +9,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod overlay;
+
 use std::sync::Arc;
 
 use jarvis::{config, runtime::Runtime, server};
@@ -44,6 +46,9 @@ fn show(app: &tauri::AppHandle) {
 }
 
 fn main() -> anyhow::Result<()> {
+    if std::env::args().any(|arg| arg == "--overlay") {
+        return overlay::run();
+    }
     let settings = config::load(None)?;
     jarvis::logs::init(Some(&settings.app.data_path()));
     // The core gets its own multi-threaded runtime; Tauri keeps the main thread for GTK.
