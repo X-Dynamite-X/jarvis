@@ -62,6 +62,42 @@ enum Command {
     /// Index folders of your documents so Jarvis can search them
     #[command(subcommand)]
     Index(Index),
+    /// Back up the memory, profile, notes and history (never the keys), or restore one
+    Backup {
+        /// create | list | restore
+        #[arg(default_value = "list")]
+        action: String,
+        /// The backup to restore (from `jarvis backup list`)
+        #[arg(default_value = "")]
+        name: String,
+        /// Protect the archive with a password
+        #[arg(long)]
+        encrypt: bool,
+        /// Restore even while Jarvis is running
+        #[arg(long)]
+        force: bool,
+    },
+    /// Tokens, cost and speed of model calls (cost needs <data>/prices.json)
+    Usage {
+        /// day | week | month
+        #[arg(long, short, default_value = "day")]
+        period: String,
+    },
+    /// What Jarvis ran on this machine and who allowed it
+    Audit {
+        /// list | verify
+        #[arg(default_value = "list")]
+        action: String,
+        #[arg(long, default_value = "")]
+        tool: String,
+        #[arg(long, short, default_value = "")]
+        query: String,
+        /// allowed | denied | blocked
+        #[arg(long, default_value = "")]
+        decision: String,
+        #[arg(long, short = 'n', default_value_t = 40)]
+        limit: i64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -303,6 +339,88 @@ async fn main() -> Result<()> {
                 Index::Rebuild => println!("{}", shown(index.update(true).await.map_err(|e| anyhow::anyhow!(e))?)),
             }
         }
+        Command::Backup { action, name, encrypt, force } => {
+            let data = settings.app.data_path();
+            let fail = |e: String| anyhow::anyhow!(e);
+            match action.as_str() {
+                "create" => {
+                    let password = if encrypt { new_password()? } else { String::new() };
+                    let made = jarvis::backup::create(&data, &password, "manual").map_err(fail)?;
+                    let size = std::fs::metadata(&made).map_or(0, |m| m.len()) / 1024;
+                    println!("✓ {}  ({size} KB)", made.display());
+                }
+                "list" => {
+                    let items = jarvis::backup::listing(&data);
+                    if items.is_empty() {
+                        println!("no backups yet: jarvis backup create");
+                    }
+                    for item in items {
+                        let lock = if item["encrypted"] == true { " 🔒" } else { "" };
+                        println!("{}  {}  {} KB{lock}", text(&item["at"]), text(&item["name"]), number(&item["size"]) / 1024);
+                    }
+                }
+                "restore" => {
+                    if name.is_empty() {
+                        anyhow::bail!("name the backup: jarvis backup restore <name>");
+                    }
+                    if !force && std::net::TcpStream::connect(("127.0.0.1", settings.server.port)).is_ok() {
+                        anyhow::bail!("Jarvis is running: stop it first (or pass --force).");
+                    }
+                    let password = if name.ends_with(jarvis::backup::ENCRYPTED) { read_password("Password: ")? } else { String::new() };
+                    let before = jarvis::backup::counts(&data);
+                    let out = jarvis::backup::restore(&data, std::path::Path::new(&name), &password).map_err(fail)?;
+                    println!("✓ restored {} files", out["restored"].as_array().map_or(0, Vec::len));
+                    println!("memory: {before} → {}", jarvis::backup::counts(&data));
+                    println!("what was there before is kept as {}", text(&out["previous"]));
+                }
+                _ => anyhow::bail!("action is create, list or restore"),
+            }
+        }
+        Command::Usage { period } => {
+            let data_dir = settings.app.data_path();
+            let log = jarvis::usage::configure(&data_dir).ok_or_else(|| anyhow::anyhow!("the usage log cannot be opened"))?;
+            let data = log.summary(jarvis::usage::period_start(&period), None)?;
+            let (as_of, prices) = log.prices();
+            println!("usage — {period}");
+            println!("model                                    role        calls         in       out    cached               cost $   1st ms");
+            for row in data["models"].as_array().into_iter().flatten() {
+                let mut cost = row["cost_usd"].as_f64().map_or("unknown".to_string(), |c| format!("{c:.4}"));
+                if row["cost_usd"].is_f64() && row["cost_complete"] == false {
+                    cost.push_str(" (+unpriced)");
+                }
+                let first = row["avg_first_token_ms"].as_i64().map_or(String::new(), |ms| ms.to_string());
+                println!("{:<40} {:<10} {:>6} {:>10} {:>9} {:>9} {cost:>20} {first:>8}",
+                    text(&row["model"]), text(&row["role"]), number(&row["calls"]), number(&row["input_tokens"]),
+                    number(&row["output_tokens"]), number(&row["cached_tokens"]));
+            }
+            let total = data["cost_usd"].as_f64().map_or("unknown".to_string(), |c| format!("${c:.4}"));
+            println!("total: {} calls, cost {total}", data["calls"]);
+            if prices.is_empty() {
+                println!("no price list yet: add {} to see costs", data_dir.join(jarvis::usage::PRICES_FILE).display());
+            } else if !as_of.is_empty() {
+                println!("prices as of {as_of}");
+            }
+        }
+        Command::Audit { action, tool, query, decision, limit } => {
+            let log = jarvis::audit::AuditLog::new(&settings.app.data_path().join(jarvis::audit::AUDIT_FILE), Arc::default());
+            if action == "verify" {
+                let (intact, checked, broken) = log.verify()?;
+                if !intact {
+                    println!("✗ changed at row #{broken} ({checked} rows)");
+                    std::process::exit(1);
+                }
+                println!("✓ intact ({checked} rows)");
+                return Ok(());
+            }
+            println!("    #  when                 tool                   risk       decision by                 ok s");
+            for row in log.rows(&tool, &query, &decision, limit)?.iter().rev() {
+                let ok = row["ok"].as_bool().map_or("", |ok| if ok { "✓" } else { "✗" });
+                let seconds = row["seconds"].as_f64().map_or(String::new(), |s| format!("{s:.1}"));
+                let when: String = text(&row["at"]).chars().take(19).collect::<String>().replace('T', " ");
+                println!("{:>5}  {when:<19}  {:<22} {:<10} {:<8} {:<18} {ok:<2} {seconds}",
+                    row["id"].as_i64().unwrap_or(0), text(&row["tool"]), text(&row["risk"]), text(&row["decision"]), text(&row["decided_by"]));
+            }
+        }
         Command::Tools => {
             let runtime = Runtime::new(settings).await?;
             for tool in runtime.tools.describe() {
@@ -320,7 +438,7 @@ async fn main() -> Result<()> {
 
 /// Questions in the terminal: "y" approves, anything else refuses.
 fn terminal_confirm(runtime: &Arc<Runtime>) {
-    runtime.tools.permissions.set_confirmer(Some(Arc::new(|request| {
+    runtime.tools.permissions.set_confirmer("terminal", Some(Arc::new(|request| {
         Box::pin(async move {
             tokio::task::spawn_blocking(move || {
                 eprint!("\n⚠ {} [{}] — allow? [y/N] ", request.summary, request.risk_label);
@@ -332,6 +450,45 @@ fn terminal_confirm(runtime: &Arc<Runtime>) {
             .unwrap_or(false)
         })
     })));
+}
+
+/// A password typed twice, unseen.
+fn new_password() -> Result<String> {
+    let first = read_password("Password: ")?;
+    if first.is_empty() || first != read_password("Repeat for confirmation: ")? {
+        anyhow::bail!("the two passwords differ (or are empty)");
+    }
+    Ok(first)
+}
+
+/// A line read from the terminal without showing it.
+fn read_password(prompt: &str) -> Result<String> {
+    use std::io::Write;
+    eprint!("{prompt}");
+    std::io::stderr().flush()?;
+    // SAFETY: tcgetattr/tcsetattr only read and write the termios struct given to them.
+    let saved = unsafe {
+        let mut term: libc::termios = std::mem::zeroed();
+        (libc::tcgetattr(0, &mut term) == 0).then(|| {
+            let mut quiet = term;
+            quiet.c_lflag &= !libc::ECHO;
+            libc::tcsetattr(0, libc::TCSANOW, &quiet);
+            term
+        })
+    };
+    let mut line = String::new();
+    let read = std::io::stdin().read_line(&mut line);
+    if let Some(term) = saved {
+        // SAFETY: puts back the settings read above.
+        unsafe { libc::tcsetattr(0, libc::TCSANOW, &term) };
+        eprintln!();
+    }
+    read?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_string())
+}
+
+fn number(value: &serde_json::Value) -> i64 {
+    value.as_i64().unwrap_or(0)
 }
 
 fn text(value: &serde_json::Value) -> String {

@@ -13,11 +13,13 @@
 //! Jarvis's own sample requests (`tests/data/router_cases.json`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
 
 use super::agents::agent_for;
+use crate::config::BudgetConfig;
 use crate::permissions::Risk;
 use crate::tools::{arg_str, schema, Assessment, Registry, Tool};
 
@@ -208,12 +210,12 @@ fn installed(registry: &Registry) -> BTreeSet<String> {
         .collect()
 }
 
-fn decide(registry: &Registry, args: &Value) -> Route {
+fn decide(registry: &Registry, args: &Value, budget: &BudgetConfig) -> Route {
     let prompt = arg_str(args, "prompt");
     let hint = arg_str(args, "agent");
     let text = if hint.is_empty() { prompt } else { format!("{hint} {prompt}") };
-    // The spending cap comes with the budget module (Phase 5); until then nothing is over it.
-    route(&text, &installed(registry), Limits::default())
+    let over_budget = budget.over == "local" && crate::budget::status(budget).over();
+    route(&text, &installed(registry), Limits { over_budget, ..Limits::default() })
 }
 
 /// What the chosen agent's tool gets: Hermes works on the web, not in a folder.
@@ -226,9 +228,11 @@ fn forwarded(args: &Value, chosen: &Route) -> Value {
     out
 }
 
-pub fn register(registry: &mut Registry) {
+pub fn register(registry: &mut Registry, budget: BudgetConfig) {
     let later = registry.later();
     let (assess_with, summary_with, run_with) = (later.clone(), later.clone(), later);
+    let budget = Arc::new(budget);
+    let (assess_budget, summary_budget, run_budget) = (budget.clone(), budget.clone(), budget);
     registry.add(
         Tool::new("delegate_task", "Hand a task to the right agent by fixed rules: this computer and voice \
             stay with Jarvis, code in a repository goes to a coding agent, long web research to Hermes. \
@@ -241,10 +245,10 @@ pub fn register(registry: &mut Registry) {
             }), &["prompt"]),
             Risk::Safe,
             move |args| {
-                let later = run_with.clone();
+                let (later, budget) = (run_with.clone(), run_budget.clone());
                 async move {
                     let registry = later.get().ok_or("the tools are not ready")?;
-                    let chosen = decide(&registry, &args);
+                    let chosen = decide(&registry, &args, &budget);
                     let Some(tool) = registry.tools.get(chosen.tool()) else {
                         return Ok(format!("route: Jarvis itself ({}). Do the task yourself with your own tools; \
                             do not delegate it.", chosen.reason));
@@ -258,7 +262,7 @@ pub fn register(registry: &mut Registry) {
         // As risky as the agent it hands the task to.
         .with_assess(move |args| {
             let Some(registry) = assess_with.get() else { return Assessment::of(Risk::Safe) };
-            let chosen = decide(&registry, args);
+            let chosen = decide(&registry, args, &assess_budget);
             match registry.tools.get(chosen.tool()) {
                 Some(tool) => (tool.assess)(&forwarded(args, &chosen)),
                 None => Assessment::of(Risk::Safe),
@@ -266,7 +270,7 @@ pub fn register(registry: &mut Registry) {
         })
         .with_summary(move |args| {
             let Some(registry) = summary_with.get() else { return String::new() };
-            let chosen = decide(&registry, args);
+            let chosen = decide(&registry, args, &summary_budget);
             format!(
                 "تنفيذ عبر {} — السبب: {}. لتغييره قل اسم الوكيل (مثل «بـ codex» أو «خلّي هيرمس»).\nالمهمة: {}",
                 chosen.label(), chosen.reason, arg_str(args, "prompt").chars().take(300).collect::<String>(),
@@ -316,7 +320,7 @@ mod tests {
     #[tokio::test]
     async fn the_tool_keeps_local_work_with_jarvis() {
         let mut registry = Registry::new(PermissionManager::new("balanced", None, 5.0).unwrap(), None);
-        register(&mut registry);
+        register(&mut registry, Default::default());
         let registry = registry.share();
         let tool = &registry.tools["delegate_task"];
         let local = json!({"prompt": "علّي الصوت"});

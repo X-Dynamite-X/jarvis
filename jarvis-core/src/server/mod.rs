@@ -7,6 +7,7 @@
 //! Routes of later phases answer 501 with a short reason, which the dashboard shows.
 
 mod agent_routes;
+mod app_routes;
 mod hermes_routes;
 mod mcp_routes;
 mod skill_routes;
@@ -180,6 +181,7 @@ pub fn router(state: AppState) -> Router {
         .merge(hermes_routes::routes())
         .merge(skill_routes::routes())
         .merge(mcp_routes::routes())
+        .merge(app_routes::routes())
         .fallback(|| async { error(StatusCode::NOT_IMPLEMENTED, "Jarvis: this part of Jarvis comes in a later phase") })
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)

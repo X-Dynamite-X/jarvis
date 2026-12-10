@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Thunar File Manager
+Name[ar]=مدير ملفات ثونار
+Exec=thunar %F
+Categories=System;Utility;Core;GTK;FileTools;FileManager;

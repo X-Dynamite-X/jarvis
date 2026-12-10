@@ -21,6 +21,8 @@ pub fn api() -> Router<AppState> {
         .route("/ws", get(websocket))
         .route("/api/health", get(health))
         .route("/api/system/resources", get(resources))
+        .route("/api/security/status", get(security_status))
+        .route("/api/audit", get(audit_rows))
         .route("/api/models", get(models))
         .route("/api/config", get(config))
         .route("/api/model", post(set_model))
@@ -89,6 +91,31 @@ async fn health(State(s): Shared) -> Json<Value> {
 
 async fn resources(State(s): Shared) -> Json<Value> {
     Json(s.runtime.system_resources())
+}
+
+async fn security_status(State(s): Shared, Query(q): Q) -> Json<Value> {
+    let refresh = q.get("refresh").is_some_and(|v| matches!(v.as_str(), "1" | "true" | "yes" | "on"));
+    Json(s.runtime.security.status(refresh).await)
+}
+
+async fn audit_rows(State(s): Shared, Query(q): Q) -> Response {
+    let Some(log) = s.runtime.tools.permissions.audit().cloned() else {
+        return Json(json!({"rows": [], "intact": true, "checked": 0})).into_response();
+    };
+    let text = |key: &str| q.get(key).cloned().unwrap_or_default();
+    let (tool, query, decision) = (text("tool"), text("q"), text("decision"));
+    let limit = q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(100);
+    let read = tokio::task::spawn_blocking(move || -> rusqlite::Result<Value> {
+        let rows = log.rows(&tool, &query, &decision, limit)?;
+        let (intact, checked, broken) = log.verify()?;
+        Ok(json!({"rows": rows, "intact": intact, "checked": checked, "broken": broken}))
+    })
+    .await;
+    match read {
+        Ok(Ok(data)) => Json(data).into_response(),
+        Ok(Err(e)) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("audit: {e}")),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
 }
 
 async fn models(State(s): Shared) -> Json<Value> {
@@ -424,9 +451,27 @@ async fn memory_layer(State(s): Shared, Path((id, action)): Path<(i64, String)>)
     }
 }
 
-async fn usage(Query(q): Q) -> Json<Value> {
+/// Tokens, cost and latency per model: period = day | week | month.
+async fn usage(State(s): Shared, Query(q): Q) -> Json<Value> {
     let period = q.get("period").cloned().unwrap_or_else(|| "day".into());
-    Json(json!({"period": period, "calls": 0, "models": [], "cost_usd": null}))
+    let Some(log) = crate::usage::current() else {
+        return Json(json!({"period": period, "calls": 0, "models": [], "cost_usd": null}));
+    };
+    let budget = s.runtime.settings.budget.clone();
+    let since = crate::usage::period_start(&period);
+    let found = tokio::task::spawn_blocking(move || {
+        let (as_of, prices) = log.prices();
+        (as_of, prices.len(), log.summary(since, None), crate::budget::status(&budget))
+    })
+    .await;
+    let Ok((as_of, priced, Ok(data), spend)) = found else {
+        return Json(json!({"period": period, "calls": 0, "models": [], "cost_usd": null}));
+    };
+    let mut out = json!({"period": period, "prices_as_of": as_of, "priced_models": priced, "budget": spend.as_json()});
+    for (key, value) in data.as_object().into_iter().flatten() {
+        out[key] = value.clone();
+    }
+    Json(out)
 }
 
 #[cfg(test)]

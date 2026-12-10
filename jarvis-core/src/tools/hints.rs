@@ -184,7 +184,9 @@ pub fn select(tools: &[Tool], profile: &str, query: Option<&str>) -> Vec<String>
         "voice" => Some(VOICE_TOOLS),
         _ => None,
     };
-    let Some(allowed) = allowed else { return tools.iter().map(|t| t.name.clone()).collect() };
+    let bridge = |t: &Tool| super::bridge::BRIDGE.contains(&t.name.as_str());
+    // Every tool is sent already: the search tools would only add noise.
+    let Some(allowed) = allowed else { return tools.iter().filter(|t| !bridge(t)).map(|t| t.name.clone()).collect() };
     let in_profile = |t: &&Tool| allowed.contains(&t.name.as_str()) || t.name.starts_with("mcp__");
     let Some(query) = query else { return tools.iter().filter(in_profile).map(|t| t.name.clone()).collect() };
     let text = query.to_lowercase();
@@ -192,7 +194,20 @@ pub fn select(tools: &[Tool], profile: &str, query: Option<&str>) -> Vec<String>
     let candidate = |t: &&Tool| in_profile(t) || t.tags.iter().any(|tag| ["custom_skill", "connector"].contains(tag));
     let hits: Vec<&Tool> = tools.iter().filter(candidate).filter(|t| asks_for(t, &text)).collect();
     if hits.is_empty() {
-        return vec![]; // small talk: no tools at all
+        if !tools.iter().any(bridge) {
+            return vec![]; // small talk: no tools at all
+        }
+        // No keyword matched. If the wider search finds a likely tool (dialect or other
+        // wording), send it with the search tools; small talk gets none.
+        let likely: Vec<String> = super::bridge::rank(tools, query, 3)
+            .into_iter()
+            .filter(|(_, score)| *score >= super::bridge::STRONG)
+            .map(|(name, _)| name)
+            .collect();
+        if likely.is_empty() {
+            return vec![];
+        }
+        return likely.into_iter().chain(super::bridge::BRIDGE.iter().map(|n| n.to_string())).collect();
     }
     tools
         .iter()

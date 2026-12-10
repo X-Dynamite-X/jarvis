@@ -28,6 +28,7 @@ pub struct Assistant {
     pub memory: Option<MemoryStore>,
     pub surface: String,
     state: Mutex<State>,
+    budget: crate::budget::BudgetGate,
 }
 
 struct State {
@@ -122,7 +123,29 @@ impl Assistant {
             memory,
             surface: surface.into(),
             state: Mutex::new(State { model, conversation_id: String::new(), history: vec![] }),
+            budget: crate::budget::BudgetGate::default(),
         }
+    }
+
+    /// Past the spending cap, a cloud model needs your "yes" (asked once a day).
+    async fn within_budget(&self, provider: &Arc<dyn crate::providers::Provider>, model: &str) -> Result<(), ProviderError> {
+        let state = crate::budget::status(&self.settings.budget);
+        if self.budget.should_warn(&state) {
+            self.bus.publish("budget_warning", state.as_json());
+        }
+        if !state.over() || self.budget.allowed_today() || provider.runs_here(model) {
+            return Ok(());
+        }
+        if self.settings.budget.over == "ask" {
+            let ask = crate::permissions::Ask { always: true, ..Default::default() };
+            let summary = format!("keep using paid models today — {}", state.reason);
+            let permissions = &self.tools.permissions;
+            if permissions.require_with("budget", &state.as_json(), crate::permissions::Risk::Write, &summary, ask).await {
+                self.budget.allow_today();
+                return Ok(());
+            }
+        }
+        Err(ProviderError::new(provider.name(), format!("budget: {}; no model on this machine to answer", state.reason)))
     }
 
     fn incognito(&self) -> bool {
@@ -287,8 +310,15 @@ impl Assistant {
         self.bus.publish("user_text", json!({"text": text, "model": model_ref, "conversation_id": cid,
             "source": if voice { "voice" } else { "chat" }}));
 
-        let (provider, model) = match self.catalog.resolve(&model_ref) {
-            Ok(found) => found,
+        let found = self.catalog.resolve(&model_ref);
+        let (provider, model) = match found {
+            Ok((provider, model)) => match self.within_budget(&provider, &model).await {
+                Ok(()) => (provider, model),
+                Err(e) => {
+                    self.bus.publish("error", json!({"message": e.message}));
+                    return Err(e);
+                }
+            },
             Err(e) => {
                 self.bus.publish("error", json!({"message": e.message}));
                 return Err(e);

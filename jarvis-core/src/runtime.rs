@@ -126,6 +126,8 @@ pub struct Runtime {
     pub mcp_server: JarvisMcp,
     /// The folders of your documents, searchable.
     pub knowledge: Arc<KnowledgeIndex>,
+    /// The machine's security posture, for the dashboard.
+    pub security: tools::security::PostureCache,
     pub profile: ProfileStore,
     pub life: Life,
     pub quick: Arc<QuickModel>,
@@ -139,6 +141,7 @@ pub struct Runtime {
 impl Runtime {
     pub async fn new(settings: Settings) -> anyhow::Result<Arc<Self>> {
         let data = settings.app.data_path();
+        crate::usage::configure(&data);
         std::fs::create_dir_all(&data)?;
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700));
@@ -180,7 +183,15 @@ impl Runtime {
         let quick = QuickModel::new(catalog.clone(), &model);
         quick.follow(&bus);
 
+        let permissions_for_security = permissions.clone();
         let mut registry = Registry::new(permissions, Some(bus.clone()));
+        let audit = crate::audit::AuditLog::new(&data.join(crate::audit::AUDIT_FILE), registry.incognito.clone());
+        registry.permissions.set_audit(audit);
+        let checkpoints = Arc::new(crate::checkpoints::CheckpointStore::new(&data, registry.incognito.clone()));
+        registry.set_checkpoints(checkpoints.clone());
+        if settings.tools.enabled {
+            crate::checkpoints::register(&checkpoints, &mut registry);
+        }
         let screen_assistant: Arc<std::sync::OnceLock<std::sync::Weak<Assistant>>> =
             Arc::new(std::sync::OnceLock::new());
         let life = Life::new(Needs {
@@ -200,6 +211,9 @@ impl Runtime {
                 tools::shell::register(&mut registry);
             }
             tools::system::register(&mut registry, Some(bus.clone()));
+            let apps = Arc::new(tools::apps::AppCatalog::new(&data, registry.incognito.clone()));
+            tools::apps::register(&mut registry, &apps);
+            tools::media::register(&mut registry, &apps);
             let screen_cell = screen_assistant.clone();
             let screen_fallback_model = model.clone();
             let current_model_fn: tools::screen::CurrentModelFn = Arc::new(move || {
@@ -215,11 +229,14 @@ impl Runtime {
             });
             tools::screen::register(&mut registry, catalog.clone(), current_model_fn, data.clone());
             tools::web::register(&mut registry, settings.server.port);
+            tools::security::register(&mut registry, &settings.server.host);
             crate::connectors::agents::register(&crate::connectors::agents::Connectors::new(&settings, Some(bus.clone())), &mut registry);
-            crate::connectors::router::register(&mut registry);
+            crate::connectors::router::register(&mut registry, settings.budget.clone());
             if let Some(memory) = &memory {
                 tools::memory_tools::register(&mut registry, memory.clone());
             }
+            tools::bridge::register(&mut registry, settings.tools.allow_shell);
+            tools::voice_profile::register(&mut registry, &settings, &data);
         }
         let hermes = HermesRuns::new(HermesService::new(settings.hermes.clone(), &data, Some(bus.clone())), &registry);
         if settings.tools.enabled {
@@ -237,7 +254,7 @@ impl Runtime {
         let learner = SkillLearner::new(data.clone(), catalog.clone(), skills.clone(), &registry);
         runs.set_learner(learner.learner());
         crate::skills::learn::register(&learner, &mut registry);
-        let scheduler = Scheduler::new(&data, runs.clone(), bus.clone());
+        let scheduler = Scheduler::new(&data, runs.clone(), bus.clone(), settings.budget.clone());
         agents::scheduler::register(&scheduler, &mut registry);
         let pool = AgentPool::new(settings.clone(), catalog.clone(), bus.clone(), registry.later(), memory.clone());
         let meta = Meta::new(settings.models.clone(), catalog.clone(), pool.clone(), registry.later());
@@ -265,6 +282,7 @@ impl Runtime {
             settings.clone(), catalog.clone(), EventBus::new(), tools.clone(), None, "silent", None,
         ));
 
+        let security = tools::security::PostureCache::new(&settings.server.host, permissions_for_security);
         Ok(Arc::new(Self {
             config_model: settings.models.default.clone(),
             config_permission_mode: config_mode,
@@ -287,6 +305,7 @@ impl Runtime {
             mcp,
             mcp_server: JarvisMcp::new(&data),
             knowledge,
+            security,
             profile,
             life,
             quick,
@@ -310,6 +329,26 @@ impl Runtime {
     /// What a long-running Jarvis keeps doing in the background: connect the MCP servers
     /// (their tools arrive when they are ready) and keep the document index fresh.
     pub fn start_services(&self) {
+        // A copy of the memory and profile once a day (the last seven kept).
+        let (data, incognito) = (self.settings.app.data_path(), self.tools.incognito.clone());
+        tokio::spawn(async move {
+            let mut hourly = tokio::time::interval(std::time::Duration::from_secs(3600));
+            loop {
+                hourly.tick().await;
+                if incognito.load(std::sync::atomic::Ordering::Relaxed) {
+                    continue;
+                }
+                let data = data.clone();
+                match tokio::task::spawn_blocking(move || crate::backup::auto_backup(&data)).await {
+                    Ok(Ok(Some(made))) => tracing::info!("daily backup: {}", made.display()),
+                    Ok(Err(e)) => tracing::warn!("daily backup failed: {e}"),
+                    _ => {}
+                }
+            }
+        });
+        if let Some(audit) = self.tools.permissions.audit().cloned() {
+            tokio::task::spawn_blocking(move || audit.prune_old());
+        }
         let mcp = self.mcp.clone();
         tokio::spawn(async move {
             mcp.reload().await;

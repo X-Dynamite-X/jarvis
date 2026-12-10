@@ -198,7 +198,7 @@ impl Digest {
             loop {
                 let Some(digest) = me.upgrade() else { break };
                 if digest.due_now() {
-                    if let Err(e) = digest.build().await {
+                    if let Err(e) = crate::usage::with_role("digest", digest.build()).await {
                         tracing::info!("digest not built: {e}");
                     }
                 }

@@ -293,6 +293,12 @@ pub fn find_voice(id: &str) -> Option<&'static VoiceOption> {
     DIALECTS.dialects.get(dialect)?.voices.iter().find(|v| v.id == id)
 }
 
+/// A persona by id or alias; None when unknown.
+pub fn find_persona(id: &str) -> Option<&'static Persona> {
+    let key = id.trim();
+    PERSONAS.personas.get(key).or_else(|| PERSONAS.aliases.get(&key.to_lowercase()).and_then(|a| PERSONAS.personas.get(a)))
+}
+
 pub fn get_persona(id: &str, default: &str) -> &'static Persona {
     let key = id.trim();
     if let Some(p) = PERSONAS.personas.get(key) {

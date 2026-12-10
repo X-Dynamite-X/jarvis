@@ -166,6 +166,10 @@ pub trait Provider: Send + Sync {
     fn details(&self) -> Option<serde_json::Map<String, Value>> {
         None
     }
+    /// The model is computed on this machine and costs nothing.
+    fn runs_here(&self, _model: &str) -> bool {
+        false
+    }
 }
 
 /// Providers whose models may write a tool call as JSON text instead of using the tool
@@ -194,14 +198,62 @@ pub(crate) fn client(cfg: &ProviderConfig) -> reqwest::Client {
 }
 
 pub fn build(name: &str, cfg: &ProviderConfig) -> Option<Arc<dyn Provider>> {
-    Some(match cfg.kind.as_str() {
+    let inner: Arc<dyn Provider> = match cfg.kind.as_str() {
         "ollama" => Arc::new(ollama::Ollama::new(name, cfg)),
         "openai" => Arc::new(openai::OpenAi::new(name, cfg)),
         "anthropic" => Arc::new(anthropic::Anthropic::new(name, cfg)),
         "gemini" => Arc::new(gemini::Gemini::new(name, cfg)),
         "cli" => Arc::new(cli::Cli::new(name, cfg)),
         _ => return None,
-    })
+    };
+    let url = cfg.base_url.as_deref().unwrap_or("http://localhost").to_lowercase();
+    let local_server = cfg.kind == "ollama" && (url.contains("localhost") || url.contains("127.0.0.1"));
+    Some(Arc::new(Metered { inner, local_server }))
+}
+
+/// Counts each finished request in the usage log, under the caller's role.
+struct Metered {
+    inner: Arc<dyn Provider>,
+    /// An Ollama on this machine: its models (not "…cloud") cost nothing.
+    local_server: bool,
+}
+
+#[async_trait]
+impl Provider for Metered {
+    fn kind(&self) -> &'static str {
+        self.inner.kind()
+    }
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+    async fn list_models(&self) -> Result<Vec<String>, ProviderError> {
+        self.inner.list_models().await
+    }
+    fn details(&self) -> Option<serde_json::Map<String, Value>> {
+        self.inner.details()
+    }
+    fn runs_here(&self, model: &str) -> bool {
+        self.local_server && !model.ends_with("cloud")
+    }
+    fn stream(&self, request: Request) -> EventStream {
+        use futures::StreamExt;
+        let (provider, model) = (self.inner.name().to_string(), request.model.clone());
+        let (role, local) = (crate::usage::current_role(), self.runs_here(&model));
+        let started = std::time::Instant::now();
+        let mut first = None;
+        self.inner
+            .stream(request)
+            .inspect(move |event| match event {
+                Ok(StreamEvent::Delta(_) | StreamEvent::ToolCalls(_)) => {
+                    first.get_or_insert_with(std::time::Instant::now);
+                }
+                Ok(StreamEvent::Done(usage)) => {
+                    crate::usage::record_usage(&provider, &model, role, *usage, started, first, local);
+                }
+                Err(_) => {}
+            })
+            .boxed()
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

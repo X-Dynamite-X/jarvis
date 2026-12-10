@@ -413,7 +413,7 @@ impl Researcher {
         }
         let stop = Arc::new(Notify::new());
         self.live.lock().unwrap().insert(job.id.clone(), Live { stop: stop.clone(), finished: watch::Sender::new(false) });
-        tokio::spawn(self.clone().run(job.id.clone(), stop));
+        tokio::spawn(crate::usage::with_role("research", self.clone().run(job.id.clone(), stop)));
         Ok(job)
     }
 

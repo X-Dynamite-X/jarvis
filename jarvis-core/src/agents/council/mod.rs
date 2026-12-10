@@ -293,7 +293,12 @@ pub struct Claim(Arc<Council>);
 
 impl Claim {
     pub async fn solve(&self, request: &CouncilRequest) -> Result<CouncilResult, String> {
-        self.0.run(request).await
+        // A debate is several paid calls at once: none starts past the spending cap.
+        let spend = crate::budget::status(&self.0.settings.budget);
+        if spend.over() {
+            return Err(format!("the council would spend past the budget: {}", spend.reason));
+        }
+        crate::usage::with_role("council", self.0.run(request)).await
     }
 }
 

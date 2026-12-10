@@ -40,6 +40,19 @@ reqwest.workspace = true
 rusqlite.workspace = true
 secret-service.workspace = true
 sha2.workspace = true
+sha1.workspace = true
+sha3.workspace = true
+md-5.workspace = true
+blake2.workspace = true
+aes.workspace = true
+cbc.workspace = true
+hmac.workspace = true
+scrypt.workspace = true
+tar.workspace = true
+flate2.workspace = true
+similar.workspace = true
+shlex.workspace = true
+tempfile = "3"
 yaml_serde.workspace = true
 quick-xml.workspace = true
 zip.workspace = true
@@ -54,6 +67,3 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 unicode-normalization.workspace = true
 uuid.workspace = true
-
-[dev-dependencies]
-tempfile = "3"

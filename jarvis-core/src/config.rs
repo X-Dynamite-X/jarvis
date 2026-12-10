@@ -389,6 +389,25 @@ impl Default for KnowledgeConfig {
     }
 }
 
+/// Spending caps for cloud models (`crate::budget`). 0 = no cap.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BudgetConfig {
+    pub daily_usd: f64,
+    pub monthly_usd: f64,
+    /// The share of a cap that brings the warning.
+    pub warn_at: f64,
+    /// Past a cap: "local" answers with models on this machine only; "ask" asks once a
+    /// day (on screen) before spending more.
+    pub over: String,
+}
+
+impl Default for BudgetConfig {
+    fn default() -> Self {
+        Self { daily_usd: 0.0, monthly_usd: 0.0, warn_at: 0.8, over: "local".into() }
+    }
+}
+
 /// How Jarvis reaches an MCP server: a program it starts, or a URL.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -493,6 +512,7 @@ pub struct Settings {
     pub skills: SkillsConfig,
     pub mcp: McpConfig,
     pub knowledge: KnowledgeConfig,
+    pub budget: BudgetConfig,
     pub system_prompt: String,
     pub security_prompt: String,
     #[serde(skip)]
@@ -522,6 +542,7 @@ impl Default for Settings {
             skills: SkillsConfig::default(),
             mcp: McpConfig::default(),
             knowledge: KnowledgeConfig::default(),
+            budget: BudgetConfig::default(),
             system_prompt: FALLBACK_PROMPT.into(),
             security_prompt: String::new(),
             config_path: None,

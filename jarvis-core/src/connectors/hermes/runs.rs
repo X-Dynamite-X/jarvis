@@ -248,6 +248,8 @@ pub struct HermesRuns {
     testing: AtomicBool,
     http: reqwest::Client,
     retry_delay: Duration,
+    /// The apps the user lets Hermes ask Jarvis to open.
+    apps: Option<Arc<crate::tools::apps::AppCatalog>>,
 }
 
 impl HermesRuns {
@@ -257,6 +259,7 @@ impl HermesRuns {
             incognito: registry.incognito.clone(), book: Mutex::default(), testing: AtomicBool::new(false),
             http: reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).build().unwrap_or_default(),
             retry_delay: Duration::from_secs(1),
+            apps: registry.apps(),
         });
         runs.load();
         runs
@@ -558,6 +561,9 @@ impl HermesRuns {
         if tokens > 0 {
             self.count(0, tokens);
         }
+        if self.book.lock().unwrap().runs.get(&id).is_some_and(|r| r.state == "done") {
+            self.open_requested(&id).await;
+        }
         let state = {
             let mut book = self.book.lock().unwrap();
             // The final record is always written.
@@ -575,6 +581,26 @@ impl HermesRuns {
         let _ = done.send(true);
     }
 
+    /// Open what Hermes asked for, only among the apps the user gave it.
+    async fn open_requested(&self, id: &str) {
+        let mut wanted = vec![];
+        self.edit(id, |run| (run.output, wanted) = crate::tools::apps::take_requests(&run.output));
+        let Some(apps) = &self.apps else { return };
+        for app_id in wanted {
+            let Some(app) = apps.get(&app_id).filter(|a| apps.level(a, "hermes") == "open") else {
+                self.edit(id, |run| run.opened.push(format!("✕ {app_id}")));
+                continue;
+            };
+            let result = crate::tools::apps::open_app(apps, &app, false).await;
+            let mark = if result.is_err() { "✕ " } else { "" };
+            self.edit(id, |run| run.opened.push(format!("{mark}{}", app.name)));
+            if let Some(bus) = &self.bus {
+                let said = result.unwrap_or_else(|e| format!("error: {e}"));
+                bus.publish("log", json!({"message": format!("Hermes: {said}")}));
+            }
+        }
+    }
+
     async fn abort(&self, id: &str) {
         let remote = self.book.lock().unwrap().runs.get(id).map(|r| r.remote_id.clone()).unwrap_or_default();
         if !remote.is_empty() {
@@ -586,7 +612,8 @@ impl HermesRuns {
         let prompt = self.book.lock().unwrap().runs.get(id).map(|r| r.prompt.clone()).unwrap_or_default();
         let body = json!({
             "input": prompt,
-            "instructions": task_instructions(Local::now().date_naive()),
+            "instructions": task_instructions(Local::now().date_naive())
+                + &self.apps.as_ref().map(|a| a.hermes_note()).unwrap_or_default(),
             "session_id": format!("jarvis-{id}"),
         });
         let resp = self
@@ -691,6 +718,17 @@ impl HermesRuns {
                 let usage = &event["usage"];
                 let model = self.served_model(id, event).await;
                 let first = self.service.options().usable_models().first().map(|m| m.model.clone());
+                if usage.as_object().is_some_and(|u| !u.is_empty()) {
+                    // Hermes's calls go into the same accounting as Jarvis's own.
+                    let count = |keys: &[&str]| keys.iter().find_map(|k| usage[*k].as_u64().filter(|n| *n > 0)).unwrap_or(0);
+                    let tokens = crate::providers::Usage {
+                        input_tokens: count(&["input_tokens", "prompt_tokens"]),
+                        output_tokens: count(&["output_tokens", "completion_tokens"]),
+                        cached_tokens: count(&["cache_read_tokens"]),
+                    };
+                    let name = if model.is_empty() { "hermes-agent" } else { model.as_str() };
+                    crate::usage::record_usage("hermes", name, "chat", tokens, std::time::Instant::now(), None, false);
+                }
                 // "completed" with completed:false is a partial answer, not a success.
                 let ok = ending == "completed" && event["completed"] != false;
                 self.edit(id, |run| {

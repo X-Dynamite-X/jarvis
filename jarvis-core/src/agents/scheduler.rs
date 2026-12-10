@@ -346,6 +346,7 @@ pub struct Scheduler {
     /// One scheduled run at a time.
     busy: tokio::sync::Mutex<()>,
     clock: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    budget: crate::config::BudgetConfig,
 }
 
 fn utc_now() -> DateTime<Utc> {
@@ -353,7 +354,7 @@ fn utc_now() -> DateTime<Utc> {
 }
 
 impl Scheduler {
-    pub fn new(data: &std::path::Path, runner: Arc<TaskRunner>, bus: EventBus) -> Arc<Self> {
+    pub fn new(data: &std::path::Path, runner: Arc<TaskRunner>, bus: EventBus, budget: crate::config::BudgetConfig) -> Arc<Self> {
         let file = JsonFile::new(data.join("schedules.json"));
         let schedules = file
             .read::<Saved>()
@@ -369,6 +370,7 @@ impl Scheduler {
             schedules: Mutex::new(schedules),
             busy: tokio::sync::Mutex::new(()),
             clock: Mutex::new(None),
+            budget,
         })
     }
 
@@ -526,6 +528,11 @@ impl Scheduler {
         if busy.is_err() || self.runner.active().is_some() {
             // Someone else is working: try again a little later.
             self.change(id, |s| s.next_run = now() + BUSY_RETRY_S);
+            return Ok(false);
+        }
+        let spend = crate::budget::status(&self.budget);
+        if spend.over() && !manual {
+            self.finish(id, "skipped", &format!("budget: {}", spend.reason), false);
             return Ok(false);
         }
         let waiting = Arc::new(Mutex::new(vec![]));
@@ -726,7 +733,7 @@ mod tests {
         registry.add(Tool::new("touch", "", json!({}), Risk::Write, |_| async { Ok("made".to_string()) }));
         let runner = TaskRunner::new(dir.path(), Arc::new(provider.catalog()), &registry, "fake/m", 500);
         let _registry = registry.share();
-        let scheduler = Scheduler::new(dir.path(), runner, bus);
+        let scheduler = Scheduler::new(dir.path(), runner, bus, Default::default());
         let job = scheduler.add("touch the file", "every 30 minutes", "once").unwrap();
         assert_eq!(scheduler.run_now(&job.id, false).await, Ok(true));
         let job = scheduler.get(&job.id).unwrap();
@@ -739,7 +746,7 @@ mod tests {
         drop(seen);
         // Saved, and read back by a new scheduler.
         let again = Scheduler::new(dir.path(), TaskRunner::new(dir.path(), Arc::new(provider.catalog()),
-            &Registry::new(PermissionManager::new("full", None, 1.0).unwrap(), None), "fake/m", 500), EventBus::new());
+            &Registry::new(PermissionManager::new("full", None, 1.0).unwrap(), None), "fake/m", 500), EventBus::new(), Default::default());
         assert_eq!(again.get(&job.id).unwrap().waiting.len(), 1);
     }
 

@@ -4,19 +4,24 @@
 //! arguments), a short human summary for the confirmation, and an async handler. Output
 //! written by someone else (web pages, files, programs) is fenced as untrusted text.
 
+pub mod apps;
+pub mod bridge;
 pub mod calc;
 pub mod documents;
 pub mod exec;
 pub mod files;
 pub mod hints;
+pub mod media;
 pub mod meta;
 pub mod memory_tools;
 pub mod paths;
 pub mod screen;
+pub mod security;
 pub mod shell;
 pub mod shell_policy;
 pub mod system;
 pub mod utility;
+pub mod voice_profile;
 pub mod web;
 
 use std::collections::BTreeMap;
@@ -67,6 +72,8 @@ pub struct Tool {
     pub private: bool,
     /// Words that bring the tool to a lean model's attention (your skills' own words).
     pub triggers: Vec<String>,
+    /// A description written when it is read (one that names what is installed now).
+    pub described: Option<Arc<dyn Fn() -> String + Send + Sync>>,
 }
 
 impl Tool {
@@ -87,6 +94,7 @@ impl Tool {
             timeout: Some(DEFAULT_TIMEOUT),
             private: false,
             triggers: vec![],
+            described: None,
         }
     }
 
@@ -114,6 +122,10 @@ impl Tool {
         self.timeout = timeout;
         self
     }
+    pub fn with_description(mut self, f: impl Fn() -> String + Send + Sync + 'static) -> Self {
+        self.described = Some(Arc::new(f));
+        self
+    }
     pub fn triggers(mut self, words: Vec<String>) -> Self {
         self.triggers = words;
         self
@@ -122,9 +134,14 @@ impl Tool {
     pub fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: self.name.clone(),
-            description: self.description.clone(),
+            description: self.text(),
             parameters: self.parameters.clone(),
         }
+    }
+
+    /// What the tool does, as the model reads it.
+    pub fn text(&self) -> String {
+        self.described.as_ref().map_or_else(|| self.description.clone(), |f| f())
     }
 
     pub fn describe(&self, args: &Value) -> String {
@@ -163,6 +180,15 @@ impl ToolResult {
     }
 }
 
+/// What the audit row of one call says about how it went.
+#[derive(Default)]
+struct Trail {
+    risk: String,
+    decision: Option<&'static str>,
+    by: String,
+    seconds: Option<f64>,
+}
+
 /// Told about every tool call that ran: its name, arguments and result.
 pub type Observer = Arc<dyn Fn(&str, &Value, &ToolResult) + Send + Sync>;
 
@@ -187,6 +213,10 @@ pub struct Registry {
     pub incognito: Arc<std::sync::atomic::AtomicBool>,
     observers: Vec<Observer>,
     later: Later,
+    /// A save point before calls that change files.
+    checkpoints: Option<Arc<crate::checkpoints::CheckpointStore>>,
+    /// What the apps list allows each app.
+    app_policy: Option<apps::AppPolicy>,
 }
 
 impl Registry {
@@ -199,6 +229,8 @@ impl Registry {
             incognito: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             observers: vec![],
             later: Later::default(),
+            checkpoints: None,
+            app_policy: None,
         }
     }
 
@@ -282,22 +314,73 @@ impl Registry {
             .iter()
             .map(|t| {
                 let risk = (t.assess)(&json!({})).risk;
-                json!({"name": t.name, "description": t.description, "risk": risk.as_str(),
+                json!({"name": t.name, "description": t.text(), "risk": risk.as_str(),
                        "tags": t.tags, "parameters": t.parameters})
             })
             .collect()
     }
 
     pub async fn execute(&self, name: &str, arguments: Value) -> ToolResult {
-        let Some(tool) = self.tool(name) else {
-            return ToolResult { ok: false, output: format!("unknown tool {name:?}"), untrusted: false };
-        };
         let arguments = if arguments.is_object() { arguments } else { json!({}) };
-        if tool.private && self.incognito.load(std::sync::atomic::Ordering::Relaxed) {
-            return ToolResult { ok: false, output: "not available in incognito mode".into(), untrusted: false };
+        let mut trail = Trail::default();
+        let result = self.run_call(name, &arguments, &mut trail).await;
+        if let Some(log) = self.permissions.audit() {
+            log.record(crate::audit::Entry {
+                kind: "call",
+                tool: name.into(),
+                arguments,
+                risk: trail.risk,
+                decision: trail.decision.unwrap_or("allowed").into(),
+                decided_by: trail.by,
+                ok: Some(result.ok),
+                detail: if result.ok { String::new() } else { result.output.clone() },
+                seconds: trail.seconds,
+                source: self.permissions.source.clone(),
+            })
+            .await;
         }
-        let assessment = (tool.assess)(&arguments);
-        let mut summary = tool.describe(&arguments);
+        result
+    }
+
+    /// Let the apps list decide the calls that act on one app.
+    pub fn set_app_policy(&mut self, policy: apps::AppPolicy) {
+        self.app_policy = Some(policy);
+    }
+
+    /// The installed apps, when the apps list is in use.
+    pub fn apps(&self) -> Option<Arc<apps::AppCatalog>> {
+        self.app_policy.as_ref().map(|p| p.catalog.clone())
+    }
+
+    /// Keep a save point before a call that changes files.
+    pub fn set_checkpoints(&mut self, store: Arc<crate::checkpoints::CheckpointStore>) {
+        self.checkpoints = Some(store);
+    }
+
+    async fn save_point(&self, name: &str, arguments: &Value, risk: Risk, summary: &str) -> Option<crate::checkpoints::Checkpoint> {
+        let store = self.checkpoints.clone()?;
+        let (name, arguments, summary) = (name.to_string(), arguments.clone(), summary.to_string());
+        let saved = tokio::task::spawn_blocking(move || {
+            let targets = crate::checkpoints::targets_for(&name, &arguments, risk);
+            store.before(&name, &targets, &summary)
+        });
+        // A failed snapshot must not block the work.
+        saved.await.ok().flatten()
+    }
+
+    async fn run_call(&self, name: &str, arguments: &Value, trail: &mut Trail) -> ToolResult {
+        let refuse = |output: &str| ToolResult { ok: false, output: output.into(), untrusted: false };
+        let Some(tool) = self.tool(name) else {
+            trail.decision = Some("unknown");
+            return refuse(&format!("unknown tool {name:?}"));
+        };
+        if tool.private && self.incognito.load(std::sync::atomic::Ordering::Relaxed) {
+            (trail.decision, trail.by) = (Some("blocked"), "incognito".into());
+            return refuse("not available in incognito mode");
+        }
+        let assessment = (tool.assess)(arguments);
+        trail.risk = assessment.risk.as_str().into();
+        let mut summary = tool.describe(arguments);
         if !assessment.reason.is_empty() {
             summary = format!("{summary} — {}", assessment.reason);
         }
@@ -314,21 +397,38 @@ impl Registry {
             result
         };
         if assessment.blocked {
-            return finish(ToolResult {
-                ok: false,
-                output: format!("refused: {}", assessment.reason),
-                untrusted: false,
-            });
+            (trail.decision, trail.by) = (Some("blocked"), "rule".into());
+            return finish(refuse(&format!("refused: {}", assessment.reason)));
         }
-        let approved = self.permissions.require(name, &arguments, assessment.risk, &summary).await;
+        let (verdict, app) = match &self.app_policy {
+            Some(policy) => policy.judge(name, arguments, assessment.risk).await,
+            None => (apps::Verdict::Usual, None),
+        };
+        let app_name = app.map_or_else(|| "this app".to_string(), |a| a.name);
+        if verdict == apps::Verdict::Block {
+            (trail.decision, trail.by) = (Some("blocked"), "app list".into());
+            return finish(refuse(&format!("blocked: {app_name} is switched off for Jarvis in the apps list")));
+        }
+        let (approved, by) = if verdict == apps::Verdict::Allow {
+            if let Some(bus) = &self.bus {
+                bus.publish("log", json!({"message": format!("{name}: allowed for {app_name} in the apps list")}));
+            }
+            (true, "app list".to_string())
+        } else {
+            let ask = crate::permissions::Ask::default();
+            self.permissions.decide(name, arguments, assessment.risk, &summary, ask).await
+        };
+        (trail.decision, trail.by) = (Some(if approved { "allowed" } else { "denied" }), by);
         if !approved {
             let output = if crate::permissions::unattended().is_some() {
                 "unattended: waits for your approval"
             } else {
                 "permission denied by the user"
             };
-            return finish(ToolResult { ok: false, output: output.into(), untrusted: false });
+            return finish(refuse(output));
         }
+        let point = self.save_point(name, arguments, assessment.risk, &summary).await;
+        let started = std::time::Instant::now();
         let run = (tool.handler)(arguments.clone());
         let outcome = match tool.timeout {
             Some(limit) => match tokio::time::timeout(limit, run).await {
@@ -337,12 +437,16 @@ impl Registry {
             },
             None => run.await,
         };
+        trail.seconds = Some(started.elapsed().as_secs_f64());
+        if let (Some(store), Some(point)) = (self.checkpoints.clone(), point) {
+            let _ = tokio::task::spawn_blocking(move || store.after(point)).await;
+        }
         let result = match outcome {
             Ok(output) => ToolResult { ok: true, output, untrusted: tool.untrusted_output },
             Err(error) => ToolResult { ok: false, output: format!("error: {error}"), untrusted: false },
         };
         for observer in &self.observers {
-            observer(name, &arguments, &result);
+            observer(name, arguments, &result);
         }
         finish(result)
     }

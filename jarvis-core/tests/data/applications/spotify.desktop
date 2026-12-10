@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Spotify
+Exec=spotify %U
+Categories=Audio;Music;Player;AudioVideo;

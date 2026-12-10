@@ -165,7 +165,7 @@ impl VoicePipeline {
 
     pub async fn stop(&self) {
         self.running.store(false, Ordering::Relaxed);
-        self.permissions.set_confirmer(None);
+        self.permissions.set_confirmer("", None);
         self.player.stop();
         if let Some(task) = self.task.lock().unwrap().take() {
             task.abort();
@@ -191,7 +191,7 @@ impl VoicePipeline {
 
     fn attach_confirmer(self: &Arc<Self>) {
         let me = Arc::downgrade(self);
-        self.permissions.set_confirmer(Some(Arc::new(move |request: ConfirmationRequest| {
+        self.permissions.set_confirmer("voice", Some(Arc::new(move |request: ConfirmationRequest| {
             let me = me.clone();
             Box::pin(async move {
                 match me.upgrade() {

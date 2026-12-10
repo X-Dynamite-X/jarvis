@@ -359,7 +359,7 @@ impl Monitor {
         let me = Arc::downgrade(self);
         *clock = Some(tokio::spawn(async move {
             while let Some(monitor) = me.upgrade() {
-                monitor.tick(now()).await;
+                crate::usage::with_role("monitor", monitor.tick(now())).await;
                 drop(monitor);
                 tokio::time::sleep(TICK).await;
             }

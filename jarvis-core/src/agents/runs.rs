@@ -363,7 +363,7 @@ impl TaskRunner {
         let stop = live.stop.clone();
         self.book.lock().unwrap().live.insert(id.into(), live);
         self.change(id, |_| ());
-        let work = self.clone().drive(id.to_string(), resuming, stop);
+        let work = crate::usage::with_role("task", self.clone().drive(id.to_string(), resuming, stop));
         // A run started by an unattended job stays unattended.
         match unattended() {
             Some(deferred) => tokio::spawn(UNATTENDED.scope(deferred, work)),

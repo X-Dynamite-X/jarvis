@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
+use crate::audit::AuditLog;
 use crate::events::{now, EventBus};
 
 /// The actions an unattended job wanted but could not do alone.
@@ -128,7 +129,8 @@ pub type Confirmer =
 
 struct Inner {
     mode: String,
-    pending: HashMap<String, (ConfirmationRequest, oneshot::Sender<bool>)>,
+    /// Each question, and where its answer goes: (approved, who answered).
+    pending: HashMap<String, (ConfirmationRequest, oneshot::Sender<(bool, String)>)>,
 }
 
 #[derive(Clone)]
@@ -137,7 +139,9 @@ pub struct PermissionManager {
     bus: Option<EventBus>,
     pub timeout: Duration,
     pub source: String,
-    confirmer: Arc<Mutex<Option<Confirmer>>>,
+    /// The other way to answer (the terminal or the voice), with its name for the audit.
+    confirmer: Arc<Mutex<Option<(String, Confirmer)>>>,
+    audit: Arc<std::sync::OnceLock<AuditLog>>,
 }
 
 impl PermissionManager {
@@ -151,6 +155,7 @@ impl PermissionManager {
             timeout: Duration::from_secs_f64(timeout_secs.max(1.0)),
             source: "web".into(),
             confirmer: Arc::new(Mutex::new(None)),
+            audit: Arc::default(),
         })
     }
 
@@ -169,8 +174,18 @@ impl PermissionManager {
         Ok(mode.into())
     }
 
-    pub fn set_confirmer(&self, confirmer: Option<Confirmer>) {
-        *self.confirmer.lock().unwrap() = confirmer;
+    /// Who else may answer, named for the audit log ("terminal", "voice").
+    pub fn set_confirmer(&self, name: &str, confirmer: Option<Confirmer>) {
+        *self.confirmer.lock().unwrap() = confirmer.map(|c| (name.to_string(), c));
+    }
+
+    /// Keep a lasting row of each decision.
+    pub fn set_audit(&self, log: AuditLog) {
+        let _ = self.audit.set(log);
+    }
+
+    pub fn audit(&self) -> Option<&AuditLog> {
+        self.audit.get()
     }
 
     pub fn pending(&self) -> Vec<ConfirmationRequest> {
@@ -182,10 +197,14 @@ impl PermissionManager {
 
     /// Answer a pending question (dashboard button). False when it is gone.
     pub fn resolve(&self, id: &str, approved: bool) -> bool {
+        self.resolve_by(id, approved, "dashboard")
+    }
+
+    pub fn resolve_by(&self, id: &str, approved: bool, by: &str) -> bool {
         let found = self.inner.lock().unwrap().pending.remove(id);
         match found {
             Some((request, tx)) => {
-                let _ = tx.send(approved);
+                let _ = tx.send((approved, by.to_string()));
                 self.announce(&request, approved);
                 true
             }
@@ -208,24 +227,45 @@ impl PermissionManager {
     }
 
     pub async fn require_with(&self, tool: &str, arguments: &Value, risk: Risk, summary: &str, ask: Ask) -> bool {
+        let (approved, by) = self.decide(tool, arguments, risk, summary, ask).await;
+        if let Some(log) = self.audit.get() {
+            log.record(crate::audit::Entry {
+                kind: "approval",
+                tool: tool.into(),
+                arguments: arguments.clone(),
+                risk: risk.as_str().into(),
+                decision: if approved { "allowed" } else { "denied" }.into(),
+                decided_by: by,
+                detail: summary.into(),
+                source: self.source.clone(),
+                ..Default::default()
+            })
+            .await;
+        }
+        approved
+    }
+
+    /// Whether the action may run, and who decided: the mode, the dashboard, the
+    /// terminal or the voice, a timeout. Writes no audit row (the caller does).
+    pub async fn decide(&self, tool: &str, arguments: &Value, risk: Risk, summary: &str, ask: Ask) -> (bool, String) {
         let always_ask = ask.always || ask.on_screen;
         if let Some(deferred) = unattended() {
             if matches!(risk, Risk::Read | Risk::Safe) && !always_ask {
-                return true;
+                return (true, "auto (unattended)".into());
             }
             let summary = if summary.is_empty() { tool } else { summary };
             deferred.lock().unwrap().push(
                 json!({"tool": tool, "arguments": arguments, "risk": risk.as_str(), "summary": summary}),
             );
-            return false;
+            return (false, "unattended: waits for your approval".into());
         }
         let mode = self.mode();
         if !always_ask && auto_allowed(&mode, risk) {
-            return true;
+            return (true, format!("auto ({mode})"));
         }
         let confirmer = self.confirmer.lock().unwrap().clone().filter(|_| !ask.on_screen);
         if self.bus.is_none() && confirmer.is_none() {
-            return false; // nobody to ask: never do something risky silently
+            return (false, "nobody to ask".into()); // never do something risky silently
         }
         let request = ConfirmationRequest {
             id: format!("cfm_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]),
@@ -244,11 +284,11 @@ impl PermissionManager {
         }
         // The dashboard and the confirmer (voice, terminal) race; the first answer wins.
         let manager = self.clone();
-        let from_confirmer = confirmer.map(|ask| {
+        let from_confirmer = confirmer.map(|(name, ask)| {
             let request = request.clone();
             tokio::spawn(async move {
                 let answer = ask(request.clone()).await;
-                manager.resolve(&request.id, answer);
+                manager.resolve_by(&request.id, answer, &name);
             })
         });
         let answer = match tokio::time::timeout(self.timeout, rx).await {
@@ -257,7 +297,7 @@ impl PermissionManager {
                 if self.inner.lock().unwrap().pending.remove(&request.id).is_some() {
                     self.announce(&request, false);
                 }
-                false
+                (false, "timeout".into())
             }
         };
         if let Some(task) = from_confirmer {
@@ -306,7 +346,7 @@ mod tests {
     #[tokio::test]
     async fn confirmer_answers() {
         let pm = PermissionManager::new("strict", None, 5.0).unwrap();
-        pm.set_confirmer(Some(Arc::new(|r: ConfirmationRequest| {
+        pm.set_confirmer("terminal", Some(Arc::new(|r: ConfirmationRequest| {
             Box::pin(async move { r.tool == "ok" })
         })));
         assert!(pm.require("ok", &json!({}), Risk::Write, "").await);
