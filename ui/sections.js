@@ -1169,7 +1169,7 @@
     }
 
     grid.innerHTML = filtered.slice(0, 80).map((a) => `
-      <div class="row-card">
+      <div class="row-card app-card">
         <div class="row-main">
           <div class="row-title">${esc(a.name || a.id)} ${a.name_ar && a.name_ar !== a.name ? `<span class="muted">(${esc(a.name_ar)})</span>` : ""}</div>
           <div class="row-sub">${esc(a.group || a.kind || "app")}${a.comment ? ` • ${esc(String(a.comment).slice(0, 64))}` : ""}</div>

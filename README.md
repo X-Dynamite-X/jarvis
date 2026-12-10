@@ -11,6 +11,10 @@ Jarvis, rewritten in Rust as a desktop app.
 
 ## Run
 
+Speech-to-text runs on the GPU through Vulkan, so building needs `libvulkan-dev` and
+`glslc` (`cargo build --release -p jarvis-core --no-default-features` builds without them,
+CPU only).
+
 ```bash
 cargo build --release
 ./target/release/jarvis import          # once: memory, profile and skills from Jarvis
@@ -19,10 +23,45 @@ cargo build --release
 ./target/release/jarvis serve           # or: the dashboard in a browser, port 8766
 ./target/release/jarvis chat            # or: chat in the terminal (--once "question")
 ./target/release/jarvis tools           # the tools and their risks
+./target/release/jarvis doctor          # is everything in place (keys, speech, providers…)
+./target/release/jarvis logs -f         # Jarvis's log, <data>/logs/jarvis.log, secrets masked
 ```
+
+To keep Jarvis running after you close the window (reminders, Telegram, phone calls):
+
+```bash
+./target/release/jarvis install-service --enable   # systemd --user unit jarvis-rs.service
+```
+
+The desktop app then opens that Jarvis instead of starting a second one. `jarvis serve`
+refuses to start while another Jarvis runs. `<data>/server.json` says where the running
+one listens; `scripts/twring_turn.py` reads it.
+
+Other commands: `jarvis memory` (list, search, add, forget, clear), `jarvis device`
+(a key for your phone or tablet, removable one by one), `jarvis hermes` (status, models,
+on/off, skills, update, rollback), `jarvis models`, `jarvis config` (`--prompt`),
+`jarvis council "task"`, `jarvis popup` (`--install-hotkey` on XFCE), `jarvis backup`,
+`jarvis usage`, `jarvis audit`, `jarvis eval`, `jarvis index`, `jarvis mcp`.
+
+## Debian package
+
+```bash
+scripts/build_deb.sh            # release build, then target/debian/jarvis-rs_<version>_<arch>.deb
+sudo apt install ./target/debian/jarvis-rs_0.1.0_amd64.deb
+systemctl --user enable --now jarvis-rs.service   # optional: keep it running
+```
+
+The package holds both programs, a menu entry, the default config in
+`/usr/share/jarvis-rs/config` (used when no other `jarvis.toml` is found; copy it to
+`~/.config/jarvis-rs/` to change it), the Twring scripts, and a `systemd --user` unit that
+nobody has enabled yet.
 
 Settings live in `config/jarvis.toml` (the same layout as the Python version's) and it also
 reads `config/prompts/`. Keys come from `.env`, never from the file.
+
+Gmail and Google Calendar need `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env` (a
+"desktop app" OAuth client). The refresh token lives in the system keyring under the same
+names as Jarvis's, so a connection made in one app works in the other.
 
 Data is kept in `~/.local/share/jarvis-rs` (folder 0700, files 0600). `jarvis import`:
 - copies Jarvis's `memory.db` with `VACUUM INTO`, which is safe while Jarvis runs;
@@ -45,9 +84,12 @@ start.
 | `tools/shell_policy.rs` | the bash parser that decides read / write / danger / blocked |
 | `tools/exec.rs` | clean environment, process-group kill, bubblewrap sandbox |
 | `tools/{files,shell,system,web,memory_tools,utility}.rs` | the tools (`calc.rs`: the safe calculator) |
-| `life/` | notes, reminders (`when.rs` reads the time in a sentence), tasks, modes |
+| `tools/documents.rs` | `file_ask` (PDF through `pdftotext`; Word, Excel and PowerPoint read directly) and `fact_check` |
+| `life/` | notes, reminders (`when.rs` reads the time in a sentence), tasks, modes, calendar, Gmail inbox, morning digest, proactive offers |
+| `google/` | Google sign-in (PKCE, loopback), the refresh token in the keyring (shared with Jarvis) |
+| `quick.rs` | the small model for short jobs (sorting mail, the digest) |
 | `tools/hints.rs` | the lean, request-filtered tool list for local models |
-| `server/` | the dashboard API (token, host and origin checks); `life_routes.rs`, `desktop_routes.rs` |
+| `server/` | the dashboard API (token, host and origin checks); `life_routes.rs`, `desktop_routes.rs`, `google_routes.rs`, `day_routes.rs` (digest, proactive, quick ask) |
 | `import.rs` | the one-time copy from Jarvis |
 | `jarvis-desktop/` | the Tauri window and tray |
 | `ui/` | Jarvis's dashboard, built into the program |
@@ -61,9 +103,9 @@ permissions, the assistant loop and import.
 |---|---|---|
 | 1 Core | window, chat, 4 providers, streaming, permissions, files, shell, system, web, memory, conversations, import | **done** |
 | 2 Voice | identity (8 dialects, 7 personas, gender agreement, Arabic numbers, Latin words in Arabic letters), wake word, whisper.cpp / Groq / ElevenLabs speech-to-text, edge / ElevenLabs / Piper voices, the voice loop, spoken confirmations, profile and voice routes | **done** (see below for what is left) |
-| 3 Life | reminders, notes and tasks, modes, calendar, Gmail inbox, morning digest, proactive offers, desktop routes | **in progress:** notes, reminders, tasks, modes ("teach me" too), the desktop panels, calculator, unit conversion and world clock are done; calendar, Gmail, the digest and proactive offers are next |
-| 4 Agents | task runs, scheduler, council, agent pool, research, page monitor, coding-agent connectors, Hermes, router, learned skills, custom skills, MCP client and server, knowledge index | |
-| 5 Rest | security tools, screen and AT-SPI control, embedded browser, Telegram, Twring, audit log, backup, usage and budget, evals, `.deb` | |
+| 3 Life | reminders, notes and tasks, modes, calendar, Gmail inbox, morning digest, proactive offers, asking files, fact checks, the quick-ask popup, desktop routes | **done** (the quick ask's agent mode waits for phase 4 runs; `fact_check` from the screen waits for the phase 5 screen tools) |
+| 4 Agents | task runs, scheduler, council, agent pool, research, page monitor, coding-agent connectors and the `cli` provider, Hermes, router, learned skills, custom skills, MCP client and server, knowledge index | **done** (`jarvis index eval` comes with the phase 5 evals) |
+| 5 Rest | evals (including `jarvis index eval`), security tools, screen and AT-SPI control, office files, apps and media, embedded browser (tools), Telegram, Twring calls, audit log, backup, checkpoints, usage and budget, fallback models, memory layers and map, the Hermes memory bridge, `doctor` / `logs` / `install-service` / `device` / `memory` / `hermes` commands | **done**, with the `.deb` package and the commands `models`, `config`, `council`, `popup`, `setup`, `voices`, `tts-test`, `ptt`, `voice-enroll` / `voice-verify` |
 
 A route of a later phase answers `501` with a short reason. The dashboard shows that
 reason in the section and keeps working.
@@ -71,10 +113,24 @@ reason in the section and keeps working.
 ## Voice
 
 ```bash
-./target/release/jarvis voice-setup     # once: Whisper large-v3-turbo (q5_0, 550 MB)
+./target/release/jarvis voice-setup     # once: Whisper large-v3-turbo (q8_0, 870 MB; q5_0 still works)
 ./target/release/jarvis say "أهلين"      # check the voice
 ./target/release/jarvis voice           # say "hey jarvis" (--no-wake: listen at once)
+./target/release/jarvis ptt             # one question, no wake word
+./target/release/jarvis setup           # your name and gender, the assistant's dialect and voice
+./target/release/jarvis voices          # every voice (--elevenlabs, --search for ElevenLabs ones)
+./target/release/jarvis tts-test --voice egyptian.f2   # hear one without saving it
 ```
+
+**Speaker voiceprint (optional).** `jarvis voice-enroll` records five sentences and keeps
+your voiceprint in `<data>/voiceprint.json` (the speaker model, about 25 MB, is downloaded
+once). With `[voice] speaker_id = true`, every spoken turn is compared with it:
+- your voice: everything works as before;
+- maybe yours: Jarvis answers, but a spoken "yes" approves nothing (the screen decides);
+- someone else's: only the time and the weather, no memory, no other tool.
+
+`jarvis voice-verify` shows how your voice scores (`--forget` deletes the voiceprint).
+A recording or a cloned voice can fool it: it is a convenience, not strong security.
 
 The dashboard's voice button, push-to-talk, "speak this reply" and the voice settings
 work the same as in the Python version.
@@ -96,17 +152,57 @@ Measured on this laptop (i5-1335U, busy):
   faster-whisper takes 24 s;
 - an Arabic sentence took 33 s, also correct.
 
-Still to do in the voice:
-- **Speed:** a faster local speech-to-text, via CTranslate2 bindings or a smaller model.
-- **Interrupting by speaking:** the stop button works; talking over a reply does not stop
-  it yet.
-- **Not ported yet:** echo cancellation, the speaker voiceprint, the "jarvis" voice
-  effect, and the ElevenLabs credits display.
+**Interrupting by speaking.** Talk over a reply and it stops; Jarvis then hears the
+rest of your sentence, the first words included. It works where Jarvis cannot hear itself:
+- with headphones (`[voice] echo_guard = "auto"` finds them by the output's name and port,
+  or `"headphones"` forces it);
+- on speakers with `echo_guard = "aec"`, which loads PipeWire's WebRTC echo canceller
+  (`module-echo-cancel`, until PipeWire restarts) and uses it for Jarvis only.
+
+**The "jarvis" voice effect** (`[voice] voice_fx = "jarvis"`, always on in J.A.R.V.I.S.
+mode): a slightly deeper English voice, studio EQ, two faint reflections and soft
+leveling. Arabic comes out sample for sample as in the Python version; English differs by
+under 0.1% of full scale. Gemini Live, which plays as it streams, is not processed.
+
+**ElevenLabs credits:** shown in the voice settings and by `jarvis doctor`, low under 1,000
+characters or 10% of the plan.
+
+Speech-to-text speed: Whisper runs on the built-in GPU through Vulkan. On this laptop
+(i5-1335U, Iris Xe) a short sentence takes about 6 s, against about 27 s on the CPU; the
+first one after a start takes about 20 s while the model loads. q8_0 is 13% quicker than
+q5_0 on the CPU (now the default). Fitting Whisper's window to the clip is quicker still
+but turns Arabic numbers wrong ("ساعة عشرة" → "19"), so it is not used. Flash attention
+and OpenMP are not quicker. `[voice] stt_engine = "groq"` is quicker again, but sends the
+audio over the internet.
 
 ## Differences from Jarvis today
 
 - **Voice:** Rust-native engines only. XTTS, Audar and Kokoro are not ported (decided
-  2026-12-05).
+  2026-12-05), and with them `voice-clone` and `voice-bootstrap-audar`.
+- **`popup` and `ptt`:** they find the running Jarvis through `<data>/server.json`, so
+  there is no `--port`. `ptt` uses the running Jarvis when there is one.
 - **The shell policy:** its own bash tokenizer instead of `bashlex`, with the same rule.
   Anything it cannot prove to be a read is at least a write, and text it cannot parse
   is a danger.
+- **PDF text:** `pdftotext` (poppler-utils) instead of `pypdf`. Pages and their labels
+  are the same; spacing inside a page can differ.
+- **Hermes:** all of it, the memory bridge included. As in Jarvis, the bridge works only
+  when Hermes runs on this computer.
+- **The embedded browser:** its tools only (`browser_open`, `browser_read`,
+  `browser_click`, `browser_type`). The live view in the dashboard, app views, embedded
+  VS Code and `open_in_jarvis` are not ported, by choice.
+- **Images:** `image_edit` writes WebP without loss only (no lossy WebP encoder).
+- **The API guard:** `/ws` and every `/ws/*` route need the token too.
+- **MCP:** Jarvis's own JSON-RPC client and server instead of the MCP SDK; Rust's SDK
+  (`rmcp`) has no client for the older HTTP + SSE transport. Stdio, Streamable HTTP and
+  HTTP + SSE servers all work.
+  - `/mcp` answers each request in its own response, with no session and no server
+    stream.
+  - It takes a client token (`jarvis mcp token add`) or the dashboard's token. With no
+    token, it answers only while Jarvis listens on this computer alone.
+  - `jarvis mcp-server` is stdio only; over HTTP, use `/mcp` of the running Jarvis.
+- **MCP tool names over 64 characters:** they end in part of a SHA-256 hash, not SHA-1.
+- **The knowledge index:** the same `knowledge.db`, so either version reads it. Folders
+  are checked every `rescan_seconds` (at most every ten minutes on battery), with no
+  inotify. A saved file can therefore take up to a minute to become searchable, not a few
+  seconds.

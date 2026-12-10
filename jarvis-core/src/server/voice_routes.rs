@@ -16,7 +16,7 @@ use super::{error, AppState, Shared};
 use crate::assistant::load_profile;
 use crate::voice::identity::{self, dialects, find_dialect, find_voice, personas, RUST_ENGINES};
 use crate::voice::pipeline::VoicePipeline;
-use crate::voice::stt::wav_bytes;
+use crate::voice::stt::wav_bytes_at;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -43,6 +43,44 @@ pub fn profile_payload(s: &AppState) -> Value {
     let id = identity::resolve(settings, &stored);
     let eleven: Vec<String> = settings.raw.get("voice").and_then(|v| v.get("elevenlabs_voices")).and_then(|v| v.as_table())
         .map(|t| t.keys().cloned().collect()).unwrap_or_default();
+    let has_gemini_key = std::env::var("GEMINI_API_KEY").ok().is_some_and(|k| !k.trim().is_empty());
+    let has_eleven_key = std::env::var("ELEVENLABS_API_KEY").ok().is_some_and(|k| !k.trim().is_empty());
+    let gemini_live_model = settings
+        .raw
+        .get("voice")
+        .and_then(|v| v.get("gemini_live_model"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .unwrap_or("gemini-2.5-flash-native-audio-latest")
+        .to_string();
+    let gemini_model = settings
+        .raw
+        .get("voice")
+        .and_then(|v| v.get("gemini_tts_model"))
+        .and_then(|v| v.as_str())
+        .filter(|m| !m.trim().is_empty())
+        .unwrap_or("gemini-3.8-flash-tts")
+        .to_string();
+    let piper_model_name = |key: &str| -> String {
+        let raw = settings
+            .raw
+            .get("voice")
+            .and_then(|v| v.get(key))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if raw.is_empty() {
+            return String::new();
+        }
+        std::path::Path::new(raw)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(raw)
+            .to_string()
+    };
+    let piper_ar = piper_model_name("piper_model_ar");
+    let piper_en = piper_model_name("piper_model_en");
     json!({
         "profile": stored,
         "effective": {
@@ -52,19 +90,37 @@ pub fn profile_payload(s: &AppState) -> Value {
             "dialect_en": id.en.dialect.id, "voice_en": id.en.voice.id,
             "persona": if id.voice_mode == "jarvis" { "jarvis".to_string() } else { stored["assistant"]["persona"].as_str().unwrap_or("").to_string() },
             "persona_effective": id.ar.persona.id, "reply_language": id.reply_language,
-            "speech_language": id.speech_language, "tts_engine": id.tts_engine, "voice_fx": "off",
+            "speech_language": id.speech_language, "tts_engine": id.tts_engine, "voice_fx": id.voice_fx,
         },
         "voice_modes": ["jarvis", "custom"],
         "tts_engines": RUST_ENGINES,
-        "voice_fx_modes": ["off"],
+        "voice_fx_modes": identity::VOICE_FX_MODES,
+        "gemini_live": {"configured": has_gemini_key, "model": gemini_live_model},
+        "gemini_tts": {"configured": has_gemini_key, "model": gemini_model},
+        "elevenlabs_configured": has_eleven_key,
         "kokoro": {"installed": false, "model": ""},
         "audar": {"installed": false, "gguf": "", "server_url": "", "ready_voices": [], "ready_count": 0},
         "dialects": dialects().values().map(|d| json!({
             "id": d.id, "language": d.language, "label": d.label, "label_native": d.label_native,
-            "voices": d.voices.iter().map(|v| json!({"id": v.id, "gender": v.gender,
-                "elevenlabs": eleven.contains(&v.id), "audar": false})).collect::<Vec<_>>(),
+            "voices": d.voices.iter().map(|v| json!({
+                "id": v.id,
+                "label": v.label,
+                "gender": v.gender,
+                "source": v.source,
+                "style_en": v.style_en,
+                "style_ar": v.style_ar,
+                "edge_voice": v.edge_voice,
+                "gemini_voice": crate::voice::tts::gemini_voice_for(&v.id, &v.gender),
+                "elevenlabs_custom": eleven.contains(&v.id),
+                "elevenlabs": has_eleven_key || eleven.contains(&v.id),
+                "piper_model": if d.language == "ar" { &piper_ar } else { &piper_en },
+                "audar": false,
+            })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "personas": personas().values().map(|p| json!({"id": p.id, "label": p.label, "label_native": p.label_native})).collect::<Vec<_>>(),
+        "personas": personas().values().map(|p| json!({
+            "id": p.id, "label": p.label, "label_native": p.label_native,
+            "female_voice_only": p.female_voice_only,
+        })).collect::<Vec<_>>(),
     })
 }
 
@@ -170,8 +226,8 @@ async fn set_profile(State(s): Shared, Json(req): Json<ProfileRequest>) -> Respo
             changes.push(("assistant.tts_engine".into(), json!(engine)));
         }
         if let Some(fx) = req.voice_fx.as_deref().map(str::trim) {
-            if fx != "off" {
-                return error(StatusCode::BAD_REQUEST, "voice_fx: off (the effects come in a later phase)");
+            if !fx.is_empty() && !identity::VOICE_FX_MODES.contains(&fx) {
+                return error(StatusCode::BAD_REQUEST, format!("voice_fx: {}", identity::VOICE_FX_MODES.join(", ")));
             }
             changes.push(("assistant.voice_fx".into(), json!(fx)));
         }
@@ -237,6 +293,7 @@ async fn speak(State(s): Shared, Json(req): Json<SpeakRequest>) -> Response {
     let voice = pipeline(&s);
     if voice.active() {
         // The voice loop already speaks its replies; do not overlap it.
+        tracing::info!("speak skipped: the voice loop is running");
         return Json(json!({"ok": true, "chars": text.chars().count(), "skipped": "voice_pipeline_active"})).into_response();
     }
     let bus = s.runtime.bus.clone();
@@ -255,10 +312,7 @@ async fn say(State(s): Shared, Json(req): Json<SpeakRequest>) -> Response {
     let voice = pipeline(&s);
     let id = identity::resolve(&s.runtime.settings, &load_profile(&s.runtime.settings));
     match voice.tts.synthesize(&req.text, language(&req.language).as_deref(), &id, "").await {
-        Ok(clip) => {
-            let samples = crate::voice::audio::resample(&clip.samples, clip.rate, crate::voice::audio::RATE);
-            ([(header::CONTENT_TYPE, "audio/wav")], wav_bytes(&samples)).into_response()
-        }
+        Ok(clip) => ([(header::CONTENT_TYPE, "audio/wav")], wav_bytes_at(&clip.samples, clip.rate)).into_response(),
         Err(e) => error(StatusCode::BAD_GATEWAY, e.to_string()),
     }
 }
@@ -283,23 +337,9 @@ async fn ptt(State(s): Shared) -> Json<Value> {
     }
     let bus = s.runtime.bus.clone();
     tokio::spawn(async move {
-        if let Err(e) = voice.start(true).await {
+        if let Err(e) = voice.push_to_talk().await {
             bus.publish("error", json!({"message": format!("ptt failed: {e}")}));
-            return;
         }
-        // One turn, then stop: wait for the loop to come back to idle after a reply.
-        let mut rx = bus.subscribe();
-        let mut heard = false;
-        while let Ok(Ok(event)) = tokio::time::timeout(std::time::Duration::from_secs(120), rx.recv()).await {
-            if event["type"] == "state" {
-                match event["state"].as_str() {
-                    Some("thinking") | Some("speaking") => heard = true,
-                    Some("idle") if heard => break,
-                    _ => {}
-                }
-            }
-        }
-        voice.stop().await;
     });
     Json(json!({"ok": true}))
 }
@@ -314,28 +354,125 @@ struct TestRequest {
     language: String,
     #[serde(default)]
     text: String,
+    #[serde(default)]
+    tts_engine: String,
+    #[serde(default)]
+    dialect: String,
+    #[serde(default)]
+    voice: String,
+    #[serde(default)]
+    persona: Option<String>,
+}
+
+fn dialect_test_phrase(dialect_id: &str, persona_id: &str, assistant_name: &str, dialect_native: &str) -> String {
+    match (dialect_id, persona_id) {
+        ("syrian", "jaree2a") => format!("أهلين يا عمري، أنا {assistant_name}... قرّب شوي، هيك صوتي بالشامي لمّا كون جريئة ودافية بنفس الوقت، شو جاي على بالك هلأ؟"),
+        ("lebanese", "jaree2a") => format!("أهلين حبيبي، أنا {assistant_name}... هيك صوتي باللبناني، جريئة وناعمة وما بخاف قول شو ببالي."),
+        ("jordanian", "jaree2a") => format!("أهلين يا روحي، أنا {assistant_name}... هيك صوتي بالأردني، دافية وجريئة بس لإلك، شو حابب نعمل هسّا؟"),
+        ("egyptian", "jaree2a") => format!("أهلاً يا قمر، أنا {assistant_name}... ده صوتي بالمصري، جريئة وناعمة على الآخر عشانك."),
+        ("saudi", "jaree2a") => format!("يا هلا يا قلبي، أنا {assistant_name}... كذا صوتي بالنجدي، دافية وجريئة لما أسولف معك الحين."),
+        (_, "jaree2a") => format!("أهلاً بك، أنا {assistant_name}... هذا صوتي الدافئ والجريء باللهجة {dialect_native}."),
+
+        ("syrian", "shaqiyya") => format!("أهلين! أنا {assistant_name}، وهيك صوتي بالشامي لمّا كون شقية ومشاكسة، لا تعمل حالك بريء هلأ!"),
+        ("lebanese", "shaqiyya") => format!("ولووو، أنا {assistant_name}! هيك صوتي باللبناني، شقية ولساني طويل شوي، شو ناوي تعمل هلّق؟"),
+        ("jordanian", "shaqiyya") => format!("أهلين! أنا {assistant_name}، وهيك صوتي بالأردني لمّا كون شقية، بتراهن نخلص شغلنا بسرعة هسّا؟"),
+        ("egyptian", "shaqiyya") => format!("إيه يا سيدي، أنا {assistant_name}! ده صوتي بالمصري، شقية ولساني فالت شوية بس دمي خفيف!"),
+        ("saudi", "shaqiyya") => format!("هلا والله! أنا {assistant_name}، كذا صوتي بالنجدي وأنا شقية، لا تتأخر عليّ الحين!"),
+        (_, "shaqiyya") => format!("أهلاً! أنا {assistant_name}، وهذا صوتي باللهجة {dialect_native} بأسلوب شقي ومشاكس."),
+
+        ("syrian", "dalou3a") => format!("أهلين يا قلبي، أنا {assistant_name}. هيك صوتي بالشامي الناعم، شو حابب نعمل هلأ؟"),
+        ("lebanese", "dalou3a") => format!("أهلين حبيبي، أنا {assistant_name}. هيك صوتي باللبناني، كيف بقدر دلّلك وساعدك هلّق؟"),
+        ("jordanian", "dalou3a") => format!("أهلين يا عمري، أنا {assistant_name}. هيك صوتي بالأردني، شو بدك نعمل هسّا؟"),
+        ("egyptian", "dalou3a") => format!("أهلاً يا قمر، أنا {assistant_name}. ده صوتي بالمصري، تحب نبدأ بإيه دلوقتي؟"),
+        ("saudi", "dalou3a") => format!("يا هلا يا قلبي، أنا {assistant_name}. هذا صوتي بالنجدي، وش ودك نسوّي الحين؟"),
+        (_, "dalou3a") => format!("أهلاً عزيزي، أنا {assistant_name}. هذا صوتي اللطيف باللهجة {dialect_native}."),
+
+        ("syrian", "cheerful") => format!("أهلين وسهلين! أنا {assistant_name}، ومتحمسة كتير نشتغل سوا اليوم بالشامي!"),
+        ("lebanese", "cheerful") => format!("يا مية هلا! أنا {assistant_name}، كتير مبسوطة نبلّش سوا باللبناني!"),
+        ("jordanian", "cheerful") => format!("هلا والله! أنا {assistant_name}، متحمسة ننجز أشياء رهيبة مع بعض هسّا!"),
+        ("egyptian", "cheerful") => format!("أهلاً أهلاً! أنا {assistant_name}، يوم جميل وإن شاء الله نعمل شغل جامد دلوقتي!"),
+        ("saudi", "cheerful") => format!("يا هلا والله! أنا {assistant_name}، متحمسة نبدأ الحين وننجز كل شي بأفضل شكل!"),
+        (_, "cheerful") => format!("أهلاً بك! أنا {assistant_name}، سعيدة ومتحمسة جداً للعمل معك باللهجة {dialect_native}!"),
+
+        (_, "calm") => format!("مرحباً، أنا {assistant_name}. هذا صوتي الهادئ والمهني باللهجة {dialect_native}، تحت أمرك في أي وقت."),
+        (_, "jarvis") => format!("مرحباً سيدي، أنا {assistant_name}. الأنظمة جاهزة، وهذا صوتي الرسمي باللهجة {dialect_native}."),
+
+        ("syrian", _) => format!("أهلين، أنا {assistant_name}. هيك صوتي بالشامي، شو حابب نعمل هلأ؟"),
+        ("lebanese", _) => format!("أهلين، أنا {assistant_name}. هيك صوتي باللبناني، كيف بقدر ساعدك هلّق؟"),
+        ("jordanian", _) => format!("أهلين، أنا {assistant_name}. هيك صوتي بالأردني، شو بدك نعمل هسّا؟"),
+        ("egyptian", _) => format!("أهلاً بيك، أنا {assistant_name}. ده صوتي بالمصري، تحب نبدأ بإيه دلوقتي؟"),
+        ("saudi", _) => format!("يا هلا، أنا {assistant_name}. هذا صوتي بالنجدي، وش ودك نسوّي الحين؟"),
+        _ => format!("مرحباً، أنا {assistant_name}. هذا صوتي باللهجة {dialect_native}."),
+    }
+}
+
+fn english_test_phrase(persona_id: &str, assistant_name: &str, dialect_label: &str) -> String {
+    match persona_id {
+        "jaree2a" => format!("Hey there, I'm {assistant_name}... come closer, this is my bold, warm, and alluring {dialect_label} voice. What are we getting into?"),
+        "shaqiyya" => format!("Oh look who's testing my voice! I'm {assistant_name}, and yes, I sound this playful in {dialect_label}."),
+        "dalou3a" => format!("Hey sweetie, I'm {assistant_name}. Here's my warm, charming {dialect_label} voice — what can I do for you?"),
+        "cheerful" => format!("Hi there! I'm {assistant_name}, super excited to help you out with my {dialect_label} voice!"),
+        "calm" => format!("Hello, I'm {assistant_name}. This is my calm, composed {dialect_label} voice, ready whenever you are."),
+        "jarvis" => format!("Good day, sir. I am {assistant_name}. Systems are nominal, speaking in {dialect_label}."),
+        _ => format!("Hello, I'm {assistant_name}. This is my {dialect_label} voice."),
+    }
 }
 
 async fn test(State(s): Shared, Json(req): Json<TestRequest>) -> Response {
     let lang = if req.language.starts_with("en") { "en" } else { "ar" };
-    let id = identity::resolve(&s.runtime.settings, &load_profile(&s.runtime.settings));
+    let mut preview = load_profile(&s.runtime.settings);
+    let base_id = identity::resolve(&s.runtime.settings, &preview);
+    if base_id.voice_mode != "jarvis" {
+        if !preview["assistant"].is_object() {
+            preview["assistant"] = json!({});
+        }
+        let assistant = preview["assistant"].as_object_mut().unwrap();
+        let engine = req.tts_engine.trim();
+        if !engine.is_empty() && RUST_ENGINES.contains(&engine) {
+            assistant.insert("tts_engine".into(), json!(engine));
+        }
+        let dialect = req.dialect.trim();
+        if !dialect.is_empty() {
+            if let Some(found) = find_dialect(dialect).filter(|f| f.language == lang) {
+                assistant.insert(format!("dialect_{lang}"), json!(found.id));
+                assistant.insert(format!("voice_{lang}"), json!(found.voices[0].id));
+            }
+        }
+        let voice_override = req.voice.trim();
+        if !voice_override.is_empty() {
+            if let Some(option) = find_voice(voice_override) {
+                if let Some((d_id, _)) = option.id.rsplit_once('.') {
+                    if find_dialect(d_id).is_some_and(|d| d.language == lang) {
+                        assistant.insert(format!("dialect_{lang}"), json!(d_id));
+                        assistant.insert(format!("voice_{lang}"), json!(option.id));
+                    }
+                }
+            }
+        }
+        if let Some(p) = req.persona.as_deref().map(str::trim) {
+            if p.is_empty() || personas().contains_key(p) {
+                assistant.insert("persona".into(), json!(p));
+            }
+        }
+    }
+    let id = identity::resolve(&s.runtime.settings, &preview);
     let speech = id.speech(lang);
     let text = if req.text.trim().is_empty() {
         if lang == "ar" {
-            format!("أهلين، أنا {}. هذا صوتي باللهجة {}.", id.assistant_name, speech.dialect.label_native)
+            dialect_test_phrase(&speech.dialect.id, &speech.persona.id, &id.assistant_name, &speech.dialect.label_native)
         } else {
-            format!("Hello, I'm {}. This is my {} voice.", id.assistant_name, speech.dialect.label)
+            english_test_phrase(&speech.persona.id, &id.assistant_name, &speech.dialect.label)
         }
     } else {
         req.text.trim().to_string()
     };
     let voice = pipeline(&s);
     let started = std::time::Instant::now();
-    match voice.tts.synthesize(&text, Some(lang), &id, "").await {
+    match voice.tts.synthesize_and_play(&text, Some(lang), &id, "", &voice.player).await {
         Ok(clip) => {
-            let seconds = clip.samples.len() as f64 / clip.rate as f64;
-            let _ = voice.player.play(&clip.samples, clip.rate).await;
-            Json(json!({"ok": true, "text": text, "engine": id.tts_engine, "voice": speech.voice.id,
+            let seconds = clip.samples as f64 / f64::from(clip.rate.max(1));
+            Json(json!({"ok": true, "text": text, "requested_engine": id.tts_engine, "engine": clip.engine,
+                        "voice": speech.voice.id, "engine_voice": clip.voice, "rate": clip.rate,
                         "seconds": (seconds * 100.0).round() / 100.0,
                         "synth_seconds": (started.elapsed().as_secs_f64() * 100.0).round() / 100.0})).into_response()
         }
@@ -343,10 +480,18 @@ async fn test(State(s): Shared, Json(req): Json<TestRequest>) -> Response {
     }
 }
 
-async fn credits(State(s): Shared) -> Json<Value> {
-    let id = identity::resolve(&s.runtime.settings, &load_profile(&s.runtime.settings));
-    if id.tts_engine != "elevenlabs" {
+async fn credits(State(s): Shared, Query(q): Query<std::collections::HashMap<String, String>>) -> Json<Value> {
+    if !crate::voice::credits::in_use(&s.runtime.settings) {
         return Json(json!({"ok": false, "in_use": false, "error": "ElevenLabs is not the voice engine"}));
     }
-    Json(json!({"ok": false, "in_use": true, "error": "credit display comes in a later phase"}))
+    let refresh = q.get("refresh").is_some_and(|v| v == "true" || v == "1");
+    match s.runtime.voice_credits.get(refresh).await {
+        Ok(credits) => {
+            let mut data = credits.as_json();
+            data["ok"] = json!(true);
+            data["in_use"] = json!(true);
+            Json(data)
+        }
+        Err(e) => Json(json!({"ok": false, "in_use": true, "error": e})),
+    }
 }

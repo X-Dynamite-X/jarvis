@@ -1,4 +1,4 @@
-//! remember / recall / forget_memory / search_conversations.
+//! remember / recall / forget_memory / organize_memory / search_conversations.
 
 use serde_json::{json, Value};
 
@@ -66,6 +66,20 @@ pub fn register(registry: &mut Registry, memory: MemoryStore) {
         .with_summary(|a| format!("حذف الذكرى رقم {}", arg_i64(a, "id", 0)))
         .private(),
     );
+    let m = memory.clone();
+    registry.add(
+        Tool::new("organize_memory", "Promote, archive, restore or link one saved memory by its #id.",
+            schema(json!({"id": {"type": "integer"},
+                "action": {"type": "string", "enum": ["promote", "archive", "restore", "link"]},
+                "other": {"type": "integer", "description": "second id, for link"}}), &["id", "action"]),
+            Risk::Safe,
+            move |a: Value| {
+                let m = m.clone();
+                async move { organize(&m, arg_i64(&a, "id", 0), &arg_str(&a, "action"), arg_i64(&a, "other", 0)) }
+            },
+        )
+        .private(),
+    );
     let m = memory;
     registry.add(
         Tool::new("search_conversations", "Search what was said in past conversations.",
@@ -90,4 +104,39 @@ pub fn register(registry: &mut Registry, memory: MemoryStore) {
         .untrusted()
         .private(),
     );
+}
+
+fn organize(m: &MemoryStore, id: i64, action: &str, other: i64) -> Result<String, String> {
+    match action {
+        "promote" => m.promote(id).map(|tier| format!("memory #{id} is now {tier}")).map_err(|e| e.to_string()),
+        "archive" => match m.set_tier(id, "archive").map_err(|e| e.to_string())? {
+            true => Ok(format!("archived memory #{id}")),
+            false => Err(format!("no memory #{id}")),
+        },
+        "restore" => m.restore(id).map(|tier| format!("restored memory #{id} to {tier}")).map_err(|e| e.to_string()),
+        "link" => match m.link(id, other, 1.0, "user").map_err(|e| e.to_string())? {
+            true => Ok("linked".into()),
+            false => Err("both memories must exist".into()),
+        },
+        _ => Err("action must be promote, archive, restore or link".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn organize_moves_and_links_memories() {
+        let folder = tempfile::tempdir().unwrap();
+        let m = MemoryStore::open(&folder.path().join("memory.db"), 5).unwrap();
+        let (a, _) = m.add_fact("dentist on Monday", "", "user", "working").unwrap();
+        let (b, _) = m.add_fact("the cat is called Miso", "", "user", "core").unwrap();
+        assert_eq!(organize(&m, a, "promote", 0).unwrap(), format!("memory #{a} is now episodic"));
+        assert_eq!(organize(&m, a, "archive", 0).unwrap(), format!("archived memory #{a}"));
+        assert_eq!(organize(&m, a, "restore", 0).unwrap(), format!("restored memory #{a} to episodic"));
+        assert_eq!(organize(&m, a, "link", b).unwrap(), "linked");
+        assert!(organize(&m, a, "link", 999).is_err() && organize(&m, 999, "archive", 0).is_err());
+        assert!(organize(&m, a, "shred", 0).is_err());
+    }
 }

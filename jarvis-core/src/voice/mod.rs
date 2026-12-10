@@ -10,3 +10,7 @@ pub mod tts;
 pub mod wake;
 pub mod stt;
 pub mod pipeline;
+pub mod speaker;
+pub mod credits;
+pub mod aec;
+pub mod dsp;

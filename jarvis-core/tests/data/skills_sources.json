@@ -1,0 +1,13 @@
+{
+ "plain": "---\nname: Plain Notes\ndescription: Keep   notes\n  tidy.\ntags: [notes, daily-log]\n---\nWrite them short.\n",
+ "claude": "---\nname: pdf-helper\ndescription: Work with PDFs\n---\n\n# PDF\nUse {dir}/tool.py\n",
+ "cmd": "---\nname: convert\ndescription: Convert media\nkind: command\ncommand: [ffmpeg, -i, \"{input}\", \"{output}\", \"-b:v\", \"{bitrate}\"]\nparams:\n  input: {required: true}\n  output: {required: true}\n  bitrate: {}\n  count: {type: integer}\nrisk: safe\ntriggers: \"حول، convert video\"\n---\n",
+ "cmd_line": "---\nname: greet\ndescription: Say hi\nkind: command\ncommand: echo hello '{who}'\nparams:\n  who: {default: world}\n---\n",
+ "http": "---\nname: hook\ndescription: Call n8n\nkind: http\nrequest:\n  method: POST\n  url: \"${FX_HOST}/hook/{path}\"\n  headers: {Authorization: \"Bearer ${FX_TOKEN}\"}\n  query: {q: \"{term}\"}\n  json: {count: \"{n}\", text: \"n={n} {term}\", nested: [\"{term}\"]}\nparams:\n  path: {required: true}\n  term: {}\n  n: {type: integer, default: 3}\n---\n",
+ "bad_front": "no front matter",
+ "bad_name": "---\nname: 9x\ndescription: d\n---\n",
+ "no_desc": "---\nname: ok_name\ndescription: \"  \"\n---\n",
+ "cmd_missing": "---\nname: c\ndescription: d\nkind: command\n---\n",
+ "unknown_ph": "---\nname: cc\ndescription: d\nkind: command\ncommand: [ls, \"{where}\"]\n---\n",
+ "bad_url": "---\nname: hh\ndescription: d\nkind: http\nrequest: {url: ftp://x}\n---\n"
+}

@@ -13,8 +13,18 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 
 use super::audio::RATE;
 
-pub const MODEL_FILE: &str = "ggml-large-v3-turbo-q5_0.bin";
-pub const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin";
+/// What `jarvis voice-setup` downloads (874 MB). On the i5-1335U it was about 13% quicker
+/// than q5_0 with the same text.
+pub const MODEL_FILE: &str = "ggml-large-v3-turbo-q8_0.bin";
+pub const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin";
+/// The smaller model earlier versions downloaded, still used when it is the one there.
+const OLDER_MODEL_FILE: &str = "ggml-large-v3-turbo-q5_0.bin";
+
+/// The Whisper model in `<data>/models`: q8_0, else the older q5_0 (q8_0's path when neither is).
+pub fn model_path(data: &std::path::Path) -> std::path::PathBuf {
+    let folder = data.join("models");
+    [MODEL_FILE, OLDER_MODEL_FILE].iter().map(|f| folder.join(f)).find(|p| p.is_file()).unwrap_or_else(|| folder.join(MODEL_FILE))
+}
 
 const PHANTOMS: &[&str] = &[
     "شكرا", "شكرا لكم", "شكرا للمشاهدة", "شكرا على المشاهدة", "اشتركوا في القناة", "ترجمة نانسي قنقر",
@@ -39,6 +49,11 @@ pub fn is_phantom(text: &str) -> bool {
 }
 
 pub fn wav_bytes(samples: &[i16]) -> Vec<u8> {
+    wav_bytes_at(samples, RATE)
+}
+
+/// 16-bit mono WAV at any sample rate.
+pub fn wav_bytes_at(samples: &[i16], rate: u32) -> Vec<u8> {
     let data_len = (samples.len() * 2) as u32;
     let mut out = Vec::with_capacity(44 + data_len as usize);
     out.extend(b"RIFF");
@@ -47,8 +62,8 @@ pub fn wav_bytes(samples: &[i16]) -> Vec<u8> {
     out.extend(16u32.to_le_bytes());
     out.extend(1u16.to_le_bytes());
     out.extend(1u16.to_le_bytes());
-    out.extend(RATE.to_le_bytes());
-    out.extend((RATE * 2).to_le_bytes());
+    out.extend(rate.to_le_bytes());
+    out.extend((rate * 2).to_le_bytes());
     out.extend(2u16.to_le_bytes());
     out.extend(16u16.to_le_bytes());
     out.extend(b"data");
@@ -87,7 +102,7 @@ impl Transcriber {
     pub fn new(engine: &str, data: &std::path::Path, beam: i32) -> Self {
         Self {
             engine: if engine.is_empty() { "local".into() } else { engine.into() },
-            model_path: data.join("models").join(MODEL_FILE),
+            model_path: model_path(data),
             beam: beam.clamp(1, 10),
             context: Mutex::new(None),
         }

@@ -4,6 +4,8 @@
 
 use regex::Regex;
 
+use super::Tool;
+
 pub const CORE_TOOLS: &[&str] = &["active_connections", "add_task", "app_install", "app_search", "apply_council_patch", "arrange_windows", "battery_status", "browser_click", "browser_open", "browser_read", "browser_type", "calculate", "calendar_add", "calendar_change", "calendar_events", "calendar_free", "clipboard_read", "clipboard_write", "close_window", "complete_task", "convert_units", "currency_convert", "cve_lookup", "decode_data", "delete_file", "delete_mode", "fact_check", "file_ask", "files_batch", "find_files", "focus_window", "forget_memory", "game_wiki", "get_brightness", "get_time", "get_volume", "get_weather", "hash_data", "image_edit", "inbox_check", "inbox_sort", "ip_lookup", "kill_process", "list_agents", "list_available_models", "list_checkpoints", "list_dir", "list_modes", "list_monitors", "list_processes", "list_reminders", "list_tasks", "list_windows", "lock_screen", "make_document", "make_sheet", "make_slides", "media_control", "media_convert", "message_agent", "mute_audio", "network_info", "note_delete", "note_read", "note_save", "notify", "open_app", "open_in_jarvis", "open_url", "open_with", "organize_memory", "password_strength", "port_scan", "power", "prayer_times", "press_keys", "read_file", "recall", "remember", "remind_me", "remove_reminder", "research_cancel", "research_start", "research_status", "run_council", "run_mode", "run_shell", "save_mode", "screen_crop", "screen_look", "screen_point", "screen_recent_text", "screen_region", "screenshot", "search_conversations", "search_text", "security_audit", "set_assistant_name", "set_brightness", "set_dialect", "set_incognito", "set_language", "set_permission_mode", "set_persona", "set_proactive", "set_radio", "set_timer", "set_user_gender", "set_user_name", "set_voice", "set_volume", "spawn_agent", "spotify_play", "start_task", "stop_agent", "switch_model", "system_info", "task_answer", "task_control", "task_status", "teach_mode", "type_text", "ui_click_at", "ui_goal", "ui_list", "ui_run", "undo_last_change", "voice_status", "watch_downloads", "web_fetch", "web_search", "wikipedia", "world_time", "write_file"];
 pub const VOICE_TOOLS: &[&str] = &["active_connections", "add_task", "app_install", "app_search", "apply_council_patch", "arrange_windows", "battery_status", "browser_click", "browser_open", "browser_read", "browser_type", "calculate", "calendar_add", "calendar_change", "calendar_events", "calendar_free", "clipboard_read", "clipboard_write", "close_window", "complete_task", "convert_units", "currency_convert", "cve_lookup", "delete_file", "delete_mode", "fact_check", "file_ask", "files_batch", "focus_window", "game_wiki", "get_brightness", "get_time", "get_volume", "get_weather", "image_edit", "inbox_check", "inbox_sort", "ip_lookup", "list_agents", "list_available_models", "list_checkpoints", "list_dir", "list_modes", "list_monitors", "list_reminders", "list_tasks", "list_windows", "lock_screen", "make_document", "make_sheet", "make_slides", "media_control", "media_convert", "message_agent", "mute_audio", "network_info", "note_delete", "note_read", "note_save", "notify", "open_app", "open_in_jarvis", "open_url", "open_with", "organize_memory", "password_strength", "port_scan", "power", "prayer_times", "press_keys", "read_file", "recall", "remember", "remind_me", "remove_reminder", "research_cancel", "research_start", "research_status", "run_council", "run_mode", "run_shell", "save_mode", "screen_crop", "screen_look", "screen_point", "screen_recent_text", "screen_region", "screenshot", "search_conversations", "security_audit", "set_assistant_name", "set_brightness", "set_dialect", "set_incognito", "set_language", "set_permission_mode", "set_persona", "set_proactive", "set_radio", "set_timer", "set_user_gender", "set_user_name", "set_voice", "set_volume", "spawn_agent", "spotify_play", "start_task", "stop_agent", "switch_model", "system_info", "task_answer", "task_control", "task_status", "teach_mode", "type_text", "ui_click_at", "ui_goal", "ui_list", "ui_run", "undo_last_change", "voice_status", "watch_downloads", "web_fetch", "web_search", "wikipedia", "world_time", "write_file"];
 pub const TOOL_HINTS: &[(&str, &[&str])] = &[
@@ -156,49 +158,88 @@ pub const TOOL_HINTS: &[(&str, &[&str])] = &[
 
 pub const ALWAYS: &[&str] = &["run_shell"];
 
-/// Does `query` (already lower-cased) ask for `tool`?
+/// Does `query` (already lower-cased) hold `word`? Latin words whole; Arabic as a part.
+fn has_word(query: &str, word: &str) -> bool {
+    if word.is_ascii() {
+        Regex::new(&format!(r"\b{}\b", regex::escape(word))).is_ok_and(|re| re.is_match(query))
+    } else {
+        query.contains(word)
+    }
+}
+
+/// Does `query` (already lower-cased) ask for the tool named `tool`?
 pub fn matches(tool: &str, query: &str) -> bool {
-    let Some((_, hints)) = TOOL_HINTS.iter().find(|(name, _)| *name == tool) else {
-        return false;
-    };
-    hints.iter().any(|hint| {
-        if hint.is_ascii() {
-            Regex::new(&format!(r"\b{}\b", regex::escape(hint))).is_ok_and(|re| re.is_match(query))
-        } else {
-            query.contains(hint)
-        }
-    })
+    TOOL_HINTS.iter().find(|(name, _)| *name == tool).is_some_and(|(_, hints)| hints.iter().any(|h| has_word(query, h)))
+}
+
+/// Does `query` ask for `tool`, by its built-in hints or by its own trigger words?
+fn asks_for(tool: &Tool, query: &str) -> bool {
+    matches(&tool.name, query) || tool.triggers.iter().any(|w| w.chars().count() >= 2 && has_word(query, w))
 }
 
 /// The names to send for `profile` ("full", "core", "voice") and this request.
-pub fn select<'a>(names: impl Iterator<Item = &'a String>, profile: &str, query: Option<&str>) -> Vec<String> {
+pub fn select(tools: &[Tool], profile: &str, query: Option<&str>) -> Vec<String> {
     let allowed: Option<&[&str]> = match profile {
         "core" => Some(CORE_TOOLS),
         "voice" => Some(VOICE_TOOLS),
         _ => None,
     };
-    let all: Vec<String> = names.cloned().collect();
-    let Some(allowed) = allowed else { return all };
-    let in_profile: Vec<String> = all.iter().filter(|n| allowed.contains(&n.as_str()) || n.starts_with("mcp__")).cloned().collect();
-    let Some(query) = query else { return in_profile };
+    let bridge = |t: &Tool| super::bridge::BRIDGE.contains(&t.name.as_str());
+    // Every tool is sent already: the search tools would only add noise.
+    let Some(allowed) = allowed else { return tools.iter().filter(|t| !bridge(t)).map(|t| t.name.clone()).collect() };
+    let in_profile = |t: &&Tool| allowed.contains(&t.name.as_str()) || t.name.starts_with("mcp__");
+    let Some(query) = query else { return tools.iter().filter(in_profile).map(|t| t.name.clone()).collect() };
     let text = query.to_lowercase();
-    let hits: Vec<String> = in_profile.iter().filter(|n| matches(n, &text)).cloned().collect();
+    // Your own skills and the connectors may be called by name even outside the profile.
+    let candidate = |t: &&Tool| in_profile(t) || t.tags.iter().any(|tag| ["custom_skill", "connector"].contains(tag));
+    let hits: Vec<&Tool> = tools.iter().filter(candidate).filter(|t| asks_for(t, &text)).collect();
     if hits.is_empty() {
-        return vec![]; // small talk: no tools at all
+        if !tools.iter().any(bridge) {
+            return vec![]; // small talk: no tools at all
+        }
+        // No keyword matched. If the wider search finds a likely tool (dialect or other
+        // wording), send it with the search tools; small talk gets none.
+        let likely: Vec<String> = super::bridge::rank(tools, query, 3)
+            .into_iter()
+            .filter(|(_, score)| *score >= super::bridge::STRONG)
+            .map(|(name, _)| name)
+            .collect();
+        if likely.is_empty() {
+            return vec![];
+        }
+        return likely.into_iter().chain(super::bridge::BRIDGE.iter().map(|n| n.to_string())).collect();
     }
-    all.into_iter().filter(|n| hits.contains(n) || ALWAYS.contains(&n.as_str())).collect()
+    tools
+        .iter()
+        .filter(|t| hits.iter().any(|h| h.name == t.name) || ALWAYS.contains(&t.name.as_str()))
+        .map(|t| t.name.clone())
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::permissions::Risk;
+
+    fn tool(name: &str) -> Tool {
+        Tool::new(name, "", serde_json::json!({}), Risk::Read, |_| async { Ok(String::new()) })
+    }
 
     #[test]
     fn selection() {
-        let names: Vec<String> = ["get_time", "get_weather", "run_shell", "read_file", "set_volume"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(select(names.iter(), "full", Some("hi")).len(), 5);
-        assert_eq!(select(names.iter(), "core", Some("كم الساعة")), vec!["get_time", "run_shell"]);
-        assert!(select(names.iter(), "core", Some("احكيلي نكتة")).is_empty());
-        assert!(select(names.iter(), "core", Some("what's the weather in Amman")).contains(&"get_weather".to_string()));
+        let tools: Vec<Tool> = ["get_time", "get_weather", "run_shell", "read_file", "set_volume"].map(tool).to_vec();
+        assert_eq!(select(&tools, "full", Some("hi")).len(), 5);
+        assert_eq!(select(&tools, "core", Some("كم الساعة")), vec!["get_time", "run_shell"]);
+        assert!(select(&tools, "core", Some("احكيلي نكتة")).is_empty());
+        assert!(select(&tools, "core", Some("what's the weather in Amman")).contains(&"get_weather".to_string()));
+    }
+
+    #[test]
+    fn your_skills_come_by_their_own_words() {
+        let skill = tool("skill_convert").tags(&["custom_skill"]).triggers(vec!["حول".into(), "convert video".into()]);
+        let tools = vec![tool("get_time"), tool("run_shell"), skill];
+        assert_eq!(select(&tools, "core", Some("Convert video please")), vec!["run_shell", "skill_convert"]);
+        assert_eq!(select(&tools, "core", Some("حولها إلى mp3")), vec!["run_shell", "skill_convert"]);
+        assert!(select(&tools, "core", Some("converted")).is_empty());
     }
 }

@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=burpsuite
+Exec=burpsuite
+Categories=03-webapp-analysis;

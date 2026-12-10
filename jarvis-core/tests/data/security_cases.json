@@ -1,0 +1,865 @@
+{
+ "endpoints": [
+  [
+   "[::]:22",
+   [
+    "::",
+    22
+   ]
+  ],
+  [
+   "127.0.0.53%lo:53",
+   [
+    "127.0.0.53",
+    53
+   ]
+  ],
+  [
+   "0.0.0.0:*",
+   [
+    "0.0.0.0",
+    null
+   ]
+  ],
+  [
+   "*:3000",
+   [
+    "*",
+    3000
+   ]
+  ],
+  [
+   "[fe80::1%eth0]:546",
+   [
+    "fe80::1",
+    546
+   ]
+  ],
+  [
+   "1.2.3.4:x",
+   [
+    "1.2.3.4",
+    null
+   ]
+  ]
+ ],
+ "classify": [
+  [
+   "*",
+   "any"
+  ],
+  [
+   "0.0.0.0",
+   "any"
+  ],
+  [
+   "::",
+   "any"
+  ],
+  [
+   "",
+   "any"
+  ],
+  [
+   "127.0.0.1",
+   "loopback"
+  ],
+  [
+   "::1",
+   "loopback"
+  ],
+  [
+   "::ffff:127.0.0.1",
+   "loopback"
+  ],
+  [
+   "10.1.2.3",
+   "private"
+  ],
+  [
+   "172.16.0.1",
+   "private"
+  ],
+  [
+   "192.168.1.1",
+   "private"
+  ],
+  [
+   "169.254.1.1",
+   "private"
+  ],
+  [
+   "224.0.0.251",
+   "multicast"
+  ],
+  [
+   "8.8.8.8",
+   "public"
+  ],
+  [
+   "100.64.0.1",
+   "public"
+  ],
+  [
+   "192.0.2.1",
+   "private"
+  ],
+  [
+   "fe80::1",
+   "private"
+  ],
+  [
+   "fd00::1",
+   "private"
+  ],
+  [
+   "2001:db8::1",
+   "private"
+  ],
+  [
+   "2606:4700::1111",
+   "public"
+  ],
+  [
+   "host.example",
+   "unknown"
+  ],
+  [
+   "255.255.255.255",
+   "private"
+  ],
+  [
+   "240.0.0.1",
+   "private"
+  ],
+  [
+   "198.18.0.1",
+   "private"
+  ]
+ ],
+ "listening": [
+  "tcp   LISTEN 0      4096       127.0.0.53%lo:53        0.0.0.0:*    users:((\"systemd-resolve\",pid=511,fd=15))\ntcp   LISTEN 0      128          0.0.0.0:22        0.0.0.0:*    users:((\"sshd\",pid=900,fd=3))\ntcp   LISTEN 0      128             [::]:22           [::]:*    users:((\"sshd\",pid=900,fd=4))\ntcp   LISTEN 0      511        127.0.0.1:8765      0.0.0.0:*\nudp   UNCONN 0      0        224.0.0.251:5353      0.0.0.0:*\ntcp   LISTEN 0      50     192.168.1.20:6379      0.0.0.0:*    users:((\"redis-server\",pid=1,fd=6))\ntcp   LISTEN 0      50           *:3000      *:*    users:((\"node\",pid=2,fd=6))\nudp   UNCONN 0      0        0.0.0.0:51820      0.0.0.0:*\ntcp   LISTEN 0      50     [::1]:11434      [::]:*    users:((\"ollama\",pid=3,fd=6))\nbad line\n",
+  [
+   {
+    "proto": "tcp",
+    "host": "0.0.0.0",
+    "port": 22,
+    "scope": "any",
+    "service": "ssh",
+    "process": "sshd"
+   },
+   {
+    "proto": "tcp",
+    "host": "*",
+    "port": 3000,
+    "scope": "any",
+    "service": "dev-http",
+    "process": "node"
+   },
+   {
+    "proto": "tcp",
+    "host": "192.168.1.20",
+    "port": 6379,
+    "scope": "private",
+    "service": "redis",
+    "process": "redis-server"
+   },
+   {
+    "proto": "udp",
+    "host": "0.0.0.0",
+    "port": 51820,
+    "scope": "any",
+    "service": "wireguard",
+    "process": ""
+   },
+   {
+    "proto": "tcp",
+    "host": "127.0.0.53",
+    "port": 53,
+    "scope": "loopback",
+    "service": "dns",
+    "process": "systemd-resolve"
+   },
+   {
+    "proto": "tcp",
+    "host": "127.0.0.1",
+    "port": 8765,
+    "scope": "loopback",
+    "service": "jarvis",
+    "process": ""
+   },
+   {
+    "proto": "tcp",
+    "host": "::1",
+    "port": 11434,
+    "scope": "loopback",
+    "service": "ollama",
+    "process": "ollama"
+   }
+  ]
+ ],
+ "connections": [
+  "tcp   0      0      192.168.1.20:51514   140.82.112.21:443   users:((\"firefox\",pid=10,fd=88))\ntcp   0      0      192.168.1.20:40000   8.8.8.8:4444   users:((\"nc\",pid=11,fd=3))\nudp   0      0      192.168.1.20:5353   192.168.1.1:53\ntcp ESTAB 0 0 10.0.0.2:22 10.0.0.9:51000 users:((\"sshd\",pid=12,fd=4))\n",
+  [
+   {
+    "proto": "tcp",
+    "local": "192.168.1.20:51514",
+    "peer_host": "140.82.112.21",
+    "peer_port": 443,
+    "scope": "public",
+    "service": "https",
+    "process": "firefox"
+   },
+   {
+    "proto": "tcp",
+    "local": "192.168.1.20:40000",
+    "peer_host": "8.8.8.8",
+    "peer_port": 4444,
+    "scope": "public",
+    "service": "",
+    "process": "nc"
+   },
+   {
+    "proto": "udp",
+    "local": "192.168.1.20:5353",
+    "peer_host": "192.168.1.1",
+    "peer_port": 53,
+    "scope": "private",
+    "service": "dns",
+    "process": ""
+   },
+   {
+    "proto": "tcp",
+    "local": "10.0.0.2:22",
+    "peer_host": "10.0.0.9",
+    "peer_port": 51000,
+    "scope": "private",
+    "service": "",
+    "process": "sshd"
+   }
+  ]
+ ],
+ "sshd": [
+  "# comment\nPort 22\nPermitRootLogin yes # inline\nPasswordAuthentication no\nPermitRootLogin no\nMatch User bob\n  PasswordAuthentication yes\n",
+  {
+   "port": "22",
+   "permitrootlogin": "yes",
+   "passwordauthentication": "no"
+  }
+ ],
+ "ports": [
+  [
+   "top",
+   [
+    20,
+    21,
+    22,
+    23,
+    25,
+    53,
+    67,
+    69,
+    80,
+    110,
+    111,
+    123,
+    135,
+    137,
+    139,
+    143,
+    161,
+    389,
+    443,
+    445,
+    465,
+    514,
+    587,
+    631,
+    636,
+    853,
+    993,
+    995,
+    1080,
+    1194,
+    1433,
+    1521,
+    1883,
+    2049,
+    2375,
+    2376,
+    3000,
+    3306,
+    3389,
+    5000,
+    5353,
+    5432,
+    5672,
+    5900,
+    6379,
+    6443,
+    8000,
+    8080,
+    8443,
+    8765,
+    8888,
+    9000,
+    9090,
+    9200,
+    11211,
+    11434,
+    27017,
+    51820
+   ]
+  ],
+  [
+   "22,80, 443",
+   [
+    22,
+    80,
+    443
+   ]
+  ],
+  [
+   "1-5",
+   [
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  ],
+  [
+   "10-8",
+   [
+    8,
+    9,
+    10
+   ]
+  ],
+  [
+   "0,70000,5",
+   [
+    5
+   ]
+  ],
+  [
+   "abc",
+   null
+  ],
+  [
+   "",
+   [
+    20,
+    21,
+    22,
+    23,
+    25,
+    53,
+    67,
+    69,
+    80,
+    110,
+    111,
+    123,
+    135,
+    137,
+    139,
+    143,
+    161,
+    389,
+    443,
+    445,
+    465,
+    514,
+    587,
+    631,
+    636,
+    853,
+    993,
+    995,
+    1080,
+    1194,
+    1433,
+    1521,
+    1883,
+    2049,
+    2375,
+    2376,
+    3000,
+    3306,
+    3389,
+    5000,
+    5353,
+    5432,
+    5672,
+    5900,
+    6379,
+    6443,
+    8000,
+    8080,
+    8443,
+    8765,
+    8888,
+    9000,
+    9090,
+    9200,
+    11211,
+    11434,
+    27017,
+    51820
+   ]
+  ]
+ ],
+ "risk": [
+  [
+   "localhost",
+   "read"
+  ],
+  [
+   "127.0.0.2",
+   "read"
+  ],
+  [
+   "::1",
+   "read"
+  ],
+  [
+   "192.168.1.5",
+   "write"
+  ],
+  [
+   "10.0.0.1",
+   "write"
+  ],
+  [
+   "8.8.8.8",
+   "danger"
+  ],
+  [
+   "example.com",
+   "danger"
+  ],
+  [
+   "",
+   "danger"
+  ]
+ ],
+ "levels": [
+  [
+   100,
+   "LOW"
+  ],
+  [
+   90,
+   "LOW"
+  ],
+  [
+   89,
+   "GUARDED"
+  ],
+  [
+   75,
+   "GUARDED"
+  ],
+  [
+   74,
+   "ELEVATED"
+  ],
+  [
+   55,
+   "ELEVATED"
+  ],
+  [
+   54,
+   "HIGH"
+  ],
+  [
+   35,
+   "HIGH"
+  ],
+  [
+   34,
+   "CRITICAL"
+  ],
+  [
+   0,
+   "CRITICAL"
+  ]
+ ],
+ "passwords": [
+  [
+   "password",
+   {
+    "length": 8,
+    "entropy": 10.0,
+    "rating": "very weak",
+    "crack_time": "instantly",
+    "issues": [
+     "appears in common-password lists",
+     "shorter than 12 characters"
+    ]
+   }
+  ],
+  [
+   "Password123",
+   {
+    "length": 11,
+    "entropy": 10.0,
+    "rating": "very weak",
+    "crack_time": "instantly",
+    "issues": [
+     "appears in common-password lists",
+     "shorter than 12 characters"
+    ]
+   }
+  ],
+  [
+   "correct horse battery staple",
+   {
+    "length": 28,
+    "entropy": 133.1,
+    "rating": "very strong",
+    "crack_time": "centuries+",
+    "issues": []
+   }
+  ],
+  [
+   "aaa",
+   {
+    "length": 3,
+    "entropy": 11.3,
+    "rating": "very weak",
+    "crack_time": "instantly",
+    "issues": [
+     "shorter than 12 characters",
+     "repeated characters"
+    ]
+   }
+  ],
+  [
+   "Tr0ub4dor&3",
+   {
+    "length": 11,
+    "entropy": 72.3,
+    "rating": "strong",
+    "crack_time": "9,018 years",
+    "issues": [
+     "shorter than 12 characters"
+    ]
+   }
+  ],
+  [
+   "qwerty2024!",
+   {
+    "length": 11,
+    "entropy": 53.8,
+    "rating": "fair",
+    "crack_time": "9 days",
+    "issues": [
+     "shorter than 12 characters",
+     "keyboard/alphabet sequence",
+     "contains a year"
+    ]
+   }
+  ],
+  [
+   "كلمة سر طويلة جداً 2023",
+   {
+    "length": 23,
+    "entropy": 164.9,
+    "rating": "very strong",
+    "crack_time": "centuries+",
+    "issues": [
+     "contains a year"
+    ]
+   }
+  ],
+  [
+   "Zx9#kLm2$Pq8!vN4",
+   {
+    "length": 16,
+    "entropy": 105.1,
+    "rating": "very strong",
+    "crack_time": "centuries+",
+    "issues": []
+   }
+  ],
+  [
+   "",
+   {
+    "length": 0,
+    "entropy": 0.0,
+    "rating": "very weak",
+    "crack_time": "instantly",
+    "issues": [
+     "shorter than 12 characters"
+    ]
+   }
+  ],
+  [
+   "admin1234",
+   {
+    "length": 9,
+    "entropy": 8.0,
+    "rating": "very weak",
+    "crack_time": "instantly",
+    "issues": [
+     "appears in common-password lists",
+     "shorter than 12 characters",
+     "keyboard/alphabet sequence"
+    ]
+   }
+  ],
+  [
+   "dcba9876",
+   {
+    "length": 8,
+    "entropy": 33.1,
+    "rating": "weak",
+    "crack_time": "instantly",
+    "issues": [
+     "shorter than 12 characters",
+     "keyboard/alphabet sequence"
+    ]
+   }
+  ],
+  [
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   {
+    "length": 40,
+    "entropy": 150.4,
+    "rating": "very strong",
+    "crack_time": "centuries+",
+    "issues": [
+     "repeated characters"
+    ]
+   }
+  ]
+ ],
+ "cves": [
+  [
+   {
+    "cve": {
+     "id": "CVE-2024-3094",
+     "published": "2024-03-29T17:15:21.150",
+     "descriptions": [
+      {
+       "lang": "es",
+       "value": "x"
+      },
+      {
+       "lang": "en",
+       "value": "Malicious code was discovered in xz."
+      }
+     ],
+     "metrics": {
+      "cvssMetricV31": [
+       {
+        "cvssData": {
+         "baseScore": 10.0,
+         "baseSeverity": "CRITICAL",
+         "vectorString": "CVSS:3.1/AV:N"
+        }
+       }
+      ]
+     },
+     "weaknesses": [
+      {
+       "description": [
+        {
+         "value": "CWE-506"
+        },
+        {
+         "value": "NVD-CWE-noinfo"
+        }
+       ]
+      }
+     ],
+     "references": [
+      {
+       "url": "https://a"
+      },
+      {
+       "url": "https://b"
+      },
+      {
+       "url": "https://c"
+      },
+      {
+       "url": "https://d"
+      }
+     ]
+    }
+   },
+   "CVE-2024-3094 · published 2024-03-29\nCVSS 3.1: 10.0 CRITICAL CVSS:3.1/AV:N\nweakness: CWE-506\nMalicious code was discovered in xz.\nrefs: https://a · https://b · https://c"
+  ],
+  [
+   {
+    "cve": {
+     "id": "CVE-2010-1",
+     "published": "2010-01-01",
+     "descriptions": [],
+     "metrics": {
+      "cvssMetricV2": [
+       {
+        "baseSeverity": "HIGH",
+        "cvssData": {
+         "baseScore": 7.5
+        }
+       }
+      ]
+     }
+    }
+   },
+   "CVE-2010-1 · published 2010-01-01\nCVSS 2: 7.5 HIGH\n"
+  ],
+  [
+   {
+    "id": "CVE-2000-2",
+    "metrics": {}
+   },
+   "CVE-2000-2 · published \n"
+  ]
+ ],
+ "hashes": [
+  [
+   "5d41402abc4b2a76b9719d911017c592",
+   "MD5 or NTLM (128-bit)"
+  ],
+  [
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "SHA-1 (160-bit)"
+  ],
+  [
+   "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "SHA-256 / SHA3-256 (256-bit)"
+  ],
+  [
+   "$argon2id$v=19",
+   "Argon2"
+  ],
+  [
+   "$y$j9T$",
+   "yescrypt (Linux /etc/shadow)"
+  ],
+  [
+   "xyz",
+   "unknown format"
+  ]
+ ],
+ "decode": [
+  {
+   "value": "aGVsbG8gd29ybGQ=",
+   "mode": "auto",
+   "ok": "base64-decoded: hello world"
+  },
+  {
+   "value": "aGVsbG8gd29ybGQ",
+   "mode": "auto",
+   "ok": "base64-decoded: hello world"
+  },
+  {
+   "value": "SGVsbG8_V29ybGQ-",
+   "mode": "auto",
+   "ok": "base64-decoded: Hello?World>"
+  },
+  {
+   "value": "68656c6c6f",
+   "mode": "auto",
+   "ok": "hex-decoded: hello"
+  },
+  {
+   "value": "0x68656c6c6f",
+   "mode": "hex",
+   "ok": "hex-decoded: hello"
+  },
+  {
+   "value": "\\x68\\x69",
+   "mode": "auto",
+   "ok": "hex-decoded: hi"
+  },
+  {
+   "value": "ff00ff00",
+   "mode": "hex",
+   "ok": "hex-decoded (binary): ff 00 ff 00"
+  },
+  {
+   "value": "5d41402abc4b2a76b9719d911017c592",
+   "mode": "auto",
+   "ok": "looks like a hash, not encoded data: MD5 or NTLM (128-bit)"
+  },
+  {
+   "value": "hello%20world%21",
+   "mode": "auto",
+   "ok": "url-decoded: hello world!"
+  },
+  {
+   "value": "%E2%9C%93",
+   "mode": "url",
+   "ok": "url-decoded: ✓"
+  },
+  {
+   "value": "abc",
+   "mode": "url",
+   "err": true
+  },
+  {
+   "value": "Uryyb",
+   "mode": "rot13",
+   "ok": "rot13: Hello"
+  },
+  {
+   "value": "$2b$12$aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "mode": "identify",
+   "ok": "hash type: bcrypt"
+  },
+  {
+   "value": "$6$salt$hash",
+   "mode": "auto",
+   "ok": "hash type: SHA-512 crypt (Linux /etc/shadow)"
+  },
+  {
+   "value": "eyJhbGciOiAiSFMyNTYiLCAidHlwIjogIkpXVCJ9.eyJzdWIiOiAiMSIsICJuYW1lIjogIlx1MDYzOVx1MDY0NFx1MDY0YSIsICJpYXQiOiAxNzAwMDAwMDAwLCAiZXhwIjogMTkwMDAwMDAwMCwgImFkbWluIjogdHJ1ZSwgInJvbGVzIjogWyJhIiwgImIiXSwgIm4iOiB7IngiOiAxLjB9fQ.sig",
+   "mode": "auto",
+   "ok": "JWT header: {\"alg\": \"HS256\", \"typ\": \"JWT\"}\nJWT payload: {\n \"sub\": \"1\",\n \"name\": \"علي\",\n \"iat\": 1700000000,\n \"exp\": 1900000000,\n \"admin\": true,\n \"roles\": [\n  \"a\",\n  \"b\"\n ],\n \"n\": {\n  \"x\": 1.0\n }\n}\nHMAC-signed: weak shared secrets can be brute-forced offline\niat: 2023-11-14 22:13:20 UTC\nexp: 2030-03-17 17:46:40 UTC\nstatus: valid period\nsignature: present (not verified)"
+  },
+  {
+   "value": "eyJhbGciOiAibm9uZSJ9.eyJzdWIiOiAieCJ9.",
+   "mode": "jwt",
+   "ok": "JWT header: {\"alg\": \"none\"}\nJWT payload: {\n \"sub\": \"x\"\n}\n⚠ alg=none: token is unsigned and trivially forgeable\n⚠ no exp claim: token never expires\nsignature: MISSING (not verified)"
+  },
+  {
+   "value": "eyJhbGciOiAiUlMyNTYifQ.eyJleHAiOiAxNjAwMDAwMDAwLjV9.s",
+   "mode": "auto",
+   "ok": "JWT header: {\"alg\": \"RS256\"}\nJWT payload: {\n \"exp\": 1600000000.5\n}\nexp: 2020-09-13 12:26:40 UTC\nstatus: EXPIRED\nsignature: present (not verified)"
+  },
+  {
+   "value": "notjwt",
+   "mode": "jwt",
+   "err": true
+  },
+  {
+   "value": "AAECAwQFBgc=",
+   "mode": "base64",
+   "ok": "base64-decoded (binary, 8 bytes): 00 01 02 03 04 05 06 07"
+  },
+  {
+   "value": "AAECAwQFBgc=",
+   "mode": "auto",
+   "err": true
+  },
+  {
+   "value": "zzzz!!",
+   "mode": "auto",
+   "err": true
+  },
+  {
+   "value": "2Ljg2LHYrdio2Kc=",
+   "mode": "auto",
+   "err": true
+  }
+ ],
+ "now": 1765000000,
+ "too_many": true
+}

@@ -32,6 +32,24 @@ libc = "0.2"
 rand = "0.9"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "multipart"] }
+secret-service = { version = "4", features = ["rt-tokio-crypto-rust"] }
+sha2 = "0.10"
+sha1 = "0.10"
+sha3 = "0.10"
+md-5 = "0.10"
+blake2 = "0.10"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+hmac = "0.12"
+scrypt = { version = "0.11", default-features = false }
+tar = "0.4"
+flate2 = "1"
+similar = "2"
+shlex = "1.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
+yaml_serde = "0.10"
+quick-xml = "0.42"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 rusqlite = { version = "0.37", features = ["bundled", "functions"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -42,6 +60,7 @@ toml = "0.9"
 tower-http = { version = "0.6", features = ["fs", "set-header"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4"] }
 jarvis-core = { path = "jarvis-core" }
 

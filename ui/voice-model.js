@@ -306,28 +306,120 @@
     return all.filter((d) => d.language === lang);
   }
 
+  function isGeminiEngine(engine) {
+    return engine === "gemini" || engine === "gemini_live";
+  }
+
+  function activeTtsEngine() {
+    return (
+      ($("profTtsEngine") && $("profTtsEngine").value) ||
+      (vmState.profileData && vmState.profileData.effective && vmState.profileData.effective.tts_engine) ||
+      "gemini_live"
+    );
+  }
+
+  function genderLabel(gender) {
+    if (!isAr()) return gender || "";
+    if (gender === "female") return "أنثى";
+    if (gender === "male") return "ذكر";
+    return gender || "";
+  }
+
+  function formatVoiceOptionLabel(v, engine) {
+    const trait = isAr() ? (v.style_ar || v.style_en || "") : (v.style_en || v.style_ar || "");
+    if (isGeminiEngine(engine)) {
+      const voiceName = v.gemini_voice || v.label || v.id;
+      return trait ? `${voiceName} — ${trait}` : voiceName;
+    }
+    if (engine === "edge") {
+      const edgeName = v.edge_voice || v.label || v.id;
+      return trait ? `${edgeName} — ${trait}` : edgeName;
+    }
+    const g = genderLabel(v.gender);
+    if (engine === "elevenlabs") {
+      const tag = v.elevenlabs_custom
+        ? isAr()
+          ? "صوت مخصّص"
+          : "Custom"
+        : isAr()
+          ? "متعدد اللغات"
+          : "Multilingual";
+      const parts = [g, "11Labs"].filter(Boolean);
+      return `${v.id} — ${tag} (${parts.join(" · ")})`;
+    }
+    if (engine === "piper") {
+      const pModel = v.piper_model || (isAr() ? "موديل غير مضبوط" : "model not set");
+      const parts = [g, "Piper"].filter(Boolean);
+      return `${v.id} — ${pModel} (${parts.join(" · ")})`;
+    }
+    return g ? `${v.id} (${g})` : v.id;
+  }
+
+  function filterVoicesForEngine(voices, engine) {
+    let list;
+    if (isGeminiEngine(engine)) {
+      list = voices.filter((v) => v.source === "gemini");
+    } else if (engine === "edge") {
+      list = voices.filter((v) => v.source === "edge");
+    } else if (engine === "elevenlabs" || engine === "piper") {
+      list = voices.filter((v) => !v.source);
+    } else {
+      list = voices;
+    }
+    return list.length ? list : voices;
+  }
+
   function populateVoicesForDialect(lang, dialectId, preferredVoiceId) {
     const voiceSel = $(lang === "ar" ? "profVoiceAr" : "profVoiceEn");
     if (!voiceSel) return;
     const dialects = getDialectsByLang(lang);
     const dialect = dialects.find((d) => d.id === dialectId) || dialects[0];
-    const voices = (dialect && dialect.voices) || [];
+    const allVoices = (dialect && dialect.voices) || [];
+    const engine = activeTtsEngine();
+    const filtered = filterVoicesForEngine(allVoices, engine);
+    const keepCurrent = preferredVoiceId || voiceSel.value || "";
 
-    voiceSel.innerHTML = voices
-      .map((v) => {
-        const tags = [];
-        if (v.gender) tags.push(v.gender);
-        if (v.audar) tags.push("Audar");
-        if (v.elevenlabs) tags.push("11Labs");
-        const label = tags.length ? `${v.id} (${tags.join(" · ")})` : v.id;
-        return `<option value="${esc(v.id)}">${esc(label)}</option>`;
-      })
-      .join("");
+    const females = filtered.filter((v) => v.gender === "female");
+    const males = filtered.filter((v) => v.gender === "male");
+    const others = filtered.filter((v) => v.gender !== "female" && v.gender !== "male");
+    const renderOpts = (list) =>
+      list.map((v) => `<option value="${esc(v.id)}">${esc(formatVoiceOptionLabel(v, engine))}</option>`).join("");
 
-    if (preferredVoiceId && voices.some((v) => v.id === preferredVoiceId)) {
-      voiceSel.value = preferredVoiceId;
-    } else if (voices.length) {
-      voiceSel.value = voices[0].id;
+    const groups = [];
+    if (females.length) {
+      const label = isAr()
+        ? `أصوات نسائية (${females.length})`
+        : `Female Voices (${females.length})`;
+      groups.push(`<optgroup label="${esc(label)}">${renderOpts(females)}</optgroup>`);
+    }
+    if (males.length) {
+      const label = isAr()
+        ? `أصوات رجالية (${males.length})`
+        : `Male Voices (${males.length})`;
+      groups.push(`<optgroup label="${esc(label)}">${renderOpts(males)}</optgroup>`);
+    }
+    if (others.length) {
+      groups.push(renderOpts(others));
+    }
+    voiceSel.innerHTML = groups.join("");
+
+    if (keepCurrent && filtered.some((v) => v.id === keepCurrent)) {
+      voiceSel.value = keepCurrent;
+      return;
+    }
+    const orig = keepCurrent ? allVoices.find((v) => v.id === keepCurrent) : null;
+    if (orig) {
+      const mapped =
+        (isGeminiEngine(engine) && filtered.find((v) => v.gemini_voice === orig.gemini_voice)) ||
+        (engine === "edge" && filtered.find((v) => v.edge_voice === orig.edge_voice)) ||
+        filtered.find((v) => v.gender === orig.gender);
+      if (mapped) {
+        voiceSel.value = mapped.id;
+        return;
+      }
+    }
+    if (filtered.length) {
+      voiceSel.value = filtered[0].id;
     }
   }
 
@@ -351,6 +443,35 @@
     });
   }
 
+  function selectedVoiceIsFemale() {
+    const dialects = vmState.profileData?.dialects || [];
+    return ["ar", "en"].every((lang) => {
+      const voiceId = $(lang === "ar" ? "profVoiceAr" : "profVoiceEn")?.value;
+      if (!voiceId) return true;
+      return dialects.some((dialect) =>
+        (dialect.voices || []).some((voice) => voice.id === voiceId && voice.gender === "female")
+      );
+    });
+  }
+
+  function refreshPersonaAvailability() {
+    const personaSel = $("profPersona");
+    if (!personaSel) return;
+    const femaleVoices = selectedVoiceIsFemale();
+    const restricted = (vmState.profileData?.personas || []).filter((p) => p.female_voice_only);
+    restricted.forEach((persona) => {
+      const option = Array.from(personaSel.options).find((item) => item.value === persona.id);
+      if (!option) return;
+      option.disabled = !femaleVoices;
+      option.textContent = femaleVoices
+        ? option.dataset.label || option.textContent
+        : `${option.dataset.label || option.textContent} ${isAr() ? "(للأصوات النسائية فقط)" : "(female voices only)"}`;
+    });
+    if (!femaleVoices && restricted.some((persona) => persona.id === personaSel.value)) {
+      personaSel.value = "";
+    }
+  }
+
   function renderAudarStatus(data) {
     const box = $("audarStatusBox");
     const audar = (data && data.audar) || null;
@@ -369,6 +490,7 @@
       const opts = [];
       data.dialects.forEach((d) => {
         (d.voices || []).forEach((v) => {
+          if (v.source) return;
           const suffix = v.audar ? " ✓" : "";
           opts.push(
             `<option value="${esc(v.id)}">${esc(v.id)} — ${esc(d.label)}${suffix}</option>`
@@ -410,30 +532,62 @@
           data.personas
             .map((p) => {
               const lbl = isAr() && p.label_native ? p.label_native : p.label || p.id;
-              return `<option value="${esc(p.id)}">${esc(lbl)}</option>`;
+              return `<option value="${esc(p.id)}" data-label="${esc(lbl)}">${esc(lbl)}</option>`;
             })
             .join("");
         personaSel.value = eff.persona || "";
       }
 
-      // Dialects & voices (dynamically filtered per language)
-      populateDialectAndVoiceSelects(eff);
-
-      // TTS Engines
+      // TTS Engines (populate before dialects/voices so voice labels match the active engine)
       const engSel = $("profTtsEngine");
       if (engSel && Array.isArray(data.tts_engines)) {
-        const kokoroOk = data.kokoro && data.kokoro.installed;
-        const audarOk = data.audar && data.audar.installed;
+        const geminiLiveOk = Boolean(
+          (data.gemini_live && data.gemini_live.configured) ||
+            (data.gemini_tts && data.gemini_tts.configured)
+        );
+        const geminiOk = Boolean(data.gemini_tts && data.gemini_tts.configured);
+        const elevenOk = Boolean(data.elevenlabs_configured);
         engSel.innerHTML = data.tts_engines
           .map((e) => {
             let label = e;
-            if (e === "kokoro") label = kokoroOk ? "kokoro (local ✓)" : "kokoro (not installed)";
-            else if (e === "audar") label = audarOk ? "audar (local ✓)" : "audar (not installed)";
+            if (e === "gemini_live") {
+              label = isAr()
+                ? geminiLiveOk
+                  ? "Gemini Live (بشري · WebSocket ✓)"
+                  : "Gemini Live (غير مضبوط)"
+                : geminiLiveOk
+                  ? "Gemini Live (Human · WebSocket ✓)"
+                  : "Gemini Live (not configured)";
+            } else if (e === "gemini") {
+              label = isAr()
+                ? geminiOk
+                  ? "Gemini Neural (بشري + لهجات عربية ✓)"
+                  : "Gemini Neural (غير مضبوط)"
+                : geminiOk
+                  ? "Gemini Neural (Human + Arabic Dialects ✓)"
+                  : "Gemini Neural (not configured)";
+            } else if (e === "elevenlabs") {
+              label = isAr()
+                ? elevenOk
+                  ? "ElevenLabs (بشري ✓)"
+                  : "ElevenLabs (غير مضبوط)"
+                : elevenOk
+                  ? "ElevenLabs (Human ✓)"
+                  : "ElevenLabs (not configured)";
+            } else if (e === "edge") {
+              label = isAr() ? "Microsoft Edge (مجاني)" : "Microsoft Edge (Free)";
+            } else if (e === "piper") {
+              label = isAr() ? "Piper (محلي بدون إنترنت)" : "Piper (Offline)";
+            }
             return `<option value="${esc(e)}">${esc(label)}</option>`;
           })
           .join("");
         if (eff.tts_engine) engSel.value = eff.tts_engine;
       }
+
+      // Dialects & voices (dynamically filtered per language and engine)
+      populateDialectAndVoiceSelects(eff);
+      refreshPersonaAvailability();
 
       // Voice FX
       const fxSel = $("profVoiceFx");
@@ -635,11 +789,19 @@
       statusEl.classList.remove("hidden");
     }
     try {
+      const body = { language: lang };
+      if ($("profTtsEngine")?.value) body.tts_engine = $("profTtsEngine").value;
+      const dSel = $(lang === "en" ? "profDialectEn" : "profDialectAr");
+      const vSel = $(lang === "en" ? "profVoiceEn" : "profVoiceAr");
+      if (dSel?.value) body.dialect = dSel.value;
+      if (vSel?.value) body.voice = vSel.value;
+      if ($("profPersona")) body.persona = $("profPersona").value;
       const res = await api("/api/voice/test", {
         method: "POST",
-        body: JSON.stringify({ language: lang }),
+        body: JSON.stringify(body),
       });
-      const summary = `${res.engine || "tts"} · ${res.voice || lang}${res.voice_fx && res.voice_fx !== "off" ? ` · fx:${res.voice_fx}` : ""}`;
+      const voiceShown = res.engine_voice ? `${res.voice || lang} (${res.engine_voice})` : res.voice || lang;
+      const summary = `${res.engine || "tts"} · ${voiceShown}${res.voice_fx && res.voice_fx !== "off" ? ` · fx:${res.voice_fx}` : ""}`;
       if (statusEl) {
         statusEl.textContent = `${summary} — "${res.text || ""}"`;
       }
@@ -916,13 +1078,15 @@
     const groups = [];
     const seen = new Set();
     const q = String(searchQuery || "").trim().toLowerCase();
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
 
     providers.forEach((p) => {
       if (!p.configured || p.error) return;
       if (filterProvider && filterProvider !== "all" && p.name !== filterProvider) return;
       const models = (p.models || []).filter((m) => {
-        if (!q) return true;
-        return `${p.name}/${m}`.toLowerCase().includes(q);
+        if (!tokens.length) return true;
+        const haystack = `${p.name}/${m}`.toLowerCase();
+        return tokens.every((tok) => haystack.includes(tok));
       });
       if (!models.length) return;
       const opts = models
@@ -932,11 +1096,49 @@
           return `<option value="${esc(ref)}">${esc(m)}</option>`;
         })
         .join("");
-      const label = `${p.name}${p.type ? ` (${p.type})` : ""}`;
+      const label = `${p.name} (${models.length}${p.type ? ` · ${p.type}` : ""})`;
       groups.push(`<optgroup label="${esc(label)}">${opts}</optgroup>`);
     });
 
-    return { html: groups.join(""), seen };
+    return { html: groups.join(""), seen, count: seen.size };
+  }
+
+  function formatProviderStatus(p) {
+    if (!p) return "";
+    if (p.configured && !p.error) {
+      const n = (p.models || []).length;
+      return isAr() ? `${n} نموذج` : `${n} models`;
+    }
+    if (!p.configured) {
+      if (p.name === "openrouter") {
+        return isAr()
+          ? "أضف OPENROUTER_API_KEY في .env (من openrouter.ai/keys) ثم اضغط تحديث للوصول إلى 300+ نموذج"
+          : "Add OPENROUTER_API_KEY to .env (from openrouter.ai/keys), then click Refresh for 300+ models";
+      }
+      const rawErr = p.error ? `${p.error} — ` : "";
+      return isAr()
+        ? `${rawErr}أضف مفتاح API في .env ثم اضغط تحديث`
+        : `${rawErr}Set the API key in .env, then click Refresh`;
+    }
+    return String(p.error || (isAr() ? "خطأ في الاتصال بالمزود" : "Provider error"));
+  }
+
+  function pickQuickModel(p) {
+    const models = (p && p.models) || [];
+    if (!models.length) return "";
+    if (p.name === "openrouter") {
+      const preferred = [
+        "anthropic/claude-sonnet-4.5",
+        "anthropic/claude-3.5-sonnet",
+        "google/gemini-2.5-flash",
+        "google/gemini-2.5-pro",
+        "openai/gpt-4o",
+        "openai/gpt-5",
+      ];
+      const match = preferred.find((id) => models.includes(id));
+      if (match) return `${p.name}/${match}`;
+    }
+    return `${p.name}/${models[0]}`;
   }
 
   function renderAiSettingsSummary() {
@@ -977,21 +1179,77 @@
     }
   }
 
+  function populateSettingsModelSelect() {
+    const settingsSel = $("settingsModelSelect");
+    if (!settingsSel) return;
+    const provSel = $("modelProviderSelect");
+    const filter = provSel ? provSel.value : "all";
+    const searchQ = $("modelSearchInput") ? $("modelSearchInput").value : "";
+    const parsed = parseModelRef(vmState.currentModel);
+
+    if (filter && filter !== "all") {
+      const selectedProv = getProviders().find((p) => p.name === filter);
+      if (selectedProv && (!selectedProv.configured || selectedProv.error)) {
+        settingsSel.innerHTML = `<option value="" disabled selected>${esc(formatProviderStatus(selectedProv))}</option>`;
+        populateSubmodelSelect($("settingsCliSubmodel"), "", "");
+        return;
+      }
+    }
+
+    const { html, seen, count } = buildGroupedModelOptions(filter, searchQ);
+    let finalHtml = html;
+    let activeIncluded = Boolean(parsed.baseModel && seen.has(parsed.baseModel));
+
+    if (
+      !searchQ &&
+      parsed.baseModel &&
+      !seen.has(parsed.baseModel) &&
+      (filter === "all" || filter === parsed.provider)
+    ) {
+      finalHtml = `<option value="${esc(parsed.baseModel)}">${esc(parsed.baseModel)}</option>` + finalHtml;
+      activeIncluded = true;
+    }
+
+    if (!finalHtml) {
+      const noMatch = isAr() ? "لا توجد نماذج مطابقة" : "No matching models";
+      settingsSel.innerHTML = `<option value="" disabled selected>${esc(noMatch)}</option>`;
+    } else if (!activeIncluded) {
+      const prompt = isAr()
+        ? `اختر من ${count} نموذج مطابق...`
+        : `Select from ${count} matching models...`;
+      settingsSel.innerHTML = `<option value="" disabled selected>${esc(prompt)}</option>` + finalHtml;
+    } else {
+      settingsSel.innerHTML = finalHtml;
+      if (parsed.baseModel && Array.from(settingsSel.options).some((o) => o.value === parsed.baseModel)) {
+        settingsSel.value = parsed.baseModel;
+      }
+    }
+    populateSubmodelSelect($("settingsCliSubmodel"), settingsSel.value, parsed.submodel);
+  }
+
   function populateModelSelectors() {
     const providers = getProviders();
     const parsed = parseModelRef(vmState.currentModel);
 
-    // 1. Provider filter dropdown (optional, in Settings / AI Core)
+    // 1. Provider filter dropdown (in Settings / AI Core)
     const provSel = $("modelProviderSelect");
     if (provSel) {
       const prevProv = provSel.value;
       const configuredProvs = providers.filter((p) => p.configured && !p.error);
       provSel.innerHTML =
         `<option value="all">${esc(t("allProviders", "All Providers"))}</option>` +
-        configuredProvs
-          .map((p) => `<option value="${esc(p.name)}">${esc(p.name)} (${esc(p.type || "api")})</option>`)
+        providers
+          .map((p) => {
+            const ok = Boolean(p.configured && !p.error);
+            const suffix = ok
+              ? `${(p.models || []).length} · ${p.type || "api"}`
+              : p.configured
+                ? t("error", "Error")
+                : t("notLinked", "Not Linked");
+            return `<option value="${esc(p.name)}">${esc(p.name)} (${esc(suffix)})</option>`;
+          })
           .join("");
-      if (prevProv && (prevProv === "all" || configuredProvs.some((p) => p.name === prevProv))) {
+      if (prevProv && (prevProv === "all" || providers.some((p) => p.name === prevProv))) {
         provSel.value = prevProv;
       } else if (parsed.provider && configuredProvs.some((p) => p.name === parsed.provider)) {
         provSel.value = parsed.provider;
@@ -1013,27 +1271,8 @@
       populateSubmodelSelect($("cliSubmodel"), chatSel.value, parsed.submodel);
     }
 
-    // 3. Settings primary model dropdown (filtered by modelProviderSelect & modelSearchInput if present)
-    const settingsSel = $("settingsModelSelect");
-    if (settingsSel) {
-      const filter = provSel ? provSel.value : "all";
-      const searchQ = $("modelSearchInput") ? $("modelSearchInput").value : "";
-      const { html, seen } = buildGroupedModelOptions(filter, searchQ);
-      let finalHtml = html;
-      if (
-        !searchQ &&
-        parsed.baseModel &&
-        !seen.has(parsed.baseModel) &&
-        (filter === "all" || filter === parsed.provider)
-      ) {
-        finalHtml = `<option value="${esc(parsed.baseModel)}">${esc(parsed.baseModel)}</option>` + finalHtml;
-      }
-      settingsSel.innerHTML = finalHtml;
-      if (parsed.baseModel && Array.from(settingsSel.options).some((o) => o.value === parsed.baseModel)) {
-        settingsSel.value = parsed.baseModel;
-      }
-      populateSubmodelSelect($("settingsCliSubmodel"), settingsSel.value, parsed.submodel);
-    }
+    // 3. Settings primary model dropdown (filtered by modelProviderSelect & modelSearchInput)
+    populateSettingsModelSelect();
 
     // 4. Providers status list
     const sList = $("settingsProvidersList");
@@ -1041,13 +1280,14 @@
       sList.innerHTML = providers
         .map((p) => {
           const ok = Boolean(p.configured && !p.error);
-          const firstRef = ok && p.models && p.models.length ? `${p.name}/${p.models[0]}` : "";
+          const firstRef = ok ? pickQuickModel(p) : "";
           const isActive = parsed.provider === p.name;
+          const statusMsg = formatProviderStatus(p);
           return `
             <div class="row-card ${isActive ? "is-active" : ""}">
               <div class="row-main">
                 <div class="row-title">${esc(p.name)} <span class="muted">(${esc(p.type || "api")})</span></div>
-                <div class="row-sub">${esc(p.error || `${(p.models || []).length} models`)}</div>
+                <div class="row-sub ${!ok ? "warn-text" : ""}">${esc(statusMsg)}</div>
               </div>
               <div class="row-actions">
                 ${firstRef ? `<button class="hud-btn sm" type="button" data-quick-model="${esc(firstRef)}">${esc(isActive ? t("active", "Active") : t("useBtn", "Use"))}</button>` : ""}
@@ -1334,13 +1574,24 @@
       applyVoiceLockState(e.target.value);
     });
 
-    // Dynamic dialect -> voice filtering
+    // Dynamic dialect & TTS engine -> voice list refresh
     $("profDialectAr")?.addEventListener("change", (e) => {
       populateVoicesForDialect("ar", e.target.value, "");
+      refreshPersonaAvailability();
     });
     $("profDialectEn")?.addEventListener("change", (e) => {
       populateVoicesForDialect("en", e.target.value, "");
+      refreshPersonaAvailability();
     });
+    $("profTtsEngine")?.addEventListener("change", () => {
+      const arSel = $("profDialectAr");
+      const enSel = $("profDialectEn");
+      if (arSel) populateVoicesForDialect("ar", arSel.value, $("profVoiceAr")?.value || "");
+      if (enSel) populateVoicesForDialect("en", enSel.value, $("profVoiceEn")?.value || "");
+      refreshPersonaAvailability();
+    });
+    $("profVoiceAr")?.addEventListener("change", refreshPersonaAvailability);
+    $("profVoiceEn")?.addEventListener("change", refreshPersonaAvailability);
 
     // Save profile, test voice, devices, credits, Audar
     $("saveProfileBtn")?.addEventListener("click", saveProfile);
@@ -1370,13 +1621,22 @@
 
     // Model switching: Settings provider filter + search + model + CLI submodel
     $("modelProviderSelect")?.addEventListener("change", () => {
-      populateModelSelectors();
+      populateSettingsModelSelect();
     });
+    let modelSearchTimer = null;
     $("modelSearchInput")?.addEventListener("input", () => {
-      populateModelSelectors();
+      clearTimeout(modelSearchTimer);
+      modelSearchTimer = setTimeout(() => {
+        populateSettingsModelSelect();
+      }, 60);
+    });
+    $("modelSearchInput")?.addEventListener("search", () => {
+      clearTimeout(modelSearchTimer);
+      populateSettingsModelSelect();
     });
     $("settingsModelSelect")?.addEventListener("change", () => {
       const base = $("settingsModelSelect").value;
+      if (!base) return;
       populateSubmodelSelect($("settingsCliSubmodel"), base, "");
       selectModel(base, $("settingsCliSubmodel")?.value || "");
     });
@@ -1402,6 +1662,10 @@
       updateMicState(vmState.sysState, vmState.voiceActive, vmState.voiceBooting);
       if (vmState.profileData) {
         renderAudarStatus(vmState.profileData);
+        const arSel = $("profDialectAr");
+        const enSel = $("profDialectEn");
+        if (arSel) populateVoicesForDialect("ar", arSel.value, $("profVoiceAr")?.value || "");
+        if (enSel) populateVoicesForDialect("en", enSel.value, $("profVoiceEn")?.value || "");
       }
       if (vmState.modelsData) {
         populateModelSelectors();

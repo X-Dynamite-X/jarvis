@@ -21,11 +21,14 @@ pub fn api() -> Router<AppState> {
         .route("/ws", get(websocket))
         .route("/api/health", get(health))
         .route("/api/system/resources", get(resources))
+        .route("/api/security/status", get(security_status))
+        .route("/api/audit", get(audit_rows))
         .route("/api/models", get(models))
         .route("/api/config", get(config))
         .route("/api/model", post(set_model))
         .route("/api/ai-settings", get(ai_settings))
         .route("/api/ai-settings/reset", post(ai_reset))
+        .route("/api/ai-settings/fallbacks", post(set_fallbacks))
         .route("/api/incognito", get(get_incognito).post(set_incognito))
         .route("/api/permissions", post(set_permissions))
         .route("/api/tools", get(tools))
@@ -38,6 +41,7 @@ pub fn api() -> Router<AppState> {
         .route("/api/conversations/{id}/export", get(conversation_export))
         .route("/api/memory", get(memory_list).post(memory_add))
         .route("/api/memory/clear", post(memory_clear))
+        .route("/api/memory/graph", get(memory_graph))
         .route("/api/memory/{id}", axum::routing::delete(memory_forget))
         .route("/api/memory/{id}/{action}", post(memory_layer))
         .route("/api/usage", get(usage))
@@ -91,6 +95,31 @@ async fn resources(State(s): Shared) -> Json<Value> {
     Json(s.runtime.system_resources())
 }
 
+async fn security_status(State(s): Shared, Query(q): Q) -> Json<Value> {
+    let refresh = q.get("refresh").is_some_and(|v| matches!(v.as_str(), "1" | "true" | "yes" | "on"));
+    Json(s.runtime.security.status(refresh).await)
+}
+
+async fn audit_rows(State(s): Shared, Query(q): Q) -> Response {
+    let Some(log) = s.runtime.tools.permissions.audit().cloned() else {
+        return Json(json!({"rows": [], "intact": true, "checked": 0})).into_response();
+    };
+    let text = |key: &str| q.get(key).cloned().unwrap_or_default();
+    let (tool, query, decision) = (text("tool"), text("q"), text("decision"));
+    let limit = q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(100);
+    let read = tokio::task::spawn_blocking(move || -> rusqlite::Result<Value> {
+        let rows = log.rows(&tool, &query, &decision, limit)?;
+        let (intact, checked, broken) = log.verify()?;
+        Ok(json!({"rows": rows, "intact": intact, "checked": checked, "broken": broken}))
+    })
+    .await;
+    match read {
+        Ok(Ok(data)) => Json(data).into_response(),
+        Ok(Err(e)) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("audit: {e}")),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
 async fn models(State(s): Shared) -> Json<Value> {
     let listing = s.runtime.catalog.list_models().await;
     Json(json!({
@@ -142,6 +171,45 @@ async fn set_model(State(s): Shared, Json(req): Json<ModelRequest>) -> Response 
 
 async fn ai_settings(State(s): Shared) -> Json<Value> {
     Json(s.runtime.ai_settings().await)
+}
+
+/// How many fallback models one list keeps.
+const MAX_FALLBACKS: usize = 12;
+
+#[derive(Deserialize)]
+struct Fallback {
+    model: String,
+    #[serde(default = "yes")]
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct Fallbacks {
+    fallbacks: Vec<Fallback>,
+    allow_cloud: Option<bool>,
+}
+
+/// The models the assistant may move to when its own cannot answer, best first.
+async fn set_fallbacks(State(s): Shared, Json(req): Json<Fallbacks>) -> Response {
+    let mut kept: Vec<Value> = Vec::new();
+    for item in &req.fallbacks {
+        let model = item.model.trim();
+        let known = model.split_once('/').is_some_and(|(p, m)| s.runtime.catalog.providers.contains_key(p) && !m.is_empty());
+        if !known {
+            return error(StatusCode::BAD_REQUEST, format!("نموذج غير معروف: {}", model.chars().take(120).collect::<String>()));
+        }
+        if kept.len() < MAX_FALLBACKS && !kept.iter().any(|k| k["model"] == model) {
+            kept.push(json!({"model": model, "enabled": item.enabled}));
+        }
+    }
+    let mut changes = vec![("ai.fallbacks", json!(kept))];
+    if let Some(allow) = req.allow_cloud {
+        changes.push(("ai.allow_cloud_fallback", json!(allow)));
+    }
+    if let Err(e) = s.runtime.profile.update(&changes) {
+        return internal(e);
+    }
+    Json(s.runtime.ai_settings().await).into_response()
 }
 
 async fn ai_reset(State(s): Shared) -> Json<Value> {
@@ -216,6 +284,8 @@ async fn confirm(State(s): Shared, Json(req): Json<Confirm>) -> Response {
 #[derive(Deserialize)]
 struct Chat {
     text: String,
+    #[serde(default)]
+    attach_screen: bool,
 }
 
 async fn chat(State(s): Shared, Json(req): Json<Chat>) -> Response {
@@ -223,12 +293,35 @@ async fn chat(State(s): Shared, Json(req): Json<Chat>) -> Response {
     if text.is_empty() {
         return error(StatusCode::BAD_REQUEST, "empty message");
     }
+    if req.attach_screen && s.runtime.incognito() {
+        return error(
+            StatusCode::FORBIDDEN,
+            "screen capture is disabled in incognito mode (رؤية الشاشة معطّلة في وضع التخفي)",
+        );
+    }
+    let images = if req.attach_screen {
+        match crate::tools::screen::capture_png_base64(&crate::tools::screen::CaptureTarget::Full).await {
+            Ok(b64) => vec![b64],
+            Err(e) => {
+                return error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("screen capture failed: {e}"),
+                );
+            }
+        }
+    } else {
+        vec![]
+    };
     let runtime = s.runtime.clone();
     tokio::spawn(async move {
         let _turn = runtime.chat_lock.lock().await;
         runtime.bus.set_state("thinking");
         // Errors were already published by the assistant.
-        let _ = runtime.assistant.ask(&text).await;
+        if images.is_empty() {
+            let _ = runtime.assistant.ask(&text).await;
+        } else {
+            let _ = runtime.assistant.ask_with_images(&text, images, None, false).await;
+        }
         if runtime.bus.state() != "speaking" {
             runtime.bus.set_state("idle");
         }
@@ -389,8 +482,12 @@ async fn memory_layer(State(s): Shared, Path((id, action)): Path<(i64, String)>)
     let m = match memory(&s) { Ok(m) => m, Err(r) => return r };
     let result = match action.as_str() {
         "restore" => m.restore(id),
-        "archive" => m.set_tier(id, "archive").map(|_| "archive".to_string()),
-        "promote" => m.set_tier(id, "core").map(|_| "core".to_string()),
+        "archive" => match m.set_tier(id, "archive") {
+            Ok(true) => Ok("archive".to_string()),
+            Ok(false) => return error(StatusCode::NOT_FOUND, "fact not found"),
+            Err(e) => Err(e),
+        },
+        "promote" => m.promote(id),
         _ => return error(StatusCode::NOT_FOUND, "unknown action"),
     };
     match result {
@@ -399,7 +496,74 @@ async fn memory_layer(State(s): Shared, Path((id, action)): Path<(i64, String)>)
     }
 }
 
-async fn usage(Query(q): Q) -> Json<Value> {
+/// The memory map: the newest facts (`limit`, at most 500) and the links between them.
+async fn memory_graph(State(s): Shared, Query(q): Q) -> Response {
+    let m = match memory(&s) { Ok(m) => m.clone(), Err(r) => return r };
+    let limit = q.get("limit").and_then(|l| l.parse::<usize>().ok()).unwrap_or(250).clamp(1, 500);
+    match tokio::task::spawn_blocking(move || m.graph(limit)).await {
+        Ok(Ok(graph)) => Json(graph).into_response(),
+        Ok(Err(e)) => internal(e),
+        Err(e) => internal(e),
+    }
+}
+
+/// Tokens, cost and latency per model: period = day | week | month.
+async fn usage(State(s): Shared, Query(q): Q) -> Json<Value> {
     let period = q.get("period").cloned().unwrap_or_else(|| "day".into());
-    Json(json!({"period": period, "calls": 0, "models": [], "cost_usd": null}))
+    let Some(log) = crate::usage::current() else {
+        return Json(json!({"period": period, "calls": 0, "models": [], "cost_usd": null}));
+    };
+    let budget = s.runtime.settings.budget.clone();
+    let since = crate::usage::period_start(&period);
+    let found = tokio::task::spawn_blocking(move || {
+        let (as_of, prices) = log.prices();
+        (as_of, prices.len(), log.summary(since, None), crate::budget::status(&budget))
+    })
+    .await;
+    let Ok((as_of, priced, Ok(data), spend)) = found else {
+        return Json(json!({"period": period, "calls": 0, "models": [], "cost_usd": null}));
+    };
+    let mut out = json!({"period": period, "prices_as_of": as_of, "priced_models": priced, "budget": spend.as_json()});
+    for (key, value) in data.as_object().into_iter().flatten() {
+        out[key] = value.clone();
+    }
+    Json(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Settings;
+    use crate::runtime::Runtime;
+
+    #[test]
+    fn chat_deserializes_attach_screen_default() {
+        let plain: Chat = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
+        assert!(!plain.attach_screen);
+        let with_screen: Chat = serde_json::from_str(r#"{"text":"hi","attach_screen":true}"#).unwrap();
+        assert!(with_screen.attach_screen);
+    }
+
+    #[tokio::test]
+    async fn chat_attach_screen_blocked_in_incognito() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::default();
+        settings.app.data_dir = dir.path().to_string_lossy().to_string();
+        settings.memory.enabled = false;
+        let runtime = Runtime::new(settings).await.unwrap();
+        runtime.set_incognito(true);
+        let state = AppState {
+            devices: std::sync::Arc::new(crate::devices::DeviceKeys::new(dir.path())),
+            runtime,
+            token: "test".into(),
+            allowed_hosts: vec!["127.0.0.1".into()],
+            local: true,
+        };
+        let resp = chat(
+            State(state),
+            Json(Chat { text: "look".into(), attach_screen: true }),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
 }

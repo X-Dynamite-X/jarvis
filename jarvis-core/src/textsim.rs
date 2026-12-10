@@ -168,6 +168,57 @@ pub fn fts_index_text(text: &str) -> String {
     }
 }
 
+/// How alike two strings are, from 0 to 1: Python's `difflib.SequenceMatcher(None, a, b).ratio()`
+/// (twice the matched characters over both lengths; no junk, as for short names).
+pub fn sequence_ratio(a: &str, b: &str) -> f64 {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let total = a.len() + b.len();
+    if total == 0 {
+        return 1.0;
+    }
+    let mut where_in_b: HashMap<char, Vec<usize>> = HashMap::new();
+    for (j, c) in b.iter().enumerate() {
+        where_in_b.entry(*c).or_default().push(j);
+    }
+    // The longest common run in a[alo..ahi] and b[blo..bhi], earliest first, as difflib.
+    let longest = |alo: usize, ahi: usize, blo: usize, bhi: usize| {
+        let (mut best_i, mut best_j, mut best) = (alo, blo, 0);
+        let mut run: HashMap<usize, usize> = HashMap::new();
+        for (i, c) in a.iter().enumerate().take(ahi).skip(alo) {
+            let mut next = HashMap::new();
+            for &j in where_in_b.get(c).into_iter().flatten() {
+                if j < blo {
+                    continue;
+                }
+                if j >= bhi {
+                    break;
+                }
+                let k = run.get(&j.wrapping_sub(1)).copied().unwrap_or(0) + 1;
+                next.insert(j, k);
+                if k > best {
+                    (best_i, best_j, best) = (i + 1 - k, j + 1 - k, k);
+                }
+            }
+            run = next;
+        }
+        (best_i, best_j, best)
+    };
+    let (mut matched, mut queue) = (0, vec![(0, a.len(), 0, b.len())]);
+    while let Some((alo, ahi, blo, bhi)) = queue.pop() {
+        let (i, j, k) = longest(alo, ahi, blo, bhi);
+        if k > 0 {
+            matched += k;
+            if alo < i && blo < j {
+                queue.push((alo, i, blo, j));
+            }
+            if i + k < ahi && j + k < bhi {
+                queue.push((i + k, ahi, j + k, bhi));
+            }
+        }
+    }
+    2.0 * matched as f64 / total as f64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,5 +231,14 @@ mod tests {
         assert!(semantic_similarity("ما هي وظيفتي", "أعمل مهندس برمجيات") > 0.0);
         assert_eq!(semantic_similarity("الطقس", "سيارتي زرقاء"), 0.0);
         assert!(fts_index_text("وحليب").contains("حليب"));
+    }
+
+    #[test]
+    fn sequence_ratio_is_difflib() {
+        // Values from Python's difflib.
+        assert!((sequence_ratio("abcd", "bcde") - 0.75).abs() < 1e-9);
+        assert!((sequence_ratio("firefox", "firefix") - 0.857142857142857).abs() < 1e-9);
+        assert!((sequence_ratio("thunderbird", "thundrbrd") - 0.9).abs() < 1e-9);
+        assert_eq!(sequence_ratio("", ""), 1.0);
     }
 }

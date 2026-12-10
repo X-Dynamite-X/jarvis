@@ -5,10 +5,13 @@
 //! reference into a ready provider.
 
 pub mod anthropic;
+pub mod cli;
 pub mod gemini;
 pub mod ollama;
 pub mod openai;
-mod sse;
+pub(crate) mod sse;
+#[cfg(test)]
+pub mod testing;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -159,6 +162,20 @@ pub trait Provider: Send + Sync {
     fn name(&self) -> &str;
     async fn list_models(&self) -> Result<Vec<String>, ProviderError>;
     fn stream(&self, request: Request) -> EventStream;
+    /// More for the dashboard's model list (the coding agents' sub-models).
+    fn details(&self) -> Option<serde_json::Map<String, Value>> {
+        None
+    }
+    /// The model is computed on this machine and costs nothing.
+    fn runs_here(&self, _model: &str) -> bool {
+        false
+    }
+}
+
+/// Providers whose models may write a tool call as JSON text instead of using the tool
+/// channel: local Ollama models, and coding agents (they only ever answer in text).
+pub fn writes_calls_as_text(kind: &str) -> bool {
+    matches!(kind, "ollama" | "cli")
 }
 
 /// (system text, the other messages)
@@ -181,13 +198,62 @@ pub(crate) fn client(cfg: &ProviderConfig) -> reqwest::Client {
 }
 
 pub fn build(name: &str, cfg: &ProviderConfig) -> Option<Arc<dyn Provider>> {
-    Some(match cfg.kind.as_str() {
+    let inner: Arc<dyn Provider> = match cfg.kind.as_str() {
         "ollama" => Arc::new(ollama::Ollama::new(name, cfg)),
         "openai" => Arc::new(openai::OpenAi::new(name, cfg)),
         "anthropic" => Arc::new(anthropic::Anthropic::new(name, cfg)),
         "gemini" => Arc::new(gemini::Gemini::new(name, cfg)),
-        _ => return None, // "cli" agents come in a later phase
-    })
+        "cli" => Arc::new(cli::Cli::new(name, cfg)),
+        _ => return None,
+    };
+    let url = cfg.base_url.as_deref().unwrap_or("http://localhost").to_lowercase();
+    let local_server = cfg.kind == "ollama" && (url.contains("localhost") || url.contains("127.0.0.1"));
+    Some(Arc::new(Metered { inner, local_server }))
+}
+
+/// Counts each finished request in the usage log, under the caller's role.
+struct Metered {
+    inner: Arc<dyn Provider>,
+    /// An Ollama on this machine: its models (not "…cloud") cost nothing.
+    local_server: bool,
+}
+
+#[async_trait]
+impl Provider for Metered {
+    fn kind(&self) -> &'static str {
+        self.inner.kind()
+    }
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+    async fn list_models(&self) -> Result<Vec<String>, ProviderError> {
+        self.inner.list_models().await
+    }
+    fn details(&self) -> Option<serde_json::Map<String, Value>> {
+        self.inner.details()
+    }
+    fn runs_here(&self, model: &str) -> bool {
+        self.local_server && !model.ends_with("cloud")
+    }
+    fn stream(&self, request: Request) -> EventStream {
+        use futures::StreamExt;
+        let (provider, model) = (self.inner.name().to_string(), request.model.clone());
+        let (role, local) = (crate::usage::current_role(), self.runs_here(&model));
+        let started = std::time::Instant::now();
+        let mut first = None;
+        self.inner
+            .stream(request)
+            .inspect(move |event| match event {
+                Ok(StreamEvent::Delta(_) | StreamEvent::ToolCalls(_)) => {
+                    first.get_or_insert_with(std::time::Instant::now);
+                }
+                Ok(StreamEvent::Done(usage)) => {
+                    crate::usage::record_usage(&provider, &model, role, *usage, started, first, local);
+                }
+                Err(_) => {}
+            })
+            .boxed()
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -198,6 +264,8 @@ pub struct ProviderModels {
     pub models: Vec<String>,
     pub error: Option<String>,
     pub configured: bool,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Map<String, Value>>,
 }
 
 /// All configured providers, by name.
@@ -229,39 +297,111 @@ impl Catalog {
         Ok((provider.clone(), model.to_string()))
     }
 
+    /// Why `name` cannot be called: its key is missing (or it is not configured at all).
+    pub fn missing_key_hint(&self, name: &str) -> String {
+        match self.configs.get(name).map(|c| c.api_key_env.clone().unwrap_or_default()) {
+            None => format!("provider {name:?} is not configured"),
+            Some(env) if env.is_empty() => format!("{name}: API key not configured"),
+            Some(env) => format!("{name}: set {env} in .env"),
+        }
+    }
+
     pub fn is_configured(&self, name: &str) -> bool {
         match self.configs.get(name) {
             Some(cfg) if cfg.kind == "ollama" => {
                 cfg.resolve_key().is_some()
                     || cfg.base_url.as_deref().is_none_or(|u| !u.contains("ollama.com"))
             }
+            // Agents sign in on their own; a key is needed only when one is named.
+            Some(cfg) if cfg.kind == "cli" => cfg.api_key_env.is_none() || cfg.resolve_key().is_some(),
             Some(cfg) => cfg.resolve_key().is_some(),
             None => false,
         }
     }
 
+    /// A model on this machine: what it reads never leaves it.
+    pub fn is_local(&self, reference: &str) -> bool {
+        let name = reference.split('/').next().unwrap_or("");
+        self.configs.get(name).is_some_and(|cfg| {
+            let url = cfg.base_url.as_deref().unwrap_or("http://localhost");
+            cfg.kind == "ollama" && ["localhost", "127.0.0.1", "[::1]"].iter().any(|host| url.contains(host))
+        })
+    }
+
+    /// One answer, without tools or history: the streamed text put together.
+    pub async fn complete(&self, reference: &str, messages: Vec<Message>, max_tokens: u32) -> Result<String, ProviderError> {
+        Ok(self.chat(reference, messages, vec![], max_tokens).await?.text)
+    }
+
+    /// One model turn, not streamed to anyone: its text and the tool calls it asked for.
+    /// Local models that write a call as JSON text get it read back as a call.
+    pub async fn chat(
+        &self,
+        reference: &str,
+        messages: Vec<Message>,
+        tools: Vec<ToolSpec>,
+        max_tokens: u32,
+    ) -> Result<Completion, ProviderError> {
+        self.chat_at(reference, messages, tools, max_tokens, 0.2).await
+    }
+
+    /// `chat` at a chosen temperature (the council's critics run cooler than its workers).
+    pub async fn chat_at(
+        &self,
+        reference: &str,
+        messages: Vec<Message>,
+        tools: Vec<ToolSpec>,
+        max_tokens: u32,
+        temperature: f32,
+    ) -> Result<Completion, ProviderError> {
+        use futures::StreamExt;
+        let (provider, model) = self.resolve(reference)?;
+        let names: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
+        let request = Request { model, messages, tools, temperature, max_tokens: Some(max_tokens) };
+        let mut stream = provider.stream(request);
+        let mut done = Completion::default();
+        while let Some(event) = stream.next().await {
+            match event? {
+                StreamEvent::Delta(delta) => done.text.push_str(&delta),
+                StreamEvent::ToolCalls(calls) => done.calls.extend(calls),
+                StreamEvent::Done(usage) => {
+                    done.usage = Some(usage);
+                    break;
+                }
+            }
+        }
+        if done.calls.is_empty() && writes_calls_as_text(provider.kind()) {
+            done.calls = text_tool_calls(&done.text, |name| names.iter().any(|n| n == name));
+            if !done.calls.is_empty() {
+                done.text.clear();
+            }
+        }
+        Ok(done)
+    }
+
     pub async fn list_models(&self) -> Vec<ProviderModels> {
         let jobs = self.providers.iter().map(|(name, provider)| {
             let configured = self.is_configured(name);
-            let env = self.configs.get(name).and_then(|c| c.api_key_env.clone()).unwrap_or_default();
+            let hint = self.missing_key_hint(name);
             async move {
                 if !configured {
                     return ProviderModels {
                         name: name.clone(),
                         kind: provider.kind().into(),
                         models: vec![],
-                        error: Some(format!("{name}: set {env} in .env")),
+                        error: Some(hint),
                         configured: false,
+                        details: provider.details(),
                     };
                 }
                 match provider.list_models().await {
                     Ok(models) => ProviderModels {
                         name: name.clone(), kind: provider.kind().into(), models,
-                        error: None, configured: true,
+                        error: None, configured: true, details: provider.details(),
                     },
                     Err(e) => ProviderModels {
                         name: name.clone(), kind: provider.kind().into(), models: vec![],
-                        error: Some(e.message), configured: true,
+                        error: Some(e.message), configured: true, details: provider.details(),
                     },
                 }
             }
@@ -280,6 +420,136 @@ pub(crate) fn parse_arguments(raw: &Value) -> Value {
     }
 }
 
+/// What one model turn produced.
+#[derive(Debug, Clone, Default)]
+pub struct Completion {
+    pub text: String,
+    pub calls: Vec<ToolCall>,
+    /// The tokens the provider counted, when it said.
+    pub usage: Option<Usage>,
+}
+
+/// Tool calls that some local models write as JSON text instead of using the tool channel
+/// (often in a fenced block). Only a near-pure JSON payload naming known tools counts, so
+/// prose that merely shows JSON is left alone.
+pub fn text_tool_calls(text: &str, known: impl Fn(&str) -> bool) -> Vec<ToolCall> {
+    let mut candidate = text.trim();
+    if candidate.is_empty() || candidate.len() > 4000 {
+        return vec![];
+    }
+    if candidate.starts_with("```") {
+        let lines: Vec<&str> = candidate.lines().collect();
+        if lines.len() < 3 || !lines[lines.len() - 1].trim().starts_with("```") {
+            return vec![];
+        }
+        let start = candidate.find('\n').map_or(candidate.len(), |i| i + 1);
+        let end = candidate.rfind('\n').unwrap_or(start);
+        candidate = candidate[start..end.max(start)].trim();
+        if candidate.get(..4).is_some_and(|head| head.eq_ignore_ascii_case("json")) {
+            candidate = candidate[4..].trim();
+        }
+    }
+    if !(candidate.starts_with('{') || candidate.starts_with('[')) {
+        return vec![];
+    }
+    let Ok(parsed) = serde_json::from_str::<Value>(candidate) else {
+        return vec![];
+    };
+    let items = match parsed {
+        Value::Array(items) => items,
+        single => vec![single],
+    };
+    let mut calls = vec![];
+    for (index, item) in items.iter().enumerate() {
+        if !item.is_object() {
+            return vec![];
+        }
+        let payload = if item["function"].is_object() { &item["function"] } else { item };
+        let name = payload["name"].as_str().unwrap_or("").trim();
+        if !known(name) {
+            return vec![];
+        }
+        calls.push(ToolCall { id: format!("text_{index}"), name: name.into(), arguments: parse_arguments(&payload["arguments"]) });
+    }
+    calls
+}
+
 pub(crate) fn new_call_id() -> String {
     format!("call_{}", &uuid::Uuid::new_v4().simple().to_string()[..12])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(calls: &[ToolCall]) -> Vec<(&str, Value)> {
+        calls.iter().map(|c| (c.name.as_str(), c.arguments.clone())).collect()
+    }
+
+    #[test]
+    fn calls_written_as_text_are_read_back() {
+        let known = |name: &str| ["list_dir", "read_file"].contains(&name);
+        let plain = r#"{"name": "list_dir", "arguments": {"path": "~"}}"#;
+        assert_eq!(names(&text_tool_calls(plain, known)), [("list_dir", json!({"path": "~"}))]);
+        let fenced = "```json\n[{\"function\": {\"name\": \"read_file\", \"arguments\": \"{\\\"path\\\": \\\"a\\\"}\"}}]\n```";
+        assert_eq!(names(&text_tool_calls(fenced, known)), [("read_file", json!({"path": "a"}))]);
+        // Prose, unknown tools and half-closed fences are left alone.
+        assert!(text_tool_calls("Use {\"name\": \"list_dir\"} to list.", known).is_empty());
+        assert!(text_tool_calls(r#"{"name": "rm_rf", "arguments": {}}"#, known).is_empty());
+        assert!(text_tool_calls("```\n{\"name\": \"list_dir\"}", known).is_empty());
+    }
+
+    #[tokio::test]
+    async fn catalog_resolves_and_lists_openrouter_models_with_slashes() {
+        let settings = Settings::from_toml(
+            r#"
+            [providers.openrouter]
+            type = "openai"
+            base_url = "https://openrouter.ai/api/v1"
+            api_key = "test-or-key"
+            models = ["anthropic/claude-sonnet-4.5", "google/gemini-2.5-pro", "meta-llama/llama-3.3-70b-instruct:free"]
+
+            [providers.unconfigured_or]
+            type = "openai"
+            base_url = "https://openrouter.ai/api/v1"
+            api_key_env = "JARVIS_TEST_MISSING_OPENROUTER_KEY"
+
+            [models]
+            default = "openrouter/anthropic/claude-sonnet-4.5"
+            voice_fast = "openrouter/google/gemini-2.5-pro"
+            "#,
+        )
+        .unwrap();
+
+        let catalog = Catalog::new(&settings);
+        let (prov, model) = catalog.resolve("openrouter/anthropic/claude-sonnet-4.5").unwrap();
+        assert_eq!(prov.name(), "openrouter");
+        assert_eq!(model, "anthropic/claude-sonnet-4.5");
+
+        let (_, free_model) = catalog
+            .resolve("openrouter/meta-llama/llama-3.3-70b-instruct:free")
+            .unwrap();
+        assert_eq!(free_model, "meta-llama/llama-3.3-70b-instruct:free");
+
+        assert!(catalog.resolve("openrouter/").is_err());
+        assert!(catalog.resolve("openrouter").is_err());
+        assert!(catalog.is_configured("openrouter"));
+        assert!(!catalog.is_configured("unconfigured_or"));
+        assert!(!catalog.is_local("openrouter/anthropic/claude-sonnet-4.5"));
+
+        let listed = catalog.list_models().await;
+        let or = listed.iter().find(|p| p.name == "openrouter").unwrap();
+        assert!(or.configured);
+        assert!(or.error.is_none());
+        assert_eq!(or.models.len(), 3);
+
+        let missing = listed.iter().find(|p| p.name == "unconfigured_or").unwrap();
+        assert!(!missing.configured);
+        assert!(missing.models.is_empty());
+        assert!(missing
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("JARVIS_TEST_MISSING_OPENROUTER_KEY"));
+    }
 }

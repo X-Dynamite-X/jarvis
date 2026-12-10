@@ -9,6 +9,9 @@
 //! A question goes to the dashboard (`confirm_request` event, answered through
 //! `POST /api/confirm`) or to a confirmer set by the terminal or the voice loop. No answer
 //! before the timeout means no.
+//!
+//! While a job runs with nobody watching ([`UNATTENDED`] is set), reading and safe actions
+//! run whatever the mode, and anything else is kept for the user to approve later.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -18,7 +21,44 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
+use crate::audit::AuditLog;
 use crate::events::{now, EventBus};
+
+/// The actions an unattended job wanted but could not do alone.
+pub type Deferred = Arc<Mutex<Vec<Value>>>;
+
+tokio::task_local! {
+    /// Set while a job runs with nobody watching (a scheduled job).
+    pub static UNATTENDED: Deferred;
+}
+
+tokio::task_local! {
+    /// Set while a turn arrived from afar (the Telegram bot): dangerous actions are then
+    /// asked on the dashboard whatever the mode, since the phone may not be in your hand.
+    pub static REMOTE: ();
+}
+
+/// True inside a turn that arrived from afar.
+pub fn remote() -> bool {
+    REMOTE.try_with(|_| ()).is_ok()
+}
+
+/// The current unattended job's list, when there is one.
+pub fn unattended() -> Option<Deferred> {
+    UNATTENDED.try_with(Clone::clone).ok()
+}
+
+/// How to ask for an action.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Ask {
+    /// Ask even when the permission mode would allow it (e.g. a call that may carry
+    /// private data out after reading outside content).
+    pub always: bool,
+    /// A request from another agent, arriving in the middle of anything: no mode of Jarvis
+    /// agreed to it, and a spoken "yes" meant for something else must not answer it, so
+    /// only the dashboard does.
+    pub on_screen: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
@@ -100,7 +140,8 @@ pub type Confirmer =
 
 struct Inner {
     mode: String,
-    pending: HashMap<String, (ConfirmationRequest, oneshot::Sender<bool>)>,
+    /// Each question, and where its answer goes: (approved, who answered).
+    pending: HashMap<String, (ConfirmationRequest, oneshot::Sender<(bool, String)>)>,
 }
 
 #[derive(Clone)]
@@ -109,7 +150,9 @@ pub struct PermissionManager {
     bus: Option<EventBus>,
     pub timeout: Duration,
     pub source: String,
-    confirmer: Arc<Mutex<Option<Confirmer>>>,
+    /// The other way to answer (the terminal or the voice), with its name for the audit.
+    confirmer: Arc<Mutex<Option<(String, Confirmer)>>>,
+    audit: Arc<std::sync::OnceLock<AuditLog>>,
 }
 
 impl PermissionManager {
@@ -123,6 +166,7 @@ impl PermissionManager {
             timeout: Duration::from_secs_f64(timeout_secs.max(1.0)),
             source: "web".into(),
             confirmer: Arc::new(Mutex::new(None)),
+            audit: Arc::default(),
         })
     }
 
@@ -141,8 +185,23 @@ impl PermissionManager {
         Ok(mode.into())
     }
 
-    pub fn set_confirmer(&self, confirmer: Option<Confirmer>) {
-        *self.confirmer.lock().unwrap() = confirmer;
+    /// Where the questions and answers are published.
+    pub fn bus(&self) -> Option<&EventBus> {
+        self.bus.as_ref()
+    }
+
+    /// Who else may answer, named for the audit log ("terminal", "voice").
+    pub fn set_confirmer(&self, name: &str, confirmer: Option<Confirmer>) {
+        *self.confirmer.lock().unwrap() = confirmer.map(|c| (name.to_string(), c));
+    }
+
+    /// Keep a lasting row of each decision.
+    pub fn set_audit(&self, log: AuditLog) {
+        let _ = self.audit.set(log);
+    }
+
+    pub fn audit(&self) -> Option<&AuditLog> {
+        self.audit.get()
     }
 
     pub fn pending(&self) -> Vec<ConfirmationRequest> {
@@ -154,10 +213,14 @@ impl PermissionManager {
 
     /// Answer a pending question (dashboard button). False when it is gone.
     pub fn resolve(&self, id: &str, approved: bool) -> bool {
+        self.resolve_by(id, approved, "dashboard")
+    }
+
+    pub fn resolve_by(&self, id: &str, approved: bool, by: &str) -> bool {
         let found = self.inner.lock().unwrap().pending.remove(id);
         match found {
             Some((request, tx)) => {
-                let _ = tx.send(approved);
+                let _ = tx.send((approved, by.to_string()));
                 self.announce(&request, approved);
                 true
             }
@@ -176,24 +239,52 @@ impl PermissionManager {
 
     /// True when the action may run, asking the user when the mode requires it.
     pub async fn require(&self, tool: &str, arguments: &Value, risk: Risk, summary: &str) -> bool {
-        self.require_with(tool, arguments, risk, summary, false).await
+        self.require_with(tool, arguments, risk, summary, Ask::default()).await
     }
 
-    pub async fn require_with(
-        &self,
-        tool: &str,
-        arguments: &Value,
-        risk: Risk,
-        summary: &str,
-        always_ask: bool,
-    ) -> bool {
+    pub async fn require_with(&self, tool: &str, arguments: &Value, risk: Risk, summary: &str, ask: Ask) -> bool {
+        let (approved, by) = self.decide(tool, arguments, risk, summary, ask).await;
+        if let Some(log) = self.audit.get() {
+            log.record(crate::audit::Entry {
+                kind: "approval",
+                tool: tool.into(),
+                arguments: arguments.clone(),
+                risk: risk.as_str().into(),
+                decision: if approved { "allowed" } else { "denied" }.into(),
+                decided_by: by,
+                detail: summary.into(),
+                source: self.source.clone(),
+                ..Default::default()
+            })
+            .await;
+        }
+        approved
+    }
+
+    /// Whether the action may run, and who decided: the mode, the dashboard, the
+    /// terminal or the voice, a timeout. Writes no audit row (the caller does).
+    pub async fn decide(&self, tool: &str, arguments: &Value, risk: Risk, summary: &str, mut ask: Ask) -> (bool, String) {
+        if risk == Risk::Dangerous && remote() {
+            ask.on_screen = true;
+        }
+        let always_ask = ask.always || ask.on_screen;
+        if let Some(deferred) = unattended() {
+            if matches!(risk, Risk::Read | Risk::Safe) && !always_ask {
+                return (true, "auto (unattended)".into());
+            }
+            let summary = if summary.is_empty() { tool } else { summary };
+            deferred.lock().unwrap().push(
+                json!({"tool": tool, "arguments": arguments, "risk": risk.as_str(), "summary": summary}),
+            );
+            return (false, "unattended: waits for your approval".into());
+        }
         let mode = self.mode();
         if !always_ask && auto_allowed(&mode, risk) {
-            return true;
+            return (true, format!("auto ({mode})"));
         }
-        let confirmer = self.confirmer.lock().unwrap().clone();
+        let confirmer = self.confirmer.lock().unwrap().clone().filter(|_| !ask.on_screen);
         if self.bus.is_none() && confirmer.is_none() {
-            return false; // nobody to ask: never do something risky silently
+            return (false, "nobody to ask".into()); // never do something risky silently
         }
         let request = ConfirmationRequest {
             id: format!("cfm_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]),
@@ -212,11 +303,11 @@ impl PermissionManager {
         }
         // The dashboard and the confirmer (voice, terminal) race; the first answer wins.
         let manager = self.clone();
-        let from_confirmer = confirmer.map(|ask| {
+        let from_confirmer = confirmer.map(|(name, ask)| {
             let request = request.clone();
             tokio::spawn(async move {
                 let answer = ask(request.clone()).await;
-                manager.resolve(&request.id, answer);
+                manager.resolve_by(&request.id, answer, &name);
             })
         });
         let answer = match tokio::time::timeout(self.timeout, rx).await {
@@ -225,7 +316,7 @@ impl PermissionManager {
                 if self.inner.lock().unwrap().pending.remove(&request.id).is_some() {
                     self.announce(&request, false);
                 }
-                false
+                (false, "timeout".into())
             }
         };
         if let Some(task) = from_confirmer {
@@ -274,7 +365,7 @@ mod tests {
     #[tokio::test]
     async fn confirmer_answers() {
         let pm = PermissionManager::new("strict", None, 5.0).unwrap();
-        pm.set_confirmer(Some(Arc::new(|r: ConfirmationRequest| {
+        pm.set_confirmer("terminal", Some(Arc::new(|r: ConfirmationRequest| {
             Box::pin(async move { r.tool == "ok" })
         })));
         assert!(pm.require("ok", &json!({}), Risk::Write, "").await);

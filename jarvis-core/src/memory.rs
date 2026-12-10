@@ -15,6 +15,8 @@ use serde_json::{json, Value};
 
 use crate::textsim::{fts_index_text, normalize_ar, semantic_similarity, tokens, variants};
 
+mod tiers;
+
 pub const TIERS: &[&str] = &["working", "episodic", "core", "archive"];
 
 fn half_life_days(tier: &str) -> f64 {
@@ -135,7 +137,15 @@ impl MemoryStore {
                 vector_json TEXT NOT NULL DEFAULT '[]');
             CREATE TABLE IF NOT EXISTS fact_links (
                 a INTEGER NOT NULL, b INTEGER NOT NULL, weight REAL NOT NULL DEFAULT 0.5,
-                kind TEXT NOT NULL DEFAULT 'similar', PRIMARY KEY (a, b));",
+                kind TEXT NOT NULL DEFAULT 'similar', PRIMARY KEY (a, b));
+            CREATE TABLE IF NOT EXISTS council_runs (
+                id TEXT PRIMARY KEY, created_at TEXT NOT NULL,
+                conversation_id TEXT NOT NULL DEFAULT '', task TEXT NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'debate', cwd TEXT NOT NULL DEFAULT '',
+                rounds INTEGER NOT NULL DEFAULT 1, seconds REAL NOT NULL DEFAULT 0.0,
+                final TEXT NOT NULL DEFAULT '', proposals_json TEXT NOT NULL DEFAULT '[]',
+                critiques_json TEXT NOT NULL DEFAULT '[]', transcript TEXT NOT NULL DEFAULT '');
+            CREATE INDEX IF NOT EXISTS idx_council_runs_created ON council_runs(created_at DESC);",
         )?;
         let columns = |table: &str| -> Result<Vec<String>> {
             let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
@@ -392,6 +402,13 @@ impl MemoryStore {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)", params![stamp, stamp, text, tags, source, tier, default_importance(tier), expires])?;
             Ok((c.last_insert_rowid(), true))
         })
+        .inspect(|(id, created)| {
+            if *created {
+                if let Err(e) = self.auto_link(*id) {
+                    tracing::warn!("linking memory #{id}: {e}");
+                }
+            }
+        })
     }
 
     pub fn list_facts(&self, limit: usize, offset: usize) -> Result<Vec<Value>> {
@@ -433,16 +450,6 @@ impl MemoryStore {
         Ok(scored.into_iter().take(limit.max(1)).map(|(_, _, v)| v).collect())
     }
 
-    pub fn touch(&self, ids: &[i64]) -> Result<()> {
-        let stamp = now();
-        self.with(|c| {
-            for id in ids {
-                c.execute("UPDATE facts SET uses = uses + 1, last_used = ? WHERE id = ?", params![stamp, id])?;
-            }
-            Ok(())
-        })
-    }
-
     pub fn forget(&self, id: i64) -> Result<bool> {
         self.with(|c| {
             c.execute("DELETE FROM fact_embeddings WHERE fact_id = ?", [id])?;
@@ -469,6 +476,10 @@ impl MemoryStore {
             let from = if tier == "archive" { current } else { String::new() };
             c.execute("UPDATE facts SET tier = ?, importance = ?, archived_from = ?, updated_at = ? WHERE id = ?",
                 params![tier, default_importance(tier), from, now(), id])?;
+            // Moved up or brought back: it is kept now, not only for today.
+            if tier != "working" && tier != "archive" {
+                c.execute("UPDATE facts SET expires_at = '' WHERE id = ?", [id])?;
+            }
             Ok(true)
         })
     }
@@ -493,7 +504,8 @@ impl MemoryStore {
                 tiers.insert((*tier).into(), json!(c.query_row("SELECT COUNT(*) FROM facts WHERE tier = ?", [tier], |r| r.get::<_, i64>(0))?));
             }
             Ok(json!({"facts": count("SELECT COUNT(*) FROM facts")?, "turns": count("SELECT COUNT(*) FROM turns")?,
-                "conversations": count("SELECT COUNT(*) FROM conversations")?, "tiers": tiers}))
+                "conversations": count("SELECT COUNT(*) FROM conversations")?,
+                "council_runs": count("SELECT COUNT(*) FROM council_runs")?, "tiers": tiers}))
         })
     }
 
@@ -514,6 +526,79 @@ impl MemoryStore {
             lines.join("\n")
         )
     }
+
+    // -- council runs -------------------------------------------------------------
+    pub fn save_council_run(&self, run: &CouncilRecord) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT OR REPLACE INTO council_runs (id, created_at, conversation_id, task, mode, cwd, \
+                 rounds, seconds, final, proposals_json, critiques_json, transcript) \
+                 VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                params![run.id, now(), run.task, run.mode, run.cwd, run.rounds, run.seconds, run.final_answer,
+                    run.proposals.to_string(), run.critiques.to_string(), run.transcript],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// The newest council runs, without their transcripts.
+    pub fn list_council_runs(&self, limit: usize) -> Result<Vec<Value>> {
+        self.with(|c| {
+            let mut stmt = c.prepare("SELECT * FROM council_runs ORDER BY created_at DESC LIMIT ?")?;
+            let rows = stmt.query_map([limit.clamp(1, 100) as i64], |row| {
+                let mut run = council_json(row)?;
+                let object = run.as_object_mut().expect("an object");
+                let proposals = object.remove("proposals").unwrap_or_default();
+                let critiques = object.remove("critiques").unwrap_or_default();
+                object.remove("transcript");
+                object.insert("proposals_count".into(), json!(proposals.as_array().map_or(0, Vec::len)));
+                object.insert("critiques_count".into(), json!(critiques.as_array().map_or(0, Vec::len)));
+                Ok(run)
+            })?;
+            rows.collect()
+        })
+    }
+
+    pub fn get_council_run(&self, id: &str) -> Result<Option<Value>> {
+        self.with(|c| c.query_row("SELECT * FROM council_runs WHERE id = ?", [id], council_json).optional())
+    }
+}
+
+/// A finished council debate, as it is archived.
+pub struct CouncilRecord {
+    pub id: String,
+    pub task: String,
+    pub mode: String,
+    pub cwd: String,
+    pub rounds: u32,
+    pub seconds: f64,
+    pub final_answer: String,
+    pub proposals: Value,
+    pub critiques: Value,
+    pub transcript: String,
+}
+
+fn council_json(row: &Row) -> rusqlite::Result<Value> {
+    let parse = |column: &str| -> rusqlite::Result<Value> {
+        Ok(serde_json::from_str(&row.get::<_, String>(column)?).unwrap_or(json!([])))
+    };
+    let proposals = parse("proposals_json")?;
+    let patch_members: Vec<&str> = proposals
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| !p["diff"].as_str().unwrap_or("").trim().is_empty())
+        .map(|p| p["member"].as_str().unwrap_or(""))
+        .collect();
+    Ok(json!({
+        "id": row.get::<_, String>("id")?, "created_at": row.get::<_, String>("created_at")?,
+        "conversation_id": row.get::<_, String>("conversation_id")?, "task": row.get::<_, String>("task")?,
+        "mode": row.get::<_, String>("mode")?, "cwd": row.get::<_, String>("cwd")?,
+        "rounds": row.get::<_, i64>("rounds")?, "seconds": row.get::<_, f64>("seconds")?,
+        "final": row.get::<_, String>("final")?, "critiques": parse("critiques_json")?,
+        "transcript": row.get::<_, String>("transcript")?,
+        "has_patch": !patch_members.is_empty(), "patch_members": patch_members, "proposals": proposals,
+    }))
 }
 
 #[cfg(test)]

@@ -16,6 +16,7 @@
     voiceActive: false,
     voiceBooting: false,
     autoSpeak: false,
+    attachScreen: false,
     incognito: false,
     messages: [],
     streaming: "",
@@ -519,16 +520,30 @@
     }
   }
 
+  function syncScreenAttachBtn() {
+    const btn = $("chatScreenToggle");
+    if (!btn) return;
+    if (state.incognito) state.attachScreen = false;
+    const on = Boolean(state.attachScreen && !state.incognito);
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-pressed", String(on));
+    const tipKey = state.incognito ? "screenAttachIncognito" : on ? "screenAttachOnTip" : "screenAttachTip";
+    btn.dataset.i18nTitle = tipKey;
+    btn.title = t(tipKey);
+    btn.setAttribute("aria-label", `${t("screenAttachLabel")}${on ? " (ON)" : ""}`);
+  }
+
   function chatHandlers() {
     return { onSpeak: speakText, onFix: () => openSettings("providers") };
   }
 
-  async function sendChat(text) {
+  async function sendChat(text, opts = {}) {
     const clean = text.trim();
     if (!clean) return;
     state.streaming = "";
+    const payload = opts.attachScreen ? { text: clean, attach_screen: true } : { text: clean };
     try {
-      await api("/api/chat", { method: "POST", body: JSON.stringify({ text: clean }) });
+      await api("/api/chat", { method: "POST", body: JSON.stringify(payload) });
     } catch (err) {
       toast(err.message, "err");
     }
@@ -799,6 +814,7 @@
       if ($("toolsBadge")) $("toolsBadge").textContent = String(msg.tools || 0);
       setSystemState(msg.state || "idle");
       if (state.model) window.JarvisVoiceModel?.setCurrentModel(state.model);
+      syncScreenAttachBtn();
       syncBadgesAndMeta();
       V.renderChat(state.messages, "", chatHandlers());
     } else if (type === "state") {
@@ -876,6 +892,7 @@
       syncBadgesAndMeta();
     } else if (type === "incognito") {
       state.incognito = Boolean(msg.active);
+      syncScreenAttachBtn();
       syncBadgesAndMeta();
     } else if (type === "conversation_changed" || type === "history_cleared") {
       state.messages = msg.messages || [];
@@ -1085,11 +1102,23 @@
     });
 
     // Chat View
+    $("chatScreenToggle")?.addEventListener("click", () => {
+      if (state.incognito) {
+        state.attachScreen = false;
+        syncScreenAttachBtn();
+        toast(t("screenAttachIncognito"), "warn");
+        return;
+      }
+      state.attachScreen = !state.attachScreen;
+      syncScreenAttachBtn();
+      toast(t(state.attachScreen ? "screenAttachOnTip" : "screenAttachTip"));
+    });
+    syncScreenAttachBtn();
     $("chatForm")?.addEventListener("submit", (e) => {
       e.preventDefault();
       const inp = $("chatInput");
       if (!inp || !inp.value.trim()) return;
-      sendChat(inp.value);
+      sendChat(inp.value, { attachScreen: Boolean(state.attachScreen && !state.incognito) });
       inp.value = "";
     });
     $("chatSpeakToggle")?.addEventListener("click", () => {
@@ -1332,6 +1361,7 @@
       if ($("chatSpeakToggle")) {
         $("chatSpeakToggle").textContent = state.autoSpeak ? t("autoSpeakOn") : t("autoSpeakOff");
       }
+      syncScreenAttachBtn();
       // Redraw what is on screen so generated text follows the new language too.
       V.renderChat(state.messages, state.streaming, chatHandlers());
       if (state.modelsData) V.renderLlmStatus(state.modelsData, state.model, openProviders);

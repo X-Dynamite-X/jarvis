@@ -1,0 +1,452 @@
+{
+ "plain": {
+  "  Visual_Studio  Code! ": "visual studio code",
+  "الآلة الحاسبةُ": "الاله الحاسبه",
+  "ديسكورد": "ديسكورد",
+  "Discord": "discord",
+  "شغّل التيرمنال": "شغل التيرمنال",
+  "Telegram-Desktop": "telegram desktop",
+  "فايرفوكس": "فايرفوكس",
+  "تيليجرام": "تيليجرام",
+  "ثونار": "ثونار",
+  "Spotify": "spotify",
+  "chrome": "chrome",
+  "xbox": "xbox"
+ },
+ "sound": {
+  "  Visual_Studio  Code! ": "fslstdkd",
+  "الآلة الحاسبةُ": "lhlhsbh",
+  "ديسكورد": "dskrd",
+  "Discord": "dskrd",
+  "شغّل التيرمنال": "sgltrmnl",
+  "Telegram-Desktop": "tlgrmdsktb",
+  "فايرفوكس": "frfks",
+  "تيليجرام": "tlgrm",
+  "ثونار": "tnr",
+  "Spotify": "sbtf",
+  "chrome": "srm",
+  "xbox": "ksbks"
+ },
+ "apps": [
+  {
+   "id": "code",
+   "kind": "careful",
+   "group": "development",
+   "program": "code",
+   "names": [
+    "visual studio code",
+    "code"
+   ]
+  },
+  {
+   "id": "discord",
+   "kind": "careful",
+   "group": "internet",
+   "program": "discord",
+   "names": [
+    "discord"
+   ]
+  },
+  {
+   "id": "firefox-esr",
+   "kind": "careful",
+   "group": "internet",
+   "program": "firefox-esr",
+   "names": [
+    "firefox esr",
+    "فايرفوكس"
+   ]
+  },
+  {
+   "id": "kali-kali-burpsuite",
+   "kind": "careful",
+   "group": "other",
+   "program": "burpsuite",
+   "names": [
+    "burpsuite",
+    "kali kali burpsuite"
+   ]
+  },
+  {
+   "id": "kali-kali-nmap",
+   "kind": "locked",
+   "group": "other",
+   "program": "-c",
+   "names": [
+    "nmap",
+    "kali kali nmap",
+    "c"
+   ]
+  },
+  {
+   "id": "keepassxc",
+   "kind": "locked",
+   "group": "other",
+   "program": "keepassxc",
+   "names": [
+    "keepassxc"
+   ]
+  },
+  {
+   "id": "mate-calc",
+   "kind": "app",
+   "group": "other",
+   "program": "mate-calc",
+   "names": [
+    "mate calculator",
+    "mate calc"
+   ]
+  },
+  {
+   "id": "org.telegram.desktop",
+   "kind": "careful",
+   "group": "internet",
+   "program": "telegram-desktop",
+   "names": [
+    "telegram desktop",
+    "org telegram desktop",
+    "desktop"
+   ]
+  },
+  {
+   "id": "org.xfce.mousepad",
+   "kind": "app",
+   "group": "office",
+   "program": "mousepad",
+   "names": [
+    "mousepad",
+    "org xfce mousepad"
+   ]
+  },
+  {
+   "id": "qterminal",
+   "kind": "locked",
+   "group": "settings",
+   "program": "qterminal",
+   "names": [
+    "qterminal"
+   ]
+  },
+  {
+   "id": "spotify",
+   "kind": "app",
+   "group": "media",
+   "program": "spotify",
+   "names": [
+    "spotify"
+   ]
+  },
+  {
+   "id": "thunar-bulk-rename",
+   "kind": "app",
+   "group": "other",
+   "program": "thunar",
+   "names": [
+    "bulk rename",
+    "thunar bulk rename",
+    "thunar"
+   ]
+  },
+  {
+   "id": "thunar",
+   "kind": "careful",
+   "group": "settings",
+   "program": "thunar",
+   "names": [
+    "thunar file manager",
+    "مدير ملفات ثونار",
+    "thunar"
+   ]
+  },
+  {
+   "id": "vlc",
+   "kind": "app",
+   "group": "media",
+   "program": "vlc",
+   "names": [
+    "vlc media player",
+    "مشغل الوسايط vlc",
+    "vlc"
+   ]
+  },
+  {
+   "id": "xfce4-terminal-emulator",
+   "kind": "locked",
+   "group": "other",
+   "program": "exo-open",
+   "names": [
+    "terminal emulator",
+    "xfce4 terminal emulator",
+    "exo open"
+   ]
+  }
+ ],
+ "search": {
+  "افتح فايرفوكس": [
+   [
+    100.0,
+    "firefox-esr"
+   ]
+  ],
+  "المتصفح": [
+   [
+    88.0,
+    "firefox-esr"
+   ]
+  ],
+  "ديسكورد": [
+   [
+    105.0,
+    "discord"
+   ]
+  ],
+  "notepad": [
+   [
+    95.0,
+    "org.xfce.mousepad"
+   ]
+  ],
+  "open the vlc app": [
+   [
+    100.0,
+    "vlc"
+   ]
+  ],
+  "mousepd": [
+   [
+    74.666667,
+    "org.xfce.mousepad"
+   ]
+  ],
+  "nothing like it": [],
+  "code": [
+   [
+    105.0,
+    "code"
+   ]
+  ],
+  "الطرفية": [
+   [
+    102.0,
+    "qterminal"
+   ],
+   [
+    101.0,
+    "xfce4-terminal-emulator"
+   ]
+  ],
+  "terminal": [
+   [
+    102.0,
+    "qterminal"
+   ],
+   [
+    101.0,
+    "xfce4-terminal-emulator"
+   ]
+  ],
+  "الملفات": [
+   [
+    105.0,
+    "thunar"
+   ],
+   [
+    95.0,
+    "thunar-bulk-rename"
+   ]
+  ],
+  "حاسبة": [
+   [
+    105.0,
+    "mate-calc"
+   ]
+  ],
+  "سبوتيفاي": [
+   [
+    105.0,
+    "spotify"
+   ]
+  ],
+  "تلغرام": [
+   [
+    90.0,
+    "org.telegram.desktop"
+   ]
+  ],
+  "تيليجرام": [
+   [
+    90.0,
+    "org.telegram.desktop"
+   ]
+  ],
+  "telegram": [
+   [
+    85.0,
+    "org.telegram.desktop"
+   ]
+  ],
+  "file manager": [
+   [
+    105.0,
+    "thunar"
+   ],
+   [
+    95.0,
+    "thunar-bulk-rename"
+   ]
+  ],
+  "editor": [
+   [
+    95.0,
+    "org.xfce.mousepad"
+   ]
+  ],
+  "bulk rename": [
+   [
+    100.0,
+    "thunar-bulk-rename"
+   ]
+  ],
+  "burp": [
+   [
+    85.0,
+    "kali-kali-burpsuite"
+   ]
+  ],
+  "nmap": [
+   [
+    97.0,
+    "kali-kali-nmap"
+   ]
+  ],
+  "keepass": [
+   [
+    82.0,
+    "keepassxc"
+   ]
+  ],
+  "studio": [
+   [
+    80.0,
+    "code"
+   ]
+  ],
+  "visual code": [
+   [
+    75.0,
+    "code"
+   ]
+  ],
+  "browse the world": [
+   [
+    40.0,
+    "firefox-esr"
+   ]
+  ],
+  "player": [
+   [
+    80.0,
+    "vlc"
+   ]
+  ],
+  "ثونار": [
+   [
+    80.0,
+    "thunar"
+   ],
+   [
+    78.0,
+    "thunar-bulk-rename"
+   ]
+  ],
+  "سبوتفاي": [
+   [
+    78.0,
+    "spotify"
+   ]
+  ],
+  "ديسكو": [],
+  "firefx": [],
+  "web": [],
+  "vlc": [
+   [
+    100.0,
+    "vlc"
+   ]
+  ],
+  "مشغل الفيديو": [
+   [
+    105.0,
+    "vlc"
+   ]
+  ],
+  "Text": [
+   [
+    40.0,
+    "org.xfce.mousepad"
+   ]
+  ],
+  "capture": [
+   [
+    40.0,
+    "vlc"
+   ]
+  ],
+  "calculator": [
+   [
+    105.0,
+    "mate-calc"
+   ]
+  ],
+  "": []
+ },
+ "find": {
+  "افتح فايرفوكس": "firefox-esr",
+  "المتصفح": "firefox-esr",
+  "ديسكورد": "discord",
+  "notepad": "org.xfce.mousepad",
+  "open the vlc app": "vlc",
+  "mousepd": "org.xfce.mousepad",
+  "nothing like it": null,
+  "code": "code",
+  "الطرفية": "qterminal",
+  "terminal": "qterminal",
+  "الملفات": "thunar",
+  "حاسبة": "mate-calc",
+  "سبوتيفاي": "spotify",
+  "تلغرام": "org.telegram.desktop",
+  "تيليجرام": "org.telegram.desktop",
+  "telegram": "org.telegram.desktop",
+  "file manager": "thunar",
+  "editor": "org.xfce.mousepad",
+  "bulk rename": "thunar-bulk-rename",
+  "burp": "kali-kali-burpsuite",
+  "nmap": "kali-kali-nmap",
+  "keepass": "keepassxc",
+  "studio": "code",
+  "visual code": "code",
+  "browse the world": null,
+  "player": "vlc",
+  "ثونار": "thunar",
+  "سبوتفاي": "spotify",
+  "ديسكو": null,
+  "firefx": null,
+  "web": null,
+  "vlc": "vlc",
+  "مشغل الفيديو": "vlc",
+  "Text": null,
+  "capture": null,
+  "calculator": "mate-calc",
+  "": null
+ },
+ "windows": {
+  "Navigator.Firefox-esr": "firefox-esr",
+  "mousepad.Mousepad": "org.xfce.mousepad",
+  "code.Code": "code",
+  "thunar.Thunar": "thunar",
+  "vlc.vlc": "vlc",
+  "telegram-desktop.TelegramDesktop": "org.telegram.desktop",
+  "x.y": null
+ },
+ "hint": "Discord, Firefox ESR, Telegram Desktop, Visual Studio Code, Spotify, VLC media player, Mousepad, Bulk Rename, burpsuite, MATE Calculator"
+}

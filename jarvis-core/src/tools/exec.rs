@@ -39,10 +39,26 @@ fn allowed(name: &str) -> bool {
         || (BASE_PREFIXES.iter().any(|p| name.starts_with(p)) && !SECRET.is_match(name))
 }
 
+/// Drops dead `PATH` directories returning `EIO` (e.g., an unmounted or shutdown drive)
+/// so `execvp` in child shells never aborts before reaching `/usr/bin`.
+fn sanitize_path_env(raw: &str) -> String {
+    let kept: Vec<PathBuf> = std::env::split_paths(raw)
+        .filter(|dir| match std::fs::read_dir(dir) {
+            Err(e) if e.raw_os_error() == Some(libc::EIO) => false,
+            _ => true,
+        })
+        .collect();
+    std::env::join_paths(kept)
+        .map(|os| os.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| raw.to_string())
+}
+
 /// The allowed variables of this process, plus `extra`.
 pub fn safe_env(extra: &[(&str, String)]) -> HashMap<String, String> {
-    let mut env: HashMap<String, String> =
-        std::env::vars().filter(|(k, _)| allowed(k)).collect();
+    let mut env: HashMap<String, String> = std::env::vars()
+        .filter(|(k, _)| allowed(k))
+        .map(|(k, v)| if k == "PATH" { (k.clone(), sanitize_path_env(&v)) } else { (k, v) })
+        .collect();
     for (k, v) in extra {
         env.insert((*k).to_string(), v.clone());
     }
@@ -56,7 +72,7 @@ pub struct Output {
     pub stderr: String,
 }
 
-fn kill_group(pid: u32, signal: i32) {
+pub(crate) fn kill_group(pid: u32, signal: i32) {
     // SAFETY: killpg only sends a signal; a gone group returns ESRCH, which is fine.
     unsafe {
         libc::killpg(pid as i32, signal);
@@ -74,7 +90,8 @@ pub async fn run(
     let Some((program, args)) = argv.split_first() else {
         return Output { code: 127, stdout: String::new(), stderr: "empty command".into() };
     };
-    let mut command = Command::new(program);
+    let resolved = resolve_binary(program);
+    let mut command = Command::new(&resolved);
     command
         .args(args)
         .env_clear()
@@ -130,6 +147,104 @@ pub async fn run(
     }
 }
 
+/// Coding agents sign in on their own (files under ~), but some read a key from the
+/// environment: each gets only its own vendor's names, never the rest of `.env`.
+fn agent_vars(program: &str) -> &'static [&'static str] {
+    match program {
+        "claude" => &["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", "CLAUDE_CONFIG_DIR"],
+        "codex" => &["OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_HOME"],
+        "gemini" | "antigravity" => &["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_CLOUD_PROJECT"],
+        "opencode" => &["OPENCODE_CONFIG", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY",
+            "OPENROUTER_API_KEY", "GROQ_API_KEY"],
+        _ => &[],
+    }
+}
+
+/// How many agents deep this process is: Jarvis is 0, an agent it started is 1, so
+/// Jarvis → agent → Jarvis → agent… can be refused before it loops.
+pub fn call_depth() -> u32 {
+    match std::env::var(DEPTH_ENV).unwrap_or_default().trim() {
+        "" => 0,
+        raw => raw.parse().unwrap_or(1), // unreadable: count it as nested
+    }
+}
+
+/// `safe_env` plus the variables the coding agent `program` signs in with, one level deeper.
+pub fn agent_env(program: &str) -> HashMap<String, String> {
+    let name = program.rsplit('/').next().unwrap_or(program);
+    let mut env = safe_env(&[(DEPTH_ENV, (call_depth() + 1).to_string())]);
+    for key in agent_vars(name) {
+        if let Ok(value) = std::env::var(key) {
+            env.insert((*key).to_string(), value);
+        }
+    }
+    env
+}
+
+/// A program whose output is read line by line as it comes (coding agents stream JSON
+/// events). Dropping it stops the program and everything it started.
+pub struct Lines {
+    child: tokio::process::Child,
+    stdout: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+    stderr: tokio::task::JoinHandle<String>,
+    pid: u32,
+}
+
+impl Lines {
+    pub fn spawn(argv: &[String], cwd: &Path, stdin: Option<String>, env: HashMap<String, String>) -> Result<Self, String> {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+        let (program, args) = argv.split_first().ok_or("empty command")?;
+        let mut child = Command::new(program)
+            .args(args)
+            .env_clear()
+            .envs(env)
+            .current_dir(cwd)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| format!("failed to start {program}: {e}"))?;
+        if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
+            tokio::spawn(async move {
+                let _ = pipe.write_all(text.as_bytes()).await;
+            });
+        }
+        let stdout = tokio::io::BufReader::new(child.stdout.take().ok_or("no stdout")?).lines();
+        let mut err_pipe = child.stderr.take().ok_or("no stderr")?;
+        let stderr = tokio::spawn(async move {
+            let mut text = String::new();
+            let _ = err_pipe.read_to_string(&mut text).await;
+            text
+        });
+        let pid = child.id().unwrap_or(0);
+        Ok(Self { child, stdout, stderr, pid })
+    }
+
+    /// The next line of output, or None at its end.
+    pub async fn next_line(&mut self) -> Option<String> {
+        self.stdout.next_line().await.ok().flatten()
+    }
+
+    /// Wait for the program to end: its exit code and what it wrote to stderr.
+    pub async fn finish(mut self) -> (i32, String) {
+        let code = self.child.wait().await.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
+        let stderr = (&mut self.stderr).await.unwrap_or_default();
+        (code, stderr.trim().to_string())
+    }
+}
+
+impl Drop for Lines {
+    fn drop(&mut self) {
+        // The program ended or is being given up on: whatever it left running goes too.
+        if self.pid != 0 {
+            kill_group(self.pid, libc::SIGKILL);
+        }
+        self.stderr.abort();
+    }
+}
+
 /// Start a program and leave it running (opening an app or a URL).
 pub fn detach(argv: &[String]) -> std::io::Result<()> {
     use std::os::unix::process::CommandExt;
@@ -151,6 +266,23 @@ pub fn which(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&path)
         .map(|dir| dir.join(name))
         .find(|candidate| candidate.is_file())
+}
+
+/// Resolves a binary safely by absolute path without failing on `EIO` directories in `PATH`.
+pub fn resolve_binary(program: &str) -> PathBuf {
+    if program.contains(std::path::MAIN_SEPARATOR) || program.contains('/') {
+        return PathBuf::from(program);
+    }
+    if let Some(found) = which(program) {
+        return found;
+    }
+    for dir in ["/usr/bin", "/bin", "/usr/local/bin"] {
+        let candidate = Path::new(dir).join(program);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    PathBuf::from(program)
 }
 
 // ------------------------------------------------------------------- the sandbox
@@ -267,5 +399,13 @@ mod tests {
             Duration::from_secs(5), None, Some("piped"), None).await;
         assert_eq!(out.stdout, "piped"); // the key was not there, stdin was
         assert_eq!(run(&["no-such-program-x".into()], Duration::from_secs(1), None, None, None).await.code, 127);
+    }
+
+    #[test]
+    fn resolve_binary_finds_system_tools_and_keeps_explicit_paths() {
+        let sh = resolve_binary("sh");
+        assert!(sh.is_absolute(), "expected absolute path for sh, got {sh:?}");
+        assert!(sh.is_file(), "expected resolved sh to exist, got {sh:?}");
+        assert_eq!(resolve_binary("/usr/bin/custom-tool"), PathBuf::from("/usr/bin/custom-tool"));
     }
 }

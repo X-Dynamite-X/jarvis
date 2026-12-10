@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Telegram Desktop
+Exec=telegram-desktop -- %u
+Categories=Chat;Network;InstantMessaging;Qt;
