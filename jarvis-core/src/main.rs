@@ -55,7 +55,7 @@ enum Command {
         #[arg(long)]
         no_wake: bool,
     },
-    /// Download the local speech-to-text model (Whisper large-v3-turbo, about 550 MB)
+    /// Download the local speech-to-text model (Whisper large-v3-turbo q8_0, about 870 MB)
     VoiceSetup,
     /// Say a sentence with the current voice (checks the speech engines)
     Say { text: String },

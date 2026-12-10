@@ -13,8 +13,18 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 
 use super::audio::RATE;
 
-pub const MODEL_FILE: &str = "ggml-large-v3-turbo-q5_0.bin";
-pub const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin";
+/// What `jarvis voice-setup` downloads (874 MB). On the i5-1335U it was about 13% quicker
+/// than q5_0 with the same text.
+pub const MODEL_FILE: &str = "ggml-large-v3-turbo-q8_0.bin";
+pub const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin";
+/// The smaller model earlier versions downloaded, still used when it is the one there.
+const OLDER_MODEL_FILE: &str = "ggml-large-v3-turbo-q5_0.bin";
+
+/// The Whisper model in `<data>/models`: q8_0, else the older q5_0 (q8_0's path when neither is).
+pub fn model_path(data: &std::path::Path) -> std::path::PathBuf {
+    let folder = data.join("models");
+    [MODEL_FILE, OLDER_MODEL_FILE].iter().map(|f| folder.join(f)).find(|p| p.is_file()).unwrap_or_else(|| folder.join(MODEL_FILE))
+}
 
 const PHANTOMS: &[&str] = &[
     "شكرا", "شكرا لكم", "شكرا للمشاهدة", "شكرا على المشاهدة", "اشتركوا في القناة", "ترجمة نانسي قنقر",
@@ -92,7 +102,7 @@ impl Transcriber {
     pub fn new(engine: &str, data: &std::path::Path, beam: i32) -> Self {
         Self {
             engine: if engine.is_empty() { "local".into() } else { engine.into() },
-            model_path: data.join("models").join(MODEL_FILE),
+            model_path: model_path(data),
             beam: beam.clamp(1, 10),
             context: Mutex::new(None),
         }

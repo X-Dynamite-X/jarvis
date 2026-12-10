@@ -13,6 +13,12 @@ path = "src/lib.rs"
 name = "jarvis"
 path = "src/main.rs"
 
+[features]
+default = ["vulkan"]
+# Runs whisper on the GPU through Vulkan (about 3x faster on an Iris Xe); building needs
+# libvulkan-dev and glslc. `--no-default-features` builds a CPU-only Jarvis.
+vulkan = ["whisper-rs/vulkan"]
+
 [dependencies]
 anyhow.workspace = true
 async-stream.workspace = true

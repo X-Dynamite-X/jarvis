@@ -11,6 +11,10 @@ Jarvis, rewritten in Rust as a desktop app.
 
 ## Run
 
+Speech-to-text runs on the GPU through Vulkan, so building needs `libvulkan-dev` and
+`glslc` (`cargo build --release -p jarvis-core --no-default-features` builds without them,
+CPU only).
+
 ```bash
 cargo build --release
 ./target/release/jarvis import          # once: memory, profile and skills from Jarvis
@@ -109,7 +113,7 @@ reason in the section and keeps working.
 ## Voice
 
 ```bash
-./target/release/jarvis voice-setup     # once: Whisper large-v3-turbo (q5_0, 550 MB)
+./target/release/jarvis voice-setup     # once: Whisper large-v3-turbo (q8_0, 870 MB; q5_0 still works)
 ./target/release/jarvis say "أهلين"      # check the voice
 ./target/release/jarvis voice           # say "hey jarvis" (--no-wake: listen at once)
 ./target/release/jarvis ptt             # one question, no wake word
@@ -163,8 +167,13 @@ under 0.1% of full scale. Gemini Live, which plays as it streams, is not process
 **ElevenLabs credits:** shown in the voice settings and by `jarvis doctor`, low under 1,000
 characters or 10% of the plan.
 
-Still to do in the voice:
-- **Speed:** a faster local speech-to-text, via CTranslate2 bindings or a smaller model.
+Speech-to-text speed: Whisper runs on the built-in GPU through Vulkan. On this laptop
+(i5-1335U, Iris Xe) a short sentence takes about 6 s, against about 27 s on the CPU; the
+first one after a start takes about 20 s while the model loads. q8_0 is 13% quicker than
+q5_0 on the CPU (now the default). Fitting Whisper's window to the clip is quicker still
+but turns Arabic numbers wrong ("ساعة عشرة" → "19"), so it is not used. Flash attention
+and OpenMP are not quicker. `[voice] stt_engine = "groq"` is quicker again, but sends the
+audio over the internet.
 
 ## Differences from Jarvis today
 
