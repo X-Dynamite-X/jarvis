@@ -192,6 +192,7 @@ impl Runtime {
 
         let catalog = Arc::new(Catalog::new(&settings));
         let downloads = tools::office::DownloadWatcher::new(Some(bus.clone()), None);
+        tools::web::SAFE_SEARCH.store(settings.tools.safe_search, std::sync::atomic::Ordering::Relaxed);
         let browser = tools::browser::BrowserAgent::new(crate::browser::EmbeddedBrowser::new(&data, ""));
         let telegram = crate::connectors::telegram::BotSlot::default();
         let twring = settings.twring.enabled.then(|| {

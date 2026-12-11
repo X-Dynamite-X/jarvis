@@ -223,6 +223,7 @@ fn edge_prosody(speech: &Speech, settings: &Settings, language: &str) -> (String
         "shaqiyya" => ("+4%", "+3Hz"),
         "dalou3a" => ("+0%", "+3Hz"),
         "ghunj" => ("-8%", "+2Hz"),
+        "sadiya" => ("-8%", "-4Hz"),
         "cheerful" => ("+5%", "+3Hz"),
         "calm" => ("-4%", "-2Hz"),
         "jarvis" => (

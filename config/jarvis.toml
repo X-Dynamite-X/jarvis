@@ -208,6 +208,8 @@ allowed_roots = []
 # internet unless the call asks (you approve it); writes only in the working folder.
 # "off" = commands get your full rights (not recommended).
 sandbox = "bwrap"
+# Search engines (web_search and the browser's searches) hide adult results when true.
+safe_search = false
 
 # ------------------------------------------------------------------- memory
 [memory]

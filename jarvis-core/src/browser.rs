@@ -6,6 +6,9 @@
 //! the DevTools protocol on a private pipe, never on a TCP port, so no other program on this
 //! machine can drive it. It keeps its own profile in the data folder, never yours, so none
 //! of your logins or saved passwords are there.
+//!
+//! Every connection it makes goes through [`crate::net_guard`], and a download waits in a
+//! folder of its own until you agree to keep it.
 
 use std::collections::{HashMap, HashSet};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -44,7 +47,8 @@ pub fn browser_url(text: &str) -> String {
     if LOCAL.is_match(text) {
         return format!("http://{text}");
     }
-    format!("{SEARCH}{}", crate::tools::web::percent_encode(text).replace("%20", "+"))
+    let filter = if crate::tools::web::safe_search() { "" } else { "&safesearch=off" };
+    format!("{SEARCH}{}{filter}", crate::tools::web::percent_encode(text).replace("%20", "+"))
 }
 
 fn pipe_pair() -> std::io::Result<(OwnedFd, OwnedFd)> {
@@ -223,9 +227,22 @@ struct Tabs {
     adopting: HashSet<String>,
 }
 
+/// A file a page downloaded, waiting for your OK.
+#[derive(Clone, Debug)]
+pub struct Download {
+    guid: String,
+    pub name: String,
+    pub url: String,
+    pub done: bool,
+    told: bool,
+}
+
 pub struct EmbeddedBrowser {
     profile: PathBuf,
     downloads: PathBuf,
+    held: PathBuf,
+    pending: Mutex<Vec<Download>>,
+    pub guard: Arc<crate::net_guard::Guard>,
     binary: String,
     screen: tokio::sync::Mutex<PrivateScreen>,
     starting: tokio::sync::Mutex<()>,
@@ -240,6 +257,9 @@ impl EmbeddedBrowser {
         Arc::new(Self {
             profile: data.join("embedded").join("browser"),
             downloads: dirs::home_dir().unwrap_or_default().join("Downloads"),
+            held: data.join("embedded").join("downloads"),
+            pending: Mutex::default(),
+            guard: Arc::default(),
             binary: binary.into(),
             screen: tokio::sync::Mutex::new(PrivateScreen::new(data.join("embedded").join("screens").join("browser"))),
             starting: tokio::sync::Mutex::new(()),
@@ -293,9 +313,13 @@ impl EmbeddedBrowser {
                 None => (safe_env(&[]), "--headless=new"),
             }
         };
+        let (proxy_port, proxy) = crate::net_guard::serve(self.guard.clone()).await.map_err(|e| e.to_string())?;
         let mut command = tokio::process::Command::new(binary);
         command
             .args([mode, "--remote-debugging-pipe", &format!("--user-data-dir={}", self.profile.display())])
+            // Every connection through the guard, this machine included; no UDP around it.
+            .args([&format!("--proxy-server=socks5://127.0.0.1:{proxy_port}"), "--proxy-bypass-list=<-loopback>"])
+            .args(["--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-quic"])
             .args([&format!("--window-size={},{}", SIZE.0, SIZE.1), "--no-first-run", "--no-default-browser-check"])
             .args(["--hide-scrollbars=false", "--autoplay-policy=no-user-gesture-required", "about:blank"])
             .env_clear()
@@ -313,7 +337,13 @@ impl EmbeddedBrowser {
                 keep_as(writes, 4)
             });
         }
-        let process = command.spawn().map_err(|e| format!("cannot start the browser: {e}"))?;
+        let process = match command.spawn() {
+            Ok(process) => process,
+            Err(e) => {
+                proxy.abort();
+                return Err(format!("cannot start the browser: {e}"));
+            }
+        };
         let group = process.id().ok_or("the browser stopped at once")?;
         drop((to_browser_r, from_browser_w));
         let writer = pipe::Sender::from_owned_fd(to_browser_w).map_err(|e| e.to_string())?;
@@ -329,7 +359,7 @@ impl EmbeddedBrowser {
         let (events, inbox) = mpsc::unbounded_channel();
         let reading = tokio::spawn(self.clone().read(link.clone(), reader, events));
         let handling = tokio::spawn(self.clone().handle_events(inbox));
-        link.tasks.lock().unwrap().extend([reading, handling]);
+        link.tasks.lock().unwrap().extend([reading, handling, proxy]);
         if let Err(e) = self.introduce().await {
             self.stop().await;
             return Err(e);
@@ -343,7 +373,9 @@ impl EmbeddedBrowser {
         // Sites refuse a browser that calls itself "Headless"; this one is the real one.
         *self.user_agent.lock().unwrap() = version["userAgent"].as_str().unwrap_or("").replace("HeadlessChrome", "Chrome");
         self.send("Target.setDiscoverTargets", json!({"discover": true}), "", TIMEOUT).await?;
-        let downloads = json!({"behavior": "allow", "downloadPath": self.downloads, "eventsEnabled": true});
+        // Downloads wait in a folder of their own, named by their id, until you keep them.
+        let _ = std::fs::create_dir_all(&self.held);
+        let downloads = json!({"behavior": "allowAndName", "downloadPath": self.held, "eventsEnabled": true});
         let _ = self.send("Browser.setDownloadBehavior", downloads, "", Duration::from_secs(3)).await;
         let targets = self.send("Target.getTargets", json!({}), "", TIMEOUT).await?;
         for info in targets["targetInfos"].as_array().into_iter().flatten() {
@@ -372,6 +404,42 @@ impl EmbeddedBrowser {
         link.waiting.lock().unwrap().clear();
         *self.tabs.lock().unwrap() = Tabs::default();
         self.screen.lock().await.stop().await;
+        // What you did not keep is gone with the browser.
+        self.pending.lock().unwrap().clear();
+        let _ = std::fs::remove_dir_all(&self.held);
+        self.guard.forget_approvals();
+    }
+
+    /// What happened outside the page since the last call: refused connections, and
+    /// finished downloads waiting for your OK.
+    pub fn take_notes(&self) -> Vec<String> {
+        let mut notes: Vec<String> =
+            self.guard.take_refused().into_iter().map(|line| format!("blocked connection: {line}")).collect();
+        for download in self.pending.lock().unwrap().iter_mut().filter(|d| d.done && !d.told) {
+            download.told = true;
+            notes.push(format!(
+                "downloaded \"{}\" ({}) — held, not saved; browser_keep_download saves it if the user agrees",
+                download.name, download.url
+            ));
+        }
+        notes
+    }
+
+    /// Move a held download into ~/Downloads; the path it got.
+    pub fn keep_download(&self, name: &str) -> Result<PathBuf, String> {
+        let found = {
+            let mut pending = self.pending.lock().unwrap();
+            let at = pending.iter().position(|d| d.done && d.name == name).ok_or("no finished download by that name")?;
+            pending.remove(at)
+        };
+        std::fs::create_dir_all(&self.downloads).map_err(|e| e.to_string())?;
+        let target = free_name(&self.downloads, &found.name);
+        let source = self.held.join(&found.guid);
+        if std::fs::rename(&source, &target).is_err() {
+            std::fs::copy(&source, &target).map_err(|e| e.to_string())?;
+            let _ = std::fs::remove_file(&source);
+        }
+        Ok(target)
     }
 
     // -- protocol -----------------------------------------------------------------------
@@ -456,6 +524,28 @@ impl EmbeddedBrowser {
                     if let Some(tab) = self.tabs.lock().unwrap().by_id.get_mut(&target) {
                         tab.title = info["title"].as_str().unwrap_or("").into();
                         tab.url = info["url"].as_str().unwrap_or("").into();
+                    }
+                }
+                "Browser.downloadWillBegin" => {
+                    let download = Download {
+                        guid: params["guid"].as_str().unwrap_or("").into(),
+                        name: params["suggestedFilename"].as_str().unwrap_or("download").into(),
+                        url: params["url"].as_str().unwrap_or("").chars().take(200).collect(),
+                        done: false,
+                        told: false,
+                    };
+                    // The id names the file on disk: nothing else may.
+                    if !download.guid.is_empty() && download.guid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                        self.pending.lock().unwrap().push(download);
+                    }
+                }
+                "Browser.downloadProgress" => {
+                    let guid = params["guid"].as_str().unwrap_or("");
+                    let mut pending = self.pending.lock().unwrap();
+                    match params["state"].as_str() {
+                        Some("completed") => pending.iter_mut().filter(|d| d.guid == guid).for_each(|d| d.done = true),
+                        Some("canceled") => pending.retain(|d| d.guid != guid),
+                        _ => {}
                     }
                 }
                 "Target.targetDestroyed" => {
@@ -572,9 +662,38 @@ impl EmbeddedBrowser {
     }
 }
 
+/// A name a page suggested, made safe and not taken in `folder`.
+fn free_name(folder: &Path, suggested: &str) -> PathBuf {
+    let safe: String = Path::new(suggested)
+        .file_name()
+        .map(|n| n.to_string_lossy().replace(['/', '\\'], "_"))
+        .filter(|n| !n.is_empty() && n != "." && n != "..")
+        .unwrap_or_else(|| "download".into());
+    let (stem, extension) = match safe.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem.to_string(), format!(".{ext}")),
+        _ => (safe.clone(), String::new()),
+    };
+    let mut target = folder.join(&safe);
+    let mut n = 1;
+    while target.exists() {
+        target = folder.join(format!("{stem} ({n}){extension}"));
+        n += 1;
+    }
+    target
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kept_download_gets_a_safe_free_name() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(free_name(folder.path(), "../../.bashrc"), folder.path().join(".bashrc"));
+        assert_eq!(free_name(folder.path(), ".."), folder.path().join("download"));
+        std::fs::write(folder.path().join("a.pdf"), "x").unwrap();
+        assert_eq!(free_name(folder.path(), "a.pdf"), folder.path().join("a (1).pdf"));
+    }
 
     #[test]
     fn typed_addresses() {

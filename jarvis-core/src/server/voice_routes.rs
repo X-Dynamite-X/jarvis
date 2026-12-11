@@ -384,6 +384,7 @@ fn dialect_test_phrase(dialect_id: &str, persona_id: &str, assistant_name: &str,
         ("egyptian", "jaree2a") => format!("أهلاً يا قمر، أنا {assistant_name}... ده صوتي بالمصري، جريئة وناعمة على الآخر عشانك."),
         ("saudi", "jaree2a") => format!("يا هلا يا قلبي، أنا {assistant_name}... كذا صوتي بالنجدي، دافية وجريئة لما أسولف معك الحين."),
         (_, "jaree2a") => format!("أهلاً بك، أنا {assistant_name}... هذا صوتي الدافئ والجريء باللهجة {dialect_native}."),
+        (_, "sadiya") => format!("أنا {assistant_name}... ونزّل راسك لما تحكي معي. هيك صوتي باللهجة {dialect_native}، وانت رح تسمع الكلام."),
 
         ("syrian", "shaqiyya") => format!("أهلين! أنا {assistant_name}، وهيك صوتي بالشامي لمّا كون شقية ومشاكسة، لا تعمل حالك بريء هلأ!"),
         ("lebanese", "shaqiyya") => format!("ولووو، أنا {assistant_name}! هيك صوتي باللبناني، شقية ولساني طويل شوي، شو ناوي تعمل هلّق؟"),
@@ -421,6 +422,7 @@ fn dialect_test_phrase(dialect_id: &str, persona_id: &str, assistant_name: &str,
 fn english_test_phrase(persona_id: &str, assistant_name: &str, dialect_label: &str) -> String {
     match persona_id {
         "jaree2a" => format!("Hey there, I'm {assistant_name}... come closer, this is my bold, warm, and alluring {dialect_label} voice. What are we getting into?"),
+        "sadiya" => format!("I'm {assistant_name}... and you'll keep your head down when you talk to me. This is my {dialect_label} voice. Now obey."),
         "shaqiyya" => format!("Oh look who's testing my voice! I'm {assistant_name}, and yes, I sound this playful in {dialect_label}."),
         "dalou3a" => format!("Hey sweetie, I'm {assistant_name}. Here's my warm, charming {dialect_label} voice — what can I do for you?"),
         "cheerful" => format!("Hi there! I'm {assistant_name}, super excited to help you out with my {dialect_label} voice!"),

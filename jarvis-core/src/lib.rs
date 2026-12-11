@@ -34,6 +34,7 @@ pub mod knowledge;
 pub mod life;
 pub mod logs;
 pub mod loop_guard;
+pub mod net_guard;
 pub mod devices;
 pub mod doctor;
 pub mod service;
