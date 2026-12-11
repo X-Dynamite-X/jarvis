@@ -9,6 +9,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod island;
 mod overlay;
 
 use std::sync::Arc;
@@ -54,6 +55,9 @@ fn main() -> anyhow::Result<()> {
     }
     if std::env::args().any(|arg| arg == "--overlay") {
         return overlay::run();
+    }
+    if std::env::args().any(|arg| arg == "--island") {
+        return island::run();
     }
     let settings = config::load(None)?;
     jarvis::logs::init(Some(&settings.app.data_path()));

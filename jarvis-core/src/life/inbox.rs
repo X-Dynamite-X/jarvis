@@ -4,7 +4,7 @@
 //!   bodies. The whole message is fetched only when you open it in the dashboard.
 //! * Mail is untrusted text: it can suggest an item, the user decides.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -296,6 +296,8 @@ pub struct Inbox {
     language: String,
     proposals: Mutex<BTreeMap<String, Proposal>>,
     last_checked: AtomicUsize,
+    /// Mail already sorted: the watch sends only new mail to the model.
+    seen: Mutex<HashSet<String>>,
 }
 
 impl Inbox {
@@ -310,6 +312,7 @@ impl Inbox {
             language: language.into(),
             proposals: Mutex::default(),
             last_checked: AtomicUsize::new(0),
+            seen: Mutex::default(),
         }
     }
 
@@ -334,16 +337,46 @@ impl Inbox {
     pub async fn sort(&self, days: i64) -> Result<Vec<Proposal>, GoogleError> {
         let mails = self.gmail.recent(days, 20).await?;
         self.last_checked.store(mails.len(), Ordering::Relaxed);
-        let found = if mails.is_empty() {
-            vec![]
-        } else {
-            let data = serde_json::to_string(&mails).unwrap_or_default();
-            let prompt = CLASSIFY.replace("LANGUAGE", &self.language).replace("MAILS", &data);
-            let reply = self.model.ask(&prompt, 1500).await.map_err(|e| GoogleError::new(e.to_string()))?;
-            read_proposals(&reply, &mails, Local::now().naive_local())?
-        };
+        self.unseen(&mails);
+        let found = self.classify(&mails).await?;
         *self.proposals.lock().unwrap() = found.iter().map(|p| (p.mail_id.clone(), p.clone())).collect();
         Ok(found)
+    }
+
+    /// The watch: today's mail not sorted before, added to the open suggestions. Returns
+    /// the new ones.
+    pub async fn sort_new(&self) -> Result<Vec<Proposal>, GoogleError> {
+        let mails = self.unseen(&self.gmail.recent(1, 20).await?);
+        let found = self.classify(&mails).await?;
+        self.proposals.lock().unwrap().extend(found.iter().map(|p| (p.mail_id.clone(), p.clone())));
+        Ok(found)
+    }
+
+    /// The mails not seen before, now marked seen.
+    fn unseen(&self, mails: &[Mail]) -> Vec<Mail> {
+        let mut seen = self.seen.lock().unwrap();
+        mails.iter().filter(|mail| seen.insert(mail.id.clone())).cloned().collect()
+    }
+
+    async fn classify(&self, mails: &[Mail]) -> Result<Vec<Proposal>, GoogleError> {
+        if mails.is_empty() {
+            return Ok(vec![]);
+        }
+        let data = serde_json::to_string(mails).unwrap_or_default();
+        let prompt = CLASSIFY.replace("LANGUAGE", &self.language).replace("MAILS", &data);
+        let reply = self.model.ask(&prompt, 1500).await.map_err(|e| GoogleError::new(e.to_string()))?;
+        read_proposals(&reply, mails, Local::now().naive_local())
+    }
+
+    /// The desktop notice for new suggestions.
+    pub fn notice(&self, count: usize) -> String {
+        match (self.language.as_str(), count) {
+            ("English", 1) => "1 new suggestion from your mail".into(),
+            ("English", n) => format!("{n} new suggestions from your mail"),
+            (_, 1) => "اقتراح جديد من بريدك".into(),
+            (_, 2) => "اقتراحان جديدان من بريدك".into(),
+            (_, n) => format!("{n} اقتراحات جديدة من بريدك"),
+        }
     }
 
     /// Keep the suggestion as a task, reminder or note; returns its kind.
@@ -372,6 +405,20 @@ mod tests {
     fn mail(id: &str) -> Mail {
         Mail { id: id.into(), sender: "Sam <s@x>".into(), subject: "s".into(), date: "d".into(), snippet: "n".into(),
                thread: String::new(), labels: vec![] }
+    }
+
+    #[test]
+    fn only_new_mail_is_sorted_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let reminders = Arc::new(Reminders::new(crate::life::store::JsonFile::new(dir.path().join("r.json")), None));
+        let tasks = Arc::new(Tasks::new(crate::life::store::JsonFile::new(dir.path().join("t.json"))));
+        // Never asked: only the filter is tested.
+        let model = QuickModel::new(Arc::new(crate::providers::Catalog::new(&crate::config::Settings::default())), "none/x");
+        let inbox = Inbox::new(model, Notes::new(dir.path().join("notes")), reminders, tasks, "ar");
+        assert_eq!(inbox.unseen(&[mail("a"), mail("b")]).len(), 2);
+        let fresh = inbox.unseen(&[mail("a"), mail("b"), mail("c")]);
+        assert_eq!(fresh.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["c"]);
+        assert_eq!(inbox.notice(2), "اقتراحان جديدان من بريدك");
     }
 
     #[test]

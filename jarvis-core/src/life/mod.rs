@@ -3,12 +3,13 @@
 //!
 //! Files, in the Python version's layout under the data folder:
 //! `workspace/notes/*.md`, `workspace/reminders.json`, `tasks.json`, `modes.json`,
-//! `proactive.json`, `digest/<day>.json`.
+//! `proactive.json`, `habits.json`, `digest/<day>.json`.
 
 pub mod calendar;
 mod day_tools;
 pub mod digest;
 mod google_tools;
+pub mod habits;
 pub mod inbox;
 pub mod modes;
 pub mod notes;
@@ -20,8 +21,11 @@ mod tools;
 pub mod when;
 
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::json;
 
 use crate::config::Settings;
 use crate::events::EventBus;
@@ -29,6 +33,7 @@ use crate::quick::QuickModel;
 use crate::tools::Registry;
 use calendar::Calendar;
 use digest::{Digest, Renderer};
+use habits::Habits;
 use inbox::Inbox;
 use modes::Modes;
 use notes::Notes;
@@ -59,6 +64,12 @@ pub struct Life {
     pub inbox: Arc<Inbox>,
     pub digest: Arc<Digest>,
     pub proactive: Arc<Proactive>,
+    /// What you usually do at about this time, learnt from your tool calls.
+    pub habits: Arc<Habits>,
+    bus: EventBus,
+    incognito: Arc<AtomicBool>,
+    /// `[inbox] watch_minutes`: how often new mail is sorted on its own; 0 = never.
+    watch_minutes: u64,
 }
 
 impl Life {
@@ -75,8 +86,15 @@ impl Life {
         if let Some(render) = render {
             digest = digest.with_renderer(render);
         }
+        let habits = Arc::new(Habits::new(JsonFile::new(data.join("habits.json")), incognito.clone()));
         Self {
-            proactive: Arc::new(Proactive::new(data.join("proactive.json"), bus, reminders.clone(), incognito)),
+            // While a game is played the assistant speaks as its gaming buddy.
+            proactive: Arc::new(
+                Proactive::new(data.join("proactive.json"), bus.clone(), reminders.clone(), incognito.clone())
+                    .on_gaming(crate::voice::identity::set_gaming)
+                    .with_habits(habits.clone()),
+            ),
+            habits,
             modes: Modes::new(JsonFile::new(data.join("modes.json"))),
             digest: Arc::new(digest),
             notes,
@@ -84,6 +102,9 @@ impl Life {
             tasks,
             calendar,
             inbox,
+            bus,
+            incognito,
+            watch_minutes: settings.raw.get("inbox").and_then(|i| i.get("watch_minutes")).and_then(|m| m.as_integer()).unwrap_or(0).max(0) as u64,
         }
     }
 
@@ -91,6 +112,7 @@ impl Life {
     pub fn register(&self, registry: &mut Registry) {
         tools::register(self, registry);
         registry.observe(self.modes.observer());
+        registry.observe(self.habits.observer());
         if let Some(calendar) = &self.calendar {
             google_tools::register_calendar(calendar, registry);
         }
@@ -108,5 +130,35 @@ impl Life {
         if self.digest.config().enabled {
             self.digest.start();
         }
+        if self.watch_minutes > 0 {
+            self.watch_inbox();
+        }
+    }
+
+    /// Every `watch_minutes`, today's new mail is sorted, and new suggestions are shown on
+    /// the mail card and in a desktop notice. Not while incognito, playing or focusing, nor
+    /// before Gmail is connected.
+    fn watch_inbox(&self) {
+        let (inbox, proactive, bus, incognito) = (self.inbox.clone(), self.proactive.clone(), self.bus.clone(), self.incognito.clone());
+        let every = Duration::from_secs(self.watch_minutes * 60);
+        tokio::spawn(async move {
+            // The first look soon after starting, then on the clock.
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            loop {
+                let connected = inbox.gmail.google.status().await["connected"] == true;
+                if connected && !incognito.load(Ordering::Relaxed) && !proactive.busy() {
+                    match inbox.sort_new().await {
+                        Ok(found) if !found.is_empty() => {
+                            let notice = inbox.notice(found.len());
+                            bus.publish("inbox", json!({"proposals": inbox.proposals(), "notice": notice}));
+                            let _ = tokio::process::Command::new("notify-send").args(["-a", "Jarvis", "Jarvis", &notice]).status().await;
+                        }
+                        Ok(_) => {}
+                        Err(e) => tracing::warn!("inbox watch: {}", e.message),
+                    }
+                }
+                tokio::time::sleep(every).await;
+            }
+        });
     }
 }

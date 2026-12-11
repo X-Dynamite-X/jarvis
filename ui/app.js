@@ -935,6 +935,15 @@
       }).catch(() => {});
     } else if (type === "task_run") {
       refreshViewSoon("workflows");
+    } else if (type === "voice_timing") {
+      // From the end of your speech: words read, first word written, first sound, the reply itself.
+      const box = $("voiceTiming");
+      const s = (ms) => (ms == null ? "–" : `${(ms / 1000).toFixed(1)}s`);
+      if (box) {
+        box.hidden = false;
+        box.textContent = `${t("timingRead")} ${s(msg.transcribed_ms)} · ${t("timingThink")} ${s(msg.first_word_ms)} · ${t("timingVoice")} ${s(msg.reply_sound_ms ?? msg.first_sound_ms)}`;
+        box.title = t("timingTip");
+      }
     } else if (type === "voice") {
       state.voiceActive = Boolean(msg.active);
       state.voiceBooting = Boolean(msg.loading);

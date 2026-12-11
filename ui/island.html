@@ -1,0 +1,145 @@
+<!doctype html>
+<!-- The island: a small bar at the top of the screen, shown by `jarvis-desktop --island`.
+     Jarvis's state, what he is saying, and buttons to listen, stop him talking and focus. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+  .pill {
+    box-sizing: border-box; height: 44px; margin: 4px; display: flex; align-items: center; gap: 10px;
+    padding: 0 6px 0 14px; border-radius: 22px; background: rgba(8, 14, 26, 0.9);
+    border: 1px solid rgba(34, 211, 238, 0.35); color: #e6f6ff;
+    font: 500 13px/1 system-ui, "Noto Sans Arabic", sans-serif;
+  }
+  .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: #64748b; transition: background 0.2s; }
+  .pill[data-state="listening"] .dot { background: #22d3ee; box-shadow: 0 0 8px #22d3ee; }
+  .pill[data-state="thinking"] .dot { background: #fbbf24; animation: pulse 1s ease-in-out infinite; }
+  .pill[data-state="speaking"] .dot { background: #4ade80; box-shadow: 0 0 8px #4ade80; }
+  .pill[data-state="error"] .dot { background: #f87171; }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  .text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; unicode-bidi: plaintext; }
+  .text small { color: #94a3b8; }
+  button {
+    flex: none; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0;
+    border-radius: 50%; background: transparent; color: #cbd5e1; cursor: pointer;
+  }
+  button:hover { background: rgba(148, 163, 184, 0.18); color: #fff; }
+  button.on { background: rgba(34, 211, 238, 0.2); color: #22d3ee; }
+  button:disabled { opacity: 0.3; cursor: default; background: transparent; }
+  svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+</style>
+</head>
+<body>
+<div class="pill" id="pill" data-state="idle">
+  <span class="dot"></span>
+  <span class="text" id="text" dir="auto"></span>
+  <button id="listen" type="button">
+    <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+  </button>
+  <button id="hush" type="button" disabled>
+    <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+  </button>
+  <button id="focus" type="button">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>
+  </button>
+</div>
+<script>
+"use strict";
+const token = new URLSearchParams(location.search).get("token") || "";
+const $ = (id) => document.getElementById(id);
+const WORDS = {
+  ar: { idle: "جاهز", listening: "يسمعك…", thinking: "يفكر…", speaking: "يتكلم", error: "خطأ",
+        off: "الاستماع مطفأ", focus: (m) => `تركيز · ${m} د`, listen: "تشغيل/إيقاف الاستماع",
+        hush: "أوقف الكلام", focusOn: "وضع التركيز 50 دقيقة", focusOff: "إنهاء التركيز" },
+  en: { idle: "Ready", listening: "Listening…", thinking: "Thinking…", speaking: "Speaking", error: "Error",
+        off: "Not listening", focus: (m) => `Focus · ${m} min`, listen: "Listen on/off",
+        hush: "Stop talking", focusOn: "Focus for 50 minutes", focusOff: "End focus" },
+};
+const view = { words: WORDS.ar, state: "idle", listening: false, caption: "", focusUntil: 0 };
+
+async function api(path, body) {
+  const options = { headers: { "X-Jarvis-Token": token } };
+  if (body !== undefined) {
+    options.method = "POST";
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  const reply = await fetch(path, options);
+  return reply.ok ? reply.json() : null;
+}
+
+function draw() {
+  const w = view.words;
+  const minutes = Math.ceil((view.focusUntil - Date.now()) / 60000);
+  const focusing = minutes > 0;
+  $("pill").dataset.state = view.state;
+  let text = view.state === "speaking" && view.caption ? view.caption : w[view.state] || w.idle;
+  if (view.state === "idle" && !view.listening) text = w.off;
+  $("text").textContent = text;
+  if (focusing) {
+    const note = document.createElement("small");
+    note.textContent = ` · ${w.focus(minutes)}`;
+    $("text").append(note);
+  }
+  $("listen").classList.toggle("on", view.listening);
+  $("listen").title = w.listen;
+  $("hush").disabled = view.state !== "speaking";
+  $("hush").title = w.hush;
+  $("focus").classList.toggle("on", focusing);
+  $("focus").title = focusing ? w.focusOff : w.focusOn;
+}
+
+function setFocus(proactive) {
+  const left = Number(proactive?.focus_seconds_left) || 0;
+  view.focusUntil = left > 0 ? Date.now() + left * 1000 : 0;
+}
+
+$("listen").addEventListener("click", async () => {
+  await api(view.listening ? "/api/voice/stop" : "/api/voice/start", {});
+});
+$("hush").addEventListener("click", () => api("/api/voice/interrupt", {}));
+$("focus").addEventListener("click", async () => {
+  const reply = await api("/api/focus", { on: view.focusUntil <= Date.now(), minutes: 50 });
+  if (reply) setFocus(reply.state);
+  draw();
+});
+
+function onEvent(ev) {
+  switch (ev.type) {
+    case "state": view.state = ev.state || "idle"; if (view.state !== "speaking") view.caption = ""; break;
+    case "voice": view.listening = Boolean(ev.active); break;
+    case "caption": view.caption = ev.phase === "show" ? ev.text || "" : ""; break;
+    case "proactive": setFocus(ev); break;
+    default: return;
+  }
+  draw();
+}
+
+async function load() {
+  const [health, proactive, profile] = await Promise.all([api("/api/health"), api("/api/proactive"), api("/api/profile")]);
+  if (profile?.effective?.reply_language === "en") view.words = WORDS.en;
+  if (health) {
+    view.state = health.state || "idle";
+    view.listening = Boolean(health.voice_active);
+  }
+  setFocus(proactive);
+  draw();
+}
+
+function connect() {
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  const socket = new WebSocket(`${scheme}://${location.host}/ws?token=${encodeURIComponent(token)}`);
+  socket.onopen = load;
+  socket.onmessage = (message) => {
+    try { onEvent(JSON.parse(message.data)); } catch { /* not an event */ }
+  };
+  socket.onclose = () => setTimeout(connect, 2000);
+}
+// The focus countdown moves on its own.
+setInterval(draw, 30000);
+draw();
+connect();
+</script>
+</body>
+</html>

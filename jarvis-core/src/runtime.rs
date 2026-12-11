@@ -413,6 +413,10 @@ impl Runtime {
         });
         let every = std::time::Duration::from_secs(self.settings.knowledge.rescan_seconds.max(10));
         self.knowledge.start_watch(every);
+        // The island: a small bar at the top of the screen with Jarvis's state and buttons.
+        if self.settings.raw.get("desktop").and_then(|d| d.get("island")).and_then(|i| i.as_bool()).unwrap_or(false) {
+            crate::point::keep_running("--island");
+        }
         self.start_telegram();
         if let Some(link) = self.twring.clone().filter(|link| link.ready()) {
             let notifier = crate::connectors::twring::TwringNotifier::new(link, self.bus.clone(), &self.settings.twring);

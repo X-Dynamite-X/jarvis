@@ -113,6 +113,24 @@ pub fn register_proactive(proactive: &Arc<Proactive>, registry: &mut Registry) {
             })
             .tags(&["proactive"]),
     );
+    let focus = proactive.clone();
+    registry.add(
+        Tool::new("focus_mode",
+            "Focus mode: hold desktop notifications and Jarvis's offers for some minutes, or end it now.",
+            schema(json!({"on": {"type": "boolean", "default": true}, "minutes": {"type": "integer", "default": 50}}), &[]),
+            Risk::Safe,
+            move |a| {
+                let focus = focus.clone();
+                async move {
+                    let on = a["on"].as_bool().unwrap_or(true);
+                    let minutes = a["minutes"].as_u64().unwrap_or(50).clamp(1, 480);
+                    let desktop = focus.focus(on, minutes).await;
+                    Ok(if on { format!("focus mode on for {minutes} minutes; {desktop}") } else { format!("focus mode off; {desktop}") })
+                }
+            })
+            .with_summary(|a| if a["on"].as_bool() == Some(false) { "إنهاء وضع التركيز".into() } else { "تشغيل وضع التركيز".into() })
+            .tags(&["proactive"]),
+    );
     registry.add(
         Tool::new("game_wiki", "Answer a question about the game being played from its wiki.",
             schema(json!({"question": {"type": "string"}, "game": {"type": "string"}}), &["question"]), Risk::Read,

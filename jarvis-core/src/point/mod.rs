@@ -14,7 +14,7 @@
 
 pub mod gesture;
 mod overlay;
-pub use overlay::follow;
+pub use overlay::{follow, keep_running, Shown};
 pub mod x11;
 
 use std::sync::Arc;
@@ -86,7 +86,7 @@ pub fn start(runtime: Arc<Runtime>) {
         return;
     }
     tracing::info!("point and ask: hold {} to talk about the screen", conf.key);
-    overlay::keep_running();
+    overlay::keep_running("--overlay");
     tokio::spawn(run(runtime, rx, conf.max_shots));
 }
 

@@ -41,6 +41,8 @@ form{display:flex;gap:8px}input{flex:1;min-width:0}
   <button type="button" data-mode="general" aria-pressed="true"></button>
   <button type="button" data-mode="screen" aria-pressed="false"></button>
   <button type="button" data-mode="crop" aria-pressed="false"></button>
+  <button type="button" data-mode="translate" aria-pressed="false"></button>
+  <button type="button" data-mode="copy" aria-pressed="false"></button>
   <button type="button" data-mode="agent" aria-pressed="false"></button>
 </div>
 <form id="form"><input id="text" autocomplete="off" dir="auto" autofocus><button class="go" id="go"></button></form>
@@ -54,8 +56,8 @@ form{display:flex;gap:8px}input{flex:1;min-width:0}
 const $ = (id) => document.getElementById(id);
 const en = localStorage.getItem("jarvis-ui-language") === "en";
 const L = en
-  ? { general: "General", screen: "Screen", crop: "Select area", agent: "Agent", ask: "Ask silently…", go: "Ask", yes: "Allow", no: "Deny", started: "Task started. Follow it on the task card." }
-  : { general: "عام", screen: "الشاشة", crop: "قص منطقة", agent: "وكيل", ask: "اسأل بصمت…", go: "اسأل", yes: "سماح", no: "رفض", started: "بدأت المهمة. تابعها في بطاقة المهمة." };
+  ? { general: "General", screen: "Screen", crop: "Select area", translate: "Translate area", copy: "Copy area", agent: "Agent", ask: "Ask silently…", go: "Ask", yes: "Allow", no: "Deny", started: "Task started. Follow it on the task card." }
+  : { general: "عام", screen: "الشاشة", crop: "قص منطقة", translate: "ترجمة منطقة", copy: "نسخ منطقة", agent: "وكيل", ask: "اسأل بصمت…", go: "اسأل", yes: "سماح", no: "رفض", started: "بدأت المهمة. تابعها في بطاقة المهمة." };
 document.documentElement.lang = en ? "en" : "ar";
 document.documentElement.dir = en ? "ltr" : "rtl";
 const token = document.querySelector('meta[name="jarvis-token"]').content;

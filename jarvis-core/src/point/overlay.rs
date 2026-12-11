@@ -16,27 +16,28 @@ fn desktop_app() -> Option<PathBuf> {
     which("jarvis-desktop")
 }
 
-/// Start the overlay, and start it again if it ends (at most once every 30 s).
-pub fn keep_running() {
+/// Start `jarvis-desktop <flag>` (`--overlay`, `--island`), and start it again if it ends
+/// (at most once every 30 s).
+pub fn keep_running(flag: &'static str) {
     let Some(app) = desktop_app() else {
-        tracing::info!("point and ask: jarvis-desktop not found, nothing is drawn on the screen");
+        tracing::info!("jarvis-desktop not found: nothing of {flag} is shown on the screen");
         return;
     };
     tokio::spawn(async move {
         loop {
             let started = Instant::now();
             let child = tokio::process::Command::new(&app)
-                .arg("--overlay")
+                .arg(flag)
                 .stdin(std::process::Stdio::null())
                 .kill_on_drop(true)
                 .spawn();
             match child {
                 Ok(mut child) => match child.wait().await {
-                    Ok(status) => tracing::warn!("point and ask: the overlay ended ({status})"),
-                    Err(e) => tracing::warn!("point and ask: the overlay: {e}"),
+                    Ok(status) => tracing::warn!("jarvis-desktop {flag} ended ({status})"),
+                    Err(e) => tracing::warn!("jarvis-desktop {flag}: {e}"),
                 },
                 Err(e) => {
-                    tracing::warn!("point and ask: cannot start the overlay: {e}");
+                    tracing::warn!("cannot start jarvis-desktop {flag}: {e}");
                     return;
                 }
             }
@@ -46,9 +47,17 @@ pub fn keep_running() {
     });
 }
 
-/// Follow the `point` phases of the Jarvis listening at `url` (`http://host:port`), until
-/// the connection ends (that Jarvis stopped).
-pub async fn follow(url: &str, token: &str, mut on_phase: impl FnMut(&str)) -> anyhow::Result<()> {
+/// What the overlay is told: a point-and-ask phase, or a card to show for some seconds
+/// (the word under the mouse, the caption of what is being said) or to take away.
+pub enum Shown {
+    Point(String),
+    Card { seconds: u64 },
+    NoCard,
+}
+
+/// Follow the `point` phases, `card`s and `caption`s of the Jarvis listening at `url`
+/// (`http://host:port`), until the connection ends (that Jarvis stopped).
+pub async fn follow(url: &str, token: &str, mut on_event: impl FnMut(Shown)) -> anyhow::Result<()> {
     use futures::StreamExt;
     use tokio_tungstenite::tungstenite::Message;
 
@@ -57,8 +66,13 @@ pub async fn follow(url: &str, token: &str, mut on_phase: impl FnMut(&str)) -> a
     while let Some(message) = socket.next().await {
         let Message::Text(text) = message? else { continue };
         let Ok(event) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
-        if event["type"] == "point" {
-            on_phase(event["phase"].as_str().unwrap_or(""));
+        match event["type"].as_str() {
+            Some("point") => on_event(Shown::Point(event["phase"].as_str().unwrap_or("").to_string())),
+            Some("card" | "caption") if event["phase"] == "show" => {
+                on_event(Shown::Card { seconds: event["seconds"].as_u64().unwrap_or(10) })
+            }
+            Some("card" | "caption") => on_event(Shown::NoCard),
+            _ => {}
         }
     }
     Ok(())

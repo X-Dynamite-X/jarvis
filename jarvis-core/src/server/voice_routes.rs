@@ -45,6 +45,7 @@ pub fn profile_payload(s: &AppState) -> Value {
         .map(|t| t.keys().cloned().collect()).unwrap_or_default();
     let has_gemini_key = std::env::var("GEMINI_API_KEY").ok().is_some_and(|k| !k.trim().is_empty());
     let has_eleven_key = std::env::var("ELEVENLABS_API_KEY").ok().is_some_and(|k| !k.trim().is_empty());
+    let has_fish_key = std::env::var("FISH_API_KEY").ok().is_some_and(|k| !k.trim().is_empty());
     let gemini_live_model = settings
         .raw
         .get("voice")
@@ -98,6 +99,7 @@ pub fn profile_payload(s: &AppState) -> Value {
         "gemini_live": {"configured": has_gemini_key, "model": gemini_live_model},
         "gemini_tts": {"configured": has_gemini_key, "model": gemini_model},
         "elevenlabs_configured": has_eleven_key,
+        "fish_configured": has_fish_key,
         "kokoro": {"installed": false, "model": ""},
         "audar": {"installed": false, "gguf": "", "server_url": "", "ready_voices": [], "ready_count": 0},
         "dialects": dialects().values().map(|d| json!({

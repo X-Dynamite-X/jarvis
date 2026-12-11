@@ -93,19 +93,25 @@ dialect_ar = "msa"           # syrian | lebanese | jordanian | egyptian | saudi 
 dialect_en = "en-GB"         # en-US | en-GB
 voice_ar = "msa.f1"          # <dialect>.f1 / f2 / f3 (female) · <dialect>.m1 (male)
 voice_en = "en-GB.m1"
-persona = "dalou3a"          # "" = follow the voice · jarvis · calm · natural · cheerful · dalou3a · shaqiyya · jaree2a
+persona = "dalou3a"          # "" = follow the voice · jarvis · calm · natural · cheerful · dalou3a · shaqiyya · jaree2a · relaxed · gamer
+gaming_persona = "gamer"      # the persona taken while a game is played (or gaming mode is on); "" = keep the usual one
 
-tts_engine = "gemini_live"   # gemini_live (human WS) | gemini (human AR dialects + EN) | elevenlabs (human) | edge (free) | piper (offline)
+tts_engine = "gemini_live"   # gemini_live (human WS) | gemini (human AR dialects + EN) | elevenlabs (human) | fish (Fish Audio, human) | edge (free) | piper (offline)
 tts_fallback = ["gemini", "elevenlabs", "edge", "piper"] # used when the primary engine is unavailable
 gemini_live_model = "gemini-2.5-flash-native-audio-latest"
 gemini_tts_model = "gemini-3.8-flash-tts"
 voice_fx = "off"             # off | jarvis (cinematic holographic AI baritone studio polish)
 tts_chunk_chars = 180
+phrase_after_ms = 1200        # a reply slow to start opens with a short phrase said ahead of time ("لحظة بس"); 0 = off
+captions = true               # what Jarvis says is written at the bottom of the screen as it is heard
 kokoro_model = "kokoro-v1.0.fp16.onnx"    # local British/American ONNX model (<0.8 s first sentence)
 kokoro_voices = "voices-v1.0.bin"
 kokoro_speed = 0.96
-elevenlabs_model = "eleven_v3"            # most expressive; supports [giggles]-style tags
+elevenlabs_model = "eleven_v3"            # most expressive; supports [giggles]-style tags (eleven_v4 and the faster eleven_v4_turbo do too)
 elevenlabs_fast_model = "eleven_flash_v2_5"
+fish_model = "s2-pro"                     # Fish Audio (FISH_API_KEY in .env); acts out [bracket] cues too
+# fish_default_male = ""                  # a voice id from fish.audio; none = the model's own voice
+# fish_default_female = ""
 tts_rate = "+0%"
 tts_live_guard = false                    # false = keep a slow local engine (Audar/XTTS) in conversations
 
@@ -155,6 +161,10 @@ speaker_unsure = 0.45
 # "egyptian.f1" = ""
 # "en-US.f1"    = ""
 
+# Fish Audio voice ids for Jarvis voices, like the ElevenLabs ones above.
+[voice.fish_voices]
+# "egyptian.m1" = ""
+
 # XTTS-v2 (local, free for personal use): `uv sync --extra xtts`, then
 # tts_engine = "xtts". A 6-15 s WAV of a native speaker gives a voice its dialect;
 # without a clip a built-in multilingual speaker is used (no real dialect).
@@ -168,6 +178,11 @@ speaker_unsure = 0.45
 # "en-US.f1"    = { audio = "~/voices/en-us-f1.wav", text = "Exact transcript of the clip." }
 
 # -------------------------------------------------------------- permissions
+[desktop]
+# The island: a small bar at the top of the screen (needs jarvis-desktop) with Jarvis's
+# state, what he is saying, and buttons to listen, stop him talking, and focus.
+island = true
+
 [point]
 # Point and ask: hold the key, talk, and circle things on the screen with the mouse (no
 # button held). Jarvis sees the monitor under the cursor and each circled area, answers
@@ -276,6 +291,12 @@ daily_usd = 0
 monthly_usd = 0
 warn_at = 0.8                # warn once a day at this share of a cap
 over = "local"               # past a cap: "local" = models on this machine only; "ask" = ask once a day
+
+[inbox]
+# Sort new Gmail mail on its own every so many minutes (0 = only when you ask). Subjects and
+# snippets of new mail go to the quick model; suggestions appear on the mail card and as a
+# desktop notice. Skipped while incognito, playing or focusing.
+watch_minutes = 0
 
 [digest]
 # Morning briefing: reminders, open tasks, new mail, weather, overnight scheduled jobs.

@@ -1214,7 +1214,9 @@
         if (m.offer) showOffer(m.offer);
         else if (!m.enabled) showOffer(null);
         break;
-      case "subtitle": subtitle(m.text, m.seconds); break;
+      case "caption": subtitle(m.phase === "show" ? m.text : "", m.seconds); break;
+      // The inbox watch found something new: the mail card shows it at once.
+      case "inbox": renderMail(m.proposals, true); if (m.notice) toast(m.notice); break;
       case "tts": if (m.state === "stopped" || m.state === "done") subtitle(""); break;
       case "speech_interrupted": subtitle(""); break;
       case "reminder": toast(tr("reminderFired", { t: m.text || "" }), "warn"); break;

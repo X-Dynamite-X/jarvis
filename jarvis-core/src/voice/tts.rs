@@ -6,7 +6,7 @@
 //! words are written in Arabic letters. A failing engine is passed over for the next in
 //! `[voice] tts_fallback`, with one warning per session.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
@@ -1025,10 +1025,18 @@ const ELEVEN_DEFAULT_FEMALE: &str = "EXAVITQu4vr4xnSDxMaL";
 const ELEVEN_DEFAULT_MALE: &str = "onwK4e9ZLuTAKqWW03F9";
 
 pub fn resolve_elevenlabs_voice(settings: &Settings, speech: &Speech) -> String {
+    mapped_voice(settings, speech, "elevenlabs").unwrap_or_else(|| {
+        if speech.voice.gender == "male" { ELEVEN_DEFAULT_MALE.into() } else { ELEVEN_DEFAULT_FEMALE.into() }
+    })
+}
+
+/// The `[voice] <engine>_voices` entry for this voice, else one of the same dialect and
+/// gender, else of the same language and gender, else `<engine>_default_male|female`.
+fn mapped_voice(settings: &Settings, speech: &Speech, engine: &str) -> Option<String> {
     let voices = settings
         .raw
         .get("voice")
-        .and_then(|v| v.get("elevenlabs_voices"))
+        .and_then(|v| v.get(format!("{engine}_voices").as_str()))
         .and_then(|v| v.as_table())
         .cloned()
         .unwrap_or_default();
@@ -1041,7 +1049,7 @@ pub fn resolve_elevenlabs_voice(settings: &Settings, speech: &Speech) -> String 
             .map(String::from)
     };
     if let Some(exact) = pick(&speech.voice.id) {
-        return exact;
+        return Some(exact);
     }
     if let Some(same_dialect) = speech
         .dialect
@@ -1050,7 +1058,7 @@ pub fn resolve_elevenlabs_voice(settings: &Settings, speech: &Speech) -> String 
         .filter(|v| v.gender == speech.voice.gender)
         .find_map(|v| pick(&v.id))
     {
-        return same_dialect;
+        return Some(same_dialect);
     }
     for d in super::identity::dialects().values() {
         if d.language == speech.dialect.language {
@@ -1060,62 +1068,61 @@ pub fn resolve_elevenlabs_voice(settings: &Settings, speech: &Speech) -> String 
                 .filter(|v| v.gender == speech.voice.gender)
                 .find_map(|v| pick(&v.id))
             {
-                return same_lang;
+                return Some(same_lang);
             }
         }
     }
-    let default_key = if speech.voice.gender == "male" {
-        "elevenlabs_default_male"
-    } else {
-        "elevenlabs_default_female"
-    };
-    let configured_default = voice_cfg_str(settings, default_key);
-    if !configured_default.trim().is_empty() {
-        return configured_default.trim().to_string();
-    }
-    if speech.voice.gender == "male" {
-        ELEVEN_DEFAULT_MALE.into()
-    } else {
-        ELEVEN_DEFAULT_FEMALE.into()
-    }
+    let gender = if speech.voice.gender == "male" { "male" } else { "female" };
+    Some(voice_cfg_str(settings, &format!("{engine}_default_{gender}")).trim().to_string()).filter(|v| !v.is_empty())
 }
 
-async fn elevenlabs(settings: &Settings, speech: &Speech, text: &str, previous: &str) -> Result<AudioClip, TtsError> {
-    let key = std::env::var("ELEVENLABS_API_KEY").ok().filter(|k| !k.trim().is_empty())
-        .ok_or_else(|| TtsError::Unavailable("ELEVENLABS_API_KEY is not set".into()))?;
-    let voice_id = resolve_elevenlabs_voice(settings, speech);
+/// What is asked of ElevenLabs for one sentence: the persona's delivery, the dialect's
+/// language, and the earlier sentence for models that cannot act out tags.
+fn elevenlabs_request(settings: &Settings, speech: &Speech, text: &str, previous: &str) -> serde_json::Value {
     let model = match voice_cfg_str(settings, "elevenlabs_model") { m if m.is_empty() => "eleven_multilingual_v2".to_string(), m => m };
     let v3 = model.starts_with("eleven_v3");
+    // v3 and v4 act out [audio tags]; older models would read them aloud.
+    let tags = v3 || model.starts_with("eleven_v4");
+    let persona = &speech.persona.voice_settings;
     let explicit_stability = voice_cfg_opt_f64(settings, "elevenlabs_stability");
-    let mut stability = explicit_stability
-        .or_else(|| speech.persona.voice_settings.get("stability").copied())
-        .unwrap_or(0.5);
+    let mut stability = explicit_stability.or_else(|| persona.get("stability").copied()).unwrap_or(0.5);
     if v3 {
         if speech.dialect.language == "ar" && explicit_stability.is_none() && stability == 0.0 {
             stability = 0.5;
         }
         stability = [0.0, 0.5, 1.0].into_iter().min_by(|a: &f64, b: &f64| (a - stability).abs().total_cmp(&(b - stability).abs())).unwrap();
     }
+    // The persona sets the pace and the voice's closeness to itself unless the config does.
+    let persona_or = |key: &str, persona_key: &str, default: f64| {
+        voice_cfg_opt_f64(settings, key).or_else(|| persona.get(persona_key).copied()).unwrap_or(default)
+    };
     let mut payload = json!({
-        "text": if v3 { text.to_string() } else { strip_audio_tags(text) },
+        "text": if tags { text.to_string() } else { strip_audio_tags(text) },
         "model_id": model,
         "voice_settings": {
             "stability": stability,
-            "similarity_boost": voice_cfg_f64(settings, "elevenlabs_similarity", 0.75),
-            "style": speech.persona.voice_settings.get("style").copied().unwrap_or(voice_cfg_f64(settings, "elevenlabs_style", 0.5)),
-            "speed": voice_cfg_f64(settings, "elevenlabs_speed", 1.0),
+            "similarity_boost": persona_or("elevenlabs_similarity", "similarity_boost", 0.8),
+            "style": persona.get("style").copied().unwrap_or(voice_cfg_f64(settings, "elevenlabs_style", 0.0)),
+            "speed": persona_or("elevenlabs_speed", "speed", 1.0),
             "use_speaker_boost": true,
         },
     });
-    if (model.starts_with("eleven_flash_v2_5") || model.starts_with("eleven_turbo_v2_5"))
-        && !speech.dialect.elevenlabs_language.is_empty()
-    {
+    // Every model but Multilingual v2 takes the language (and ignores one it lacks).
+    if !model.starts_with("eleven_multilingual_v2") && !speech.dialect.elevenlabs_language.is_empty() {
         payload["language_code"] = json!(speech.dialect.elevenlabs_language);
     }
-    if !v3 && !previous.is_empty() {
+    if !tags && !previous.is_empty() {
         let tail: String = previous.chars().rev().take(300).collect::<Vec<_>>().into_iter().rev().collect();
         payload["previous_text"] = json!(tail);
     }
+    payload
+}
+
+async fn elevenlabs(settings: &Settings, speech: &Speech, text: &str, previous: &str) -> Result<AudioClip, TtsError> {
+    let key = std::env::var("ELEVENLABS_API_KEY").ok().filter(|k| !k.trim().is_empty())
+        .ok_or_else(|| TtsError::Unavailable("ELEVENLABS_API_KEY is not set".into()))?;
+    let voice_id = resolve_elevenlabs_voice(settings, speech);
+    let payload = elevenlabs_request(settings, speech, text, previous);
     let response = reqwest::Client::new()
         .post(format!("https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format=pcm_24000"))
         .header("xi-api-key", key)
@@ -1144,6 +1151,63 @@ async fn elevenlabs(settings: &Settings, speech: &Speech, text: &str, previous: 
         rate: 24_000,
         engine: "elevenlabs".into(),
         voice: voice_id,
+    })
+}
+
+// ------------------------------------------------------------------ Fish Audio
+
+/// What is asked of Fish Audio for one sentence. S2 models act out [bracket] cues, so the
+/// persona's tags stay; its pace goes in the prosody. No voice mapped: the model's own.
+fn fish_request(settings: &Settings, speech: &Speech, text: &str) -> serde_json::Value {
+    let speed = voice_cfg_opt_f64(settings, "fish_speed")
+        .or_else(|| speech.persona.voice_settings.get("speed").copied())
+        .unwrap_or(1.0);
+    let mut payload = json!({
+        "text": text,
+        "format": "pcm",
+        "sample_rate": 24_000,
+        "latency": "balanced",
+        "normalize": true,
+        "prosody": {"speed": speed},
+    });
+    if let Some(voice) = mapped_voice(settings, speech, "fish") {
+        payload["reference_id"] = json!(voice);
+    }
+    payload
+}
+
+async fn fish(settings: &Settings, speech: &Speech, text: &str) -> Result<AudioClip, TtsError> {
+    let key = std::env::var("FISH_API_KEY").ok().filter(|k| !k.trim().is_empty())
+        .ok_or_else(|| TtsError::Unavailable("FISH_API_KEY is not set".into()))?;
+    let model = match voice_cfg_str(settings, "fish_model") { m if m.is_empty() => "s2-pro".to_string(), m => m };
+    let payload = fish_request(settings, speech, text);
+    let response = reqwest::Client::new()
+        .post("https://api.fish.audio/v1/tts")
+        .bearer_auth(key)
+        .header("model", &model)
+        .json(&payload)
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|e| TtsError::Failed(format!("Fish Audio: {e}")))?;
+    let status = response.status().as_u16();
+    let body = response.bytes().await.map_err(|e| TtsError::Failed(e.to_string()))?;
+    if status == 401 || status == 402 {
+        let why = if status == 401 { "rejected the API key" } else { "has no credit left" };
+        return Err(TtsError::Unavailable(format!("Fish Audio {why} ({status})")));
+    }
+    if status >= 400 {
+        return Err(TtsError::Failed(format!("Fish Audio error {status}: {}", String::from_utf8_lossy(&body).chars().take(200).collect::<String>())));
+    }
+    let samples: Vec<i16> = body.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    if samples.is_empty() {
+        return Err(TtsError::Failed("Fish Audio returned no audio".into()));
+    }
+    Ok(AudioClip {
+        samples,
+        rate: 24_000,
+        engine: "fish".into(),
+        voice: payload["reference_id"].as_str().unwrap_or(&model).to_string(),
     })
 }
 
@@ -1202,11 +1266,82 @@ pub struct TtsEngine {
     bus: Option<EventBus>,
     warned: Mutex<HashSet<String>>,
     disabled: Mutex<HashSet<String>>,
+    /// Short phrases ("one sec", "let me check") said ahead of time, by voice and text,
+    /// so that one plays at once while a reply is still being thought of.
+    phrases: Mutex<HashMap<String, AudioClip>>,
+    warming: std::sync::atomic::AtomicBool,
+    /// The question being answered is serious: speak it calmly, without playful tags.
+    serious: std::sync::atomic::AtomicBool,
 }
 
 impl TtsEngine {
     pub fn new(settings: Settings, bus: Option<EventBus>) -> Self {
-        Self { settings, bus, warned: Mutex::new(HashSet::new()), disabled: Mutex::new(HashSet::new()) }
+        Self {
+            settings,
+            bus,
+            warned: Mutex::new(HashSet::new()),
+            disabled: Mutex::new(HashSet::new()),
+            phrases: Mutex::new(HashMap::new()),
+            warming: std::sync::atomic::AtomicBool::new(false),
+            serious: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// Speak the next replies calmly (a serious question) or in the persona's own way.
+    pub fn set_serious(&self, serious: bool) {
+        self.serious.store(serious, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The short phrases of this voice's dialect for `language`.
+    pub fn phrases_for(identity: &Identity, language: &str) -> Vec<String> {
+        let speech = identity.speech(language);
+        speech.dialect.fillers.get(&speech.voice.gender).cloned().unwrap_or_default()
+    }
+
+    /// Which voice says a phrase: the engine, its effect, the voice and the persona.
+    fn phrase_key(identity: &Identity, language: &str, text: &str) -> String {
+        let speech = identity.speech(language);
+        format!("{}|{}|{}|{}|{text}", identity.tts_engine, identity.voice_fx, speech.voice.id, speech.persona.id)
+    }
+
+    /// Say this voice's short phrases now, in both languages, for later: the ones already
+    /// said are skipped. One warm-up at a time.
+    pub async fn warm_phrases(&self, identity: &Identity) {
+        use std::sync::atomic::Ordering;
+        // Said now, a phrase would keep the calm voice of a serious answer.
+        if self.serious.load(Ordering::Relaxed) || self.warming.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        for language in ["ar", "en"] {
+            for text in Self::phrases_for(identity, language) {
+                let key = Self::phrase_key(identity, language, &text);
+                if self.phrases.lock().unwrap().contains_key(&key) {
+                    continue;
+                }
+                match self.synthesize(&text, Some(language), identity, "").await {
+                    Ok(clip) => {
+                        self.phrases.lock().unwrap().insert(key, clip);
+                    }
+                    Err(e) => {
+                        tracing::info!("short phrases not ready: {e}");
+                        self.warming.store(false, Ordering::Release);
+                        return;
+                    }
+                }
+            }
+        }
+        self.warming.store(false, Ordering::Release);
+    }
+
+    /// A short phrase of this voice, said ahead of time; None until one is ready.
+    pub fn ready_phrase(&self, identity: &Identity, language: &str) -> Option<AudioClip> {
+        use rand::seq::IndexedRandom;
+        let phrases = self.phrases.lock().unwrap();
+        let ready: Vec<&AudioClip> = Self::phrases_for(identity, language)
+            .iter()
+            .filter_map(|text| phrases.get(&Self::phrase_key(identity, language, text)))
+            .collect();
+        ready.choose(&mut rand::rng()).map(|clip| (*clip).clone())
     }
 
     pub fn order(&self, identity: &Identity) -> Vec<String> {
@@ -1320,8 +1455,13 @@ impl TtsEngine {
         player: Option<&Player>,
     ) -> Result<LiveAudioOutcome, TtsError> {
         let language = guess_language(text, language);
-        let speech = identity.speech(&language).clone();
-        let spoken = self.prepare(text, &language, identity);
+        let mut speech = identity.speech(&language).clone();
+        let mut spoken = self.prepare(text, &language, identity);
+        if self.serious.load(std::sync::atomic::Ordering::Relaxed) {
+            // The calm persona's delivery (steadier, a little slower), and no [giggles].
+            speech.persona = super::identity::get_persona("calm", "calm");
+            spoken = strip_audio_tags(&spoken);
+        }
         let mut errors = vec![];
         let order = self.order(identity);
         for name in order.iter().cloned() {
@@ -1351,6 +1491,9 @@ impl TtsEngine {
                     edge(&said, &voice, &rate, &pitch).await.map(LiveAudioOutcome::Buffered)
                 }
                 "elevenlabs" => elevenlabs(&self.settings, &speech, &said, previous)
+                    .await
+                    .map(LiveAudioOutcome::Buffered),
+                "fish" => fish(&self.settings, &speech, &said)
                     .await
                     .map(LiveAudioOutcome::Buffered),
                 "piper" => piper(&self.settings, &language, &said)
@@ -1616,5 +1759,82 @@ mod tests {
         let clip = edge("مرحبا، أنا جارفيس.", "ar-JO-TaimNeural", "+0%", "+0Hz").await.unwrap();
         assert_eq!(clip.rate, 24_000);
         assert!(clip.samples.len() > 12_000);
+    }
+
+    fn cheerful_jordanian() -> Identity {
+        let profile = serde_json::json!({"assistant": {"voice_mode": "custom", "dialect_ar": "jordanian",
+            "voice_ar": "jordanian.m1", "persona": "cheerful"}});
+        super::super::identity::resolve(&Settings::default(), &profile)
+    }
+
+    fn with_voice(pairs: &str) -> Settings {
+        Settings { raw: toml::from_str(&format!("[voice]\n{pairs}")).unwrap(), ..Default::default() }
+    }
+
+    #[test]
+    fn fish_keeps_the_cues_and_takes_the_personas_pace() {
+        let id = super::super::identity::resolve(&Settings::default(), &json!({"assistant": {"voice_mode": "custom",
+            "dialect_ar": "egyptian", "voice_ar": "egyptian.m1", "persona": "cheerful"}}));
+        let speech = id.speech("ar");
+        let plain = fish_request(&Settings::default(), speech, "[laughs] أهلا");
+        assert_eq!(plain["text"], "[laughs] أهلا");
+        assert_eq!(plain["prosody"]["speed"], 1.06);
+        assert_eq!(plain["format"], "pcm");
+        assert!(plain.get("reference_id").is_none()); // the model's own voice
+        let settings = with_voice("fish_default_male = \"abc123\"\nfish_speed = 0.9");
+        let mapped = fish_request(&settings, speech, "أهلا");
+        assert_eq!(mapped["reference_id"], "abc123");
+        assert_eq!(mapped["prosody"]["speed"], 0.9);
+    }
+
+    #[test]
+    fn elevenlabs_takes_the_personas_delivery() {
+        let identity = cheerful_jordanian();
+        let speech = identity.speech("ar");
+        // v4 acts out tags, keeps stability as it is, and is told the language.
+        let v4 = elevenlabs_request(&with_voice("elevenlabs_model = \"eleven_v4_turbo\""), speech, "[laughs] أهلا", "قبل");
+        assert_eq!(v4["text"], "[laughs] أهلا");
+        assert_eq!(v4["voice_settings"]["stability"], 0.35);
+        assert_eq!(v4["voice_settings"]["speed"], 1.06);
+        assert_eq!(v4["voice_settings"]["similarity_boost"], 0.8);
+        assert_eq!(v4["language_code"], "ar");
+        assert!(v4.get("previous_text").is_none());
+        // v3 rounds stability to its three steps.
+        let v3 = elevenlabs_request(&with_voice("elevenlabs_model = \"eleven_v3\""), speech, "أهلا", "");
+        assert_eq!(v3["voice_settings"]["stability"], 0.5);
+        // Multilingual v2 reads tags aloud and takes no language: neither is sent.
+        let v2 = elevenlabs_request(&with_voice("elevenlabs_model = \"eleven_multilingual_v2\""), speech, "[laughs] أهلا", "قبل");
+        assert_eq!(v2["text"], "أهلا");
+        assert!(v2.get("language_code").is_none());
+        assert_eq!(v2["previous_text"], "قبل");
+        // The config still has the last word.
+        let fixed = elevenlabs_request(&with_voice("elevenlabs_speed = 0.9\nelevenlabs_similarity = 0.7"), speech, "أهلا", "");
+        assert_eq!(fixed["voice_settings"]["speed"], 0.9);
+        assert_eq!(fixed["voice_settings"]["similarity_boost"], 0.7);
+    }
+
+    #[test]
+    fn a_short_phrase_is_ready_once_said() {
+        let identity = cheerful_jordanian();
+        let engine = TtsEngine::new(Settings::default(), None);
+        let phrases = TtsEngine::phrases_for(&identity, "ar");
+        assert!(phrases.contains(&"لحظة بس.".to_string()), "{phrases:?}");
+        assert!(engine.ready_phrase(&identity, "ar").is_none());
+        let clip = AudioClip { samples: vec![1; 10], rate: 24_000, engine: "edge".into(), voice: "v".into() };
+        engine.phrases.lock().unwrap().insert(TtsEngine::phrase_key(&identity, "ar", &phrases[0]), clip);
+        assert_eq!(engine.ready_phrase(&identity, "ar").unwrap().samples.len(), 10);
+        // Another voice has said nothing yet.
+        let other = super::super::identity::resolve(&Settings::default(), &serde_json::json!({"assistant": {
+            "voice_mode": "custom", "dialect_ar": "jordanian", "voice_ar": "jordanian.m1", "persona": "calm"}}));
+        assert!(engine.ready_phrase(&other, "ar").is_none());
+        assert!(engine.ready_phrase(&identity, "en").is_none());
+    }
+
+    #[test]
+    fn the_relaxed_persona() {
+        let relaxed = super::super::identity::get_persona("نعسان", "natural");
+        assert_eq!(relaxed.id, "relaxed");
+        assert_eq!(relaxed.voice_settings["speed"], 0.92);
+        assert_eq!(super::super::identity::get_persona("هادئ", "natural").id, "natural");
     }
 }
