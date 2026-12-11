@@ -222,6 +222,7 @@ fn edge_prosody(speech: &Speech, settings: &Settings, language: &str) -> (String
         "jaree2a" => ("-6%", "-2Hz"),
         "shaqiyya" => ("+4%", "+3Hz"),
         "dalou3a" => ("+0%", "+3Hz"),
+        "ghunj" => ("-8%", "+2Hz"),
         "cheerful" => ("+5%", "+3Hz"),
         "calm" => ("-4%", "-2Hz"),
         "jarvis" => (
@@ -399,8 +400,12 @@ pub fn parse_pcm_rate(mime: &str) -> u32 {
     24_000
 }
 
-pub fn persona_delivery_cue(persona_id: &str) -> &'static str {
-    match persona_id {
+/// How the persona's voice sounds, told in words: its own cue, else a built-in one.
+pub fn persona_delivery_cue(persona: &super::identity::Persona) -> &str {
+    if !persona.voice_cue.trim().is_empty() {
+        return persona.voice_cue.trim();
+    }
+    match persona.id.as_str() {
         "jaree2a" => "bold, confident, sultry, soft-spoken yet playfully teasing, low velvety breathy voice, warm intimate cadence, subtle affectionate pauses and alluring charm",
         "shaqiyya" => "playful, sassy, teasing, energetic and cheeky voice with spirited intonation, light playful exaggeration and quick rhythm",
         "dalou3a" => "sweet, soft, warm, charming and gently playful voice with affectionate melody and light smile",
@@ -411,9 +416,13 @@ pub fn persona_delivery_cue(persona_id: &str) -> &'static str {
     }
 }
 
+/// Each sentence is read on its own request: without this the model picks a slightly
+/// different voice and accent every time, and a reply sounds like several people.
+const SAME_VOICE: &str = "This is one sentence of a longer reply read sentence by sentence: keep exactly the same voice, pitch, accent and dialect every time, with no change of character.";
+
 pub fn gemini_tts_prompt(speech: &Speech, language: &str, text: &str) -> String {
     let clean = strip_audio_tags(text);
-    let delivery = persona_delivery_cue(&speech.persona.id);
+    let delivery = persona_delivery_cue(speech.persona);
     let voice_trait = speech.voice.style_en.trim();
     let trait_clause = if voice_trait.is_empty() {
         String::new()
@@ -422,12 +431,12 @@ pub fn gemini_tts_prompt(speech: &Speech, language: &str, text: &str) -> String 
     };
     if language == "ar" {
         format!(
-            "Speak like a real human (never robotic or news-anchor) in authentic {} Arabic{trait_clause}, using a {delivery} ({}). Read ONLY the exact text below aloud, word for word, without adding, translating, or explaining anything:\n\n{clean}",
+            "Speak like a real human (never robotic or news-anchor) in authentic {} Arabic{trait_clause}, using a {delivery} ({}). {SAME_VOICE} Read ONLY the exact text below aloud, word for word, without adding, translating, or explaining anything:\n\n{clean}",
             speech.dialect.label, speech.persona.label
         )
     } else {
         format!(
-            "Speak like a real human in {}{trait_clause}, using a {delivery} ({}). Read ONLY the exact text below aloud, word for word, without adding, translating, or explaining anything:\n\n{clean}",
+            "Speak like a real human in {}{trait_clause}, using a {delivery} ({}). {SAME_VOICE} Read ONLY the exact text below aloud, word for word, without adding, translating, or explaining anything:\n\n{clean}",
             speech.dialect.label, speech.persona.label
         )
     }
@@ -454,7 +463,7 @@ pub fn normalize_gemini_live_model(model: &str) -> String {
 /// Build the initial BidiGenerateContent `setup` frame for Gemini Live audio output.
 pub fn build_gemini_live_setup(model: &str, speech: &Speech, language: &str) -> serde_json::Value {
     let voice_name = gemini_voice_for(&speech.voice.id, &speech.voice.gender);
-    let delivery = persona_delivery_cue(&speech.persona.id);
+    let delivery = persona_delivery_cue(speech.persona);
     let voice_trait = speech.voice.style_en.trim();
     let trait_clause = if voice_trait.is_empty() {
         String::new()
@@ -467,7 +476,7 @@ pub fn build_gemini_live_setup(model: &str, speech: &Speech, language: &str) -> 
         speech.dialect.label.clone()
     };
     let instruction = format!(
-        "You are a pure text-to-speech voice reader. Speak like a real human (never robotic or news-anchor) in {lang_desc}{trait_clause}, using a {delivery} ({}). Speak ONLY the exact text sent by the user aloud word for word without adding, replying, or translating anything.",
+        "You are a pure text-to-speech voice reader. Speak like a real human (never robotic or news-anchor) in {lang_desc}{trait_clause}, using a {delivery} ({}). {SAME_VOICE} Speak ONLY the exact text sent by the user aloud word for word without adding, replying, or translating anything.",
         speech.persona.label
     );
     json!({
@@ -551,10 +560,13 @@ fn gemini_ws_host(settings: &Settings) -> String {
         .unwrap_or_else(|| "generativelanguage.googleapis.com".to_string())
 }
 
+/// The Live model that spoke last: tried first, so that a reply keeps one voice.
+static LIVE_MODEL: LazyLock<Mutex<Option<String>>> = LazyLock::new(Mutex::default);
+
 fn gemini_live_candidates(settings: &Settings) -> Vec<String> {
-    let mut candidates = vec![];
+    let mut candidates: Vec<String> = LIVE_MODEL.lock().unwrap().iter().cloned().collect();
     let configured = voice_cfg_str(settings, "gemini_live_model");
-    if !configured.trim().is_empty() {
+    if !configured.trim().is_empty() && !candidates.contains(&normalize_gemini_live_model(&configured)) {
         candidates.push(normalize_gemini_live_model(&configured));
     }
     for &fallback in GEMINI_LIVE_FALLBACK_MODELS {
@@ -801,7 +813,10 @@ async fn gemini_live_tts_with_target(
     let server = LiveServer { host: &host, key: &key };
     for model in candidates {
         match gemini_live_once_inner(&server, &model, speech, language, &clean, voice_name, target).await {
-            Ok(outcome) => return Ok(outcome),
+            Ok(outcome) => {
+                *LIVE_MODEL.lock().unwrap() = Some(model);
+                return Ok(outcome);
+            }
             Err(e @ (TtsError::Unavailable(_) | TtsError::Playback(_))) => return Err(e),
             Err(TtsError::Failed(reason)) => errors.push(format!("{model}: {reason}")),
         }
@@ -1156,30 +1171,74 @@ async fn elevenlabs(settings: &Settings, speech: &Speech, text: &str, previous: 
 
 // ------------------------------------------------------------------ Fish Audio
 
+/// Voices from the public Fish library used when none is set, by dialect family and
+/// gender: without a voice Fish picks a new one for every request, so each sentence of a
+/// reply would sound like someone else. Plain voices, none cloned from a known person.
+const FISH_DEFAULTS: &[(&str, &str, &str)] = &[
+    ("levantine", "female", "3a50f48ef3aa4bd4b90746466840bc68"),
+    ("egyptian", "female", "5f5a3310ec564e3690c75e38051faeae"),
+    ("gulf", "female", "0ef625d613804bfea4c7b760afdc4558"),
+    ("msa", "female", "3a50f48ef3aa4bd4b90746466840bc68"),
+    ("english", "female", "8099a23a0d534ab3ad939403edca0a52"),
+    ("gulf", "male", "e3b13d8bc61a45c19ee4ba2e08fb5208"),
+    ("english", "male", "83c11d47f0424d5b8f7312a21d716714"),
+];
+/// Arabic men elsewhere: the library's Levantine and Egyptian men are mostly celebrities.
+const FISH_ARABIC_MALE: &str = "97fc56d653504dbdab60624563726bab";
+
+/// The voice for this speech: yours from `[voice.fish_voices]` or `fish_default_*`, else
+/// the persona's for this dialect (a female voice), else the default for the dialect.
+fn fish_voice(settings: &Settings, speech: &Speech) -> String {
+    if let Some(yours) = mapped_voice(settings, speech, "fish") {
+        return yours;
+    }
+    let family = speech.dialect.family.as_str();
+    let gender = if speech.voice.gender == "male" { "male" } else { "female" };
+    let persona = &speech.persona.fish_voices;
+    if gender == "female" {
+        if let Some(voice) = persona.get(&speech.dialect.id).or_else(|| persona.get(family)) {
+            return voice.clone();
+        }
+    }
+    FISH_DEFAULTS
+        .iter()
+        .find(|(f, g, _)| *f == family && *g == gender)
+        .map(|(_, _, voice)| voice.to_string())
+        .unwrap_or_else(|| if gender == "male" { FISH_ARABIC_MALE.into() } else { FISH_DEFAULTS[0].2.into() })
+}
+
 /// What is asked of Fish Audio for one sentence. S2 models act out [bracket] cues, so the
-/// persona's tags stay; its pace goes in the prosody. No voice mapped: the model's own.
+/// persona's tags stay, with its own cue before each sentence; its pace goes in the prosody.
 fn fish_request(settings: &Settings, speech: &Speech, text: &str) -> serde_json::Value {
     let speed = voice_cfg_opt_f64(settings, "fish_speed")
         .or_else(|| speech.persona.voice_settings.get("speed").copied())
         .unwrap_or(1.0);
-    let mut payload = json!({
+    let cue = speech.persona.fish_cue.trim();
+    let text = if cue.is_empty() { text.to_string() } else { format!("{cue} {text}") };
+    json!({
         "text": text,
+        "reference_id": fish_voice(settings, speech),
         "format": "pcm",
         "sample_rate": 24_000,
         "latency": "balanced",
         "normalize": true,
         "prosody": {"speed": speed},
-    });
-    if let Some(voice) = mapped_voice(settings, speech, "fish") {
-        payload["reference_id"] = json!(voice);
-    }
-    payload
+    })
 }
 
-async fn fish(settings: &Settings, speech: &Speech, text: &str) -> Result<AudioClip, TtsError> {
+/// The free model is the same as s2.1-pro, under fair use; the paid one is `fish_model`.
+fn fish_model(settings: &Settings, tier: &str) -> String {
+    if tier == "paid" {
+        match voice_cfg_str(settings, "fish_model") { m if m.is_empty() => "s2.1-pro".to_string(), m => m }
+    } else {
+        "s2.1-pro-free".to_string()
+    }
+}
+
+async fn fish(settings: &Settings, speech: &Speech, text: &str, tier: &str) -> Result<AudioClip, TtsError> {
     let key = std::env::var("FISH_API_KEY").ok().filter(|k| !k.trim().is_empty())
         .ok_or_else(|| TtsError::Unavailable("FISH_API_KEY is not set".into()))?;
-    let model = match voice_cfg_str(settings, "fish_model") { m if m.is_empty() => "s2-pro".to_string(), m => m };
+    let model = fish_model(settings, tier);
     let payload = fish_request(settings, speech, text);
     let response = reqwest::Client::new()
         .post("https://api.fish.audio/v1/tts")
@@ -1272,7 +1331,13 @@ pub struct TtsEngine {
     warming: std::sync::atomic::AtomicBool,
     /// The question being answered is serious: speak it calmly, without playful tags.
     serious: std::sync::atomic::AtomicBool,
+    /// Engines that just failed a sentence, until when they rest: the rest of the reply
+    /// stays with the engine that took over, instead of switching voices back and forth.
+    resting: Mutex<HashMap<String, std::time::Instant>>,
 }
+
+/// How long an engine that failed a sentence is passed over.
+const REST_AFTER_FAILING: Duration = Duration::from_secs(60);
 
 impl TtsEngine {
     pub fn new(settings: Settings, bus: Option<EventBus>) -> Self {
@@ -1284,7 +1349,20 @@ impl TtsEngine {
             phrases: Mutex::new(HashMap::new()),
             warming: std::sync::atomic::AtomicBool::new(false),
             serious: std::sync::atomic::AtomicBool::new(false),
+            resting: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The engines to try now: those not turned off, without the resting ones while
+    /// another is left.
+    fn usable(&self, order: &[String]) -> Vec<String> {
+        let disabled = self.disabled.lock().unwrap();
+        let mut resting = self.resting.lock().unwrap();
+        let now = std::time::Instant::now();
+        resting.retain(|_, until| *until > now);
+        let on: Vec<String> = order.iter().filter(|name| !disabled.contains(*name)).cloned().collect();
+        let awake: Vec<String> = on.iter().filter(|name| !resting.contains_key(*name)).cloned().collect();
+        if awake.is_empty() { on } else { awake }
     }
 
     /// Speak the next replies calmly (a serious question) or in the persona's own way.
@@ -1464,7 +1542,7 @@ impl TtsEngine {
         }
         let mut errors = vec![];
         let order = self.order(identity);
-        for name in order.iter().cloned() {
+        for name in self.usable(&order) {
             if self.disabled.lock().unwrap().contains(&name) {
                 continue;
             }
@@ -1493,7 +1571,7 @@ impl TtsEngine {
                 "elevenlabs" => elevenlabs(&self.settings, &speech, &said, previous)
                     .await
                     .map(LiveAudioOutcome::Buffered),
-                "fish" => fish(&self.settings, &speech, &said)
+                "fish" => fish(&self.settings, &speech, &said, &identity.fish_tier)
                     .await
                     .map(LiveAudioOutcome::Buffered),
                 "piper" => piper(&self.settings, &language, &said)
@@ -1530,6 +1608,7 @@ impl TtsEngine {
                     } else {
                         self.warn_once(&name, &reason);
                     }
+                    self.resting.lock().unwrap().insert(name.clone(), std::time::Instant::now() + REST_AFTER_FAILING);
                     errors.push(format!("{name}: {reason}"));
                 }
             }
@@ -1780,11 +1859,57 @@ mod tests {
         assert_eq!(plain["text"], "[laughs] أهلا");
         assert_eq!(plain["prosody"]["speed"], 1.06);
         assert_eq!(plain["format"], "pcm");
-        assert!(plain.get("reference_id").is_none()); // the model's own voice
+        // Always a voice: without one Fish would pick another for every sentence.
+        assert_eq!(plain["reference_id"], FISH_ARABIC_MALE);
+        assert_eq!(fish_request(&Settings::default(), speech, "تانية")["reference_id"], plain["reference_id"]);
         let settings = with_voice("fish_default_male = \"abc123\"\nfish_speed = 0.9");
         let mapped = fish_request(&settings, speech, "أهلا");
         assert_eq!(mapped["reference_id"], "abc123");
         assert_eq!(mapped["prosody"]["speed"], 0.9);
+    }
+
+    #[test]
+    fn the_soft_alluring_voice_on_every_engine() {
+        let resolve = |dialect: &str, voice: &str| super::super::identity::resolve(&Settings::default(), &json!({"assistant": {
+            "voice_mode": "custom", "dialect_ar": dialect, "voice_ar": voice, "persona": "ghunj"}}));
+        let egyptian = resolve("egyptian", "egyptian.f1");
+        let speech = egyptian.speech("ar");
+        assert_eq!(speech.persona.id, "ghunj");
+        // Fish: its cue before the words, and an alluring voice of the dialect.
+        let fish = fish_request(&Settings::default(), speech, "أهلا");
+        assert!(fish["text"].as_str().unwrap().starts_with("[soft breathy alluring voice"));
+        assert_eq!(fish["reference_id"], "1627f68400de4c3bac2a292df93aeddf");
+        let jordanian = resolve("jordanian", "jordanian.f1");
+        assert_eq!(fish_request(&Settings::default(), jordanian.speech("ar"), "هلا")["reference_id"], "e9c312a0ea784eed99be255c07771268");
+        // Gemini is told in words; ElevenLabs and Edge slow down.
+        assert!(gemini_tts_prompt(speech, "ar", "أهلا").contains("breathy and velvety"));
+        assert!(gemini_tts_prompt(speech, "ar", "أهلا").contains("keep exactly the same voice"));
+        assert_eq!(elevenlabs_request(&Settings::default(), speech, "أهلا", "")["voice_settings"]["speed"], 0.9);
+        assert_eq!(edge_prosody(speech, &Settings::default(), "ar").0, "-8%");
+        // A man's voice never takes it.
+        assert_ne!(resolve("egyptian", "egyptian.m1").speech("ar").persona.id, "ghunj");
+    }
+
+    #[test]
+    fn fish_tier_picks_the_model() {
+        assert_eq!(fish_model(&Settings::default(), "free"), "s2.1-pro-free");
+        assert_eq!(fish_model(&Settings::default(), "paid"), "s2.1-pro");
+        assert_eq!(fish_model(&with_voice("fish_model = \"s2-pro\""), "paid"), "s2-pro");
+        assert_eq!(fish_model(&with_voice("fish_model = \"s2-pro\""), "free"), "s2.1-pro-free");
+    }
+
+    #[test]
+    fn an_engine_that_failed_rests_while_another_is_left() {
+        let tts = TtsEngine::new(Settings::default(), None);
+        let order: Vec<String> = ["gemini_live", "gemini", "edge"].map(String::from).to_vec();
+        assert_eq!(tts.usable(&order), order);
+        tts.resting.lock().unwrap().insert("gemini_live".into(), std::time::Instant::now() + REST_AFTER_FAILING);
+        assert_eq!(tts.usable(&order), ["gemini", "edge"]);
+        // All resting: try them anyway rather than stay silent.
+        for name in &order {
+            tts.resting.lock().unwrap().insert(name.clone(), std::time::Instant::now() + REST_AFTER_FAILING);
+        }
+        assert_eq!(tts.usable(&order), order);
     }
 
     #[test]

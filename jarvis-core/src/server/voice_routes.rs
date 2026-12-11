@@ -92,6 +92,7 @@ pub fn profile_payload(s: &AppState) -> Value {
             "persona": if id.voice_mode == "jarvis" { "jarvis".to_string() } else { stored["assistant"]["persona"].as_str().unwrap_or("").to_string() },
             "persona_effective": id.ar.persona.id, "reply_language": id.reply_language,
             "speech_language": id.speech_language, "tts_engine": id.tts_engine, "voice_fx": id.voice_fx,
+            "fish_tier": id.fish_tier,
         },
         "voice_modes": ["jarvis", "custom"],
         "tts_engines": RUST_ENGINES,
@@ -100,6 +101,7 @@ pub fn profile_payload(s: &AppState) -> Value {
         "gemini_tts": {"configured": has_gemini_key, "model": gemini_model},
         "elevenlabs_configured": has_eleven_key,
         "fish_configured": has_fish_key,
+        "fish_tiers": identity::FISH_TIERS,
         "kokoro": {"installed": false, "model": ""},
         "audar": {"installed": false, "gguf": "", "server_url": "", "ready_voices": [], "ready_count": 0},
         "dialects": dialects().values().map(|d| json!({
@@ -144,6 +146,7 @@ struct ProfileRequest {
     persona: Option<String>,
     tts_engine: Option<String>,
     voice_fx: Option<String>,
+    fish_tier: Option<String>,
     voice_mode: Option<String>,
     reply_language: Option<String>,
     speech_language: Option<String>,
@@ -233,6 +236,13 @@ async fn set_profile(State(s): Shared, Json(req): Json<ProfileRequest>) -> Respo
             }
             changes.push(("assistant.voice_fx".into(), json!(fx)));
         }
+    }
+    // Which Fish model is paid for, whatever the voice mode.
+    if let Some(tier) = req.fish_tier.as_deref().map(str::trim) {
+        if !tier.is_empty() && !identity::FISH_TIERS.contains(&tier) {
+            return error(StatusCode::BAD_REQUEST, "fish_tier: free, paid");
+        }
+        changes.push(("assistant.fish_tier".into(), json!(tier)));
     }
     let refs: Vec<(&str, Value)> = changes.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
     if let Err(e) = s.runtime.profile.update(&refs) {

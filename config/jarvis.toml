@@ -93,7 +93,7 @@ dialect_ar = "msa"           # syrian | lebanese | jordanian | egyptian | saudi 
 dialect_en = "en-GB"         # en-US | en-GB
 voice_ar = "msa.f1"          # <dialect>.f1 / f2 / f3 (female) · <dialect>.m1 (male)
 voice_en = "en-GB.m1"
-persona = "dalou3a"          # "" = follow the voice · jarvis · calm · natural · cheerful · dalou3a · shaqiyya · jaree2a · relaxed · gamer
+persona = "dalou3a"          # "" = follow the voice · jarvis · calm · natural · cheerful · dalou3a · shaqiyya · jaree2a · relaxed · gamer · ghunj (soft & alluring, female voices)
 gaming_persona = "gamer"      # the persona taken while a game is played (or gaming mode is on); "" = keep the usual one
 
 tts_engine = "gemini_live"   # gemini_live (human WS) | gemini (human AR dialects + EN) | elevenlabs (human) | fish (Fish Audio, human) | edge (free) | piper (offline)
@@ -109,8 +109,8 @@ kokoro_voices = "voices-v1.0.bin"
 kokoro_speed = 0.96
 elevenlabs_model = "eleven_v3"            # most expressive; supports [giggles]-style tags (eleven_v4 and the faster eleven_v4_turbo do too)
 elevenlabs_fast_model = "eleven_flash_v2_5"
-fish_model = "s2-pro"                     # Fish Audio (FISH_API_KEY in .env); acts out [bracket] cues too
-# fish_default_male = ""                  # a voice id from fish.audio; none = the model's own voice
+fish_model = "s2.1-pro"                   # Fish Audio's paid model; free or paid is chosen in the dashboard or FISH_TIER in .env
+# fish_default_male = ""                  # a voice id from fish.audio; none = a fixed voice for the dialect
 # fish_default_female = ""
 tts_rate = "+0%"
 tts_live_guard = false                    # false = keep a slow local engine (Audar/XTTS) in conversations
