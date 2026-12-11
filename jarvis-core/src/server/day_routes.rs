@@ -111,6 +111,12 @@ enum AskMode {
     Screen,
     Agent,
     Crop,
+    /// Translate the text of a dragged area (the question, when given, names the language).
+    Translate,
+    /// Copy a dragged area to the clipboard as a picture.
+    Copy,
+    /// The word under the mouse, explained in a card beside it.
+    Word,
 }
 
 #[derive(Deserialize)]
@@ -121,9 +127,56 @@ struct AskRequest {
     text: String,
 }
 
+/// A card beside the word under the mouse: "…" at once, then the answer. You asked by
+/// pressing the shortcut, so nothing more is confirmed; incognito takes no pictures.
+async fn word(s: &AppState) -> Response {
+    let runtime = &s.runtime;
+    if runtime.incognito() {
+        return error(StatusCode::FORBIDDEN, "screen capture is disabled in incognito mode (رؤية الشاشة معطّلة في وضع التخفي)");
+    }
+    let mouse = match crate::tools::screen::mouse_location().await {
+        Ok(mouse) => mouse,
+        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+    let card = |text: &str, seconds: u64| {
+        runtime.bus.publish("card", json!({"phase": "show", "x": mouse.x, "y": mouse.y, "text": text, "seconds": seconds}));
+    };
+    card("…", 30);
+    let identity = crate::voice::identity::resolve(&runtime.settings, &crate::assistant::load_profile(&runtime.settings));
+    let language = if identity.reply_language == "en" { "en" } else { "ar" };
+    let assistant = runtime.assistant.clone();
+    let answer = crate::tools::screen::word_under_cursor(&runtime.catalog, || async move { assistant.model().await }, &mouse, language).await;
+    match answer {
+        Ok(answer) => {
+            // Long enough to read: about a second per 15 characters.
+            card(&answer, (answer.chars().count() as u64 / 15).clamp(6, 25));
+            Json(json!({"answer": answer})).into_response()
+        }
+        Err(e) => {
+            card(&e, 6);
+            error(StatusCode::BAD_GATEWAY, e)
+        }
+    }
+}
+
 /// One silent question: no speech, nothing added to the main conversation.
 async fn quick_ask(State(s): Shared, Json(request): Json<AskRequest>) -> Response {
     let text = request.text.trim();
+    if request.mode == AskMode::Word {
+        return word(&s).await;
+    }
+    let area = match request.mode {
+        AskMode::Translate => Some(("screen_translate", json!({"to": text}))),
+        AskMode::Copy => Some(("screen_copy_region", json!({}))),
+        _ => None,
+    };
+    if let Some((tool, args)) = area {
+        let result = s.runtime.tools.execute(tool, args).await;
+        if !result.ok {
+            return error(StatusCode::BAD_REQUEST, result.output);
+        }
+        return Json(json!({"answer": result.output})).into_response();
+    }
     if matches!(request.mode, AskMode::Screen | AskMode::Crop) {
         let tool = if request.mode == AskMode::Crop { "screen_region" } else { "screen_look" };
         let result = s.runtime.tools.execute(tool, json!({"question": text})).await;

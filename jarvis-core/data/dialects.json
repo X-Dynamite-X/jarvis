@@ -134,7 +134,12 @@
     ]
    },
    "stt_hint": "شو، بدك، هلّق، كتير، منيح، عنجد",
-   "elevenlabs_language": "ar"
+   "elevenlabs_language": "ar",
+   "audio_tags": [
+    "[playfully]",
+    "[warmly]",
+    "[mischievously]"
+   ]
   },
   "jordanian": {
    "id": "jordanian",
@@ -263,7 +268,12 @@
     ]
    },
    "stt_hint": "عايز، إيه، دلوقتي، كويس، أوي، كده",
-   "elevenlabs_language": "ar"
+   "elevenlabs_language": "ar",
+   "audio_tags": [
+    "[sarcastic]",
+    "[mischievously]",
+    "[playfully]"
+   ]
   },
   "saudi": {
    "id": "saudi",
@@ -324,7 +334,12 @@
     ]
    },
    "stt_hint": "وش، تبي، الحين، زين، مرة، أبشر",
-   "elevenlabs_language": "ar"
+   "elevenlabs_language": "ar",
+   "audio_tags": [
+    "[sarcastic]",
+    "[deadpan]",
+    "[relaxed]"
+   ]
   },
   "msa": {
    "id": "msa",

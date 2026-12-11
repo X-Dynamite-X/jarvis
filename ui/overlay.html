@@ -9,10 +9,31 @@
 <style>
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
   canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+  /* The word under the mouse, explained beside it. */
+  #card {
+    position: fixed; max-width: 380px; padding: 10px 14px; border-radius: 12px;
+    background: rgba(6, 18, 35, 0.94); color: #e6f6ff; border: 1px solid rgba(34, 211, 238, 0.55);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45), 0 0 14px rgba(34, 211, 238, 0.25);
+    font: 14px/1.5 system-ui, "Noto Sans Arabic", sans-serif; white-space: pre-wrap; unicode-bidi: plaintext;
+    opacity: 0; transform: translateY(4px); transition: opacity 0.18s ease, transform 0.18s ease;
+  }
+  #card.on { opacity: 1; transform: none; }
+  #card .word { display: block; font-weight: 700; color: #67e8f9; margin-bottom: 2px; }
+  /* What Jarvis is saying, while it is heard. Above the listening pill. */
+  #caption {
+    position: fixed; left: 50%; bottom: 96px; max-width: min(900px, 80vw); padding: 8px 18px;
+    border-radius: 10px; background: rgba(0, 0, 0, 0.72); color: #fff; text-align: center;
+    font: 500 22px/1.45 system-ui, "Noto Sans Arabic", sans-serif; unicode-bidi: plaintext;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+    opacity: 0; transform: translate(-50%, 6px); transition: opacity 0.2s ease, transform 0.2s ease;
+  }
+  #caption.on { opacity: 1; transform: translate(-50%, 0); }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
+<div id="card" dir="auto" hidden></div>
+<div id="caption" dir="auto"></div>
 <script>
 "use strict";
 const query = new URLSearchParams(location.search);
@@ -187,6 +208,49 @@ function draw() {
   if (session) wake();
 }
 
+// A card beside the cursor, on the monitor holding it; it fades when its time is up.
+const card = document.getElementById("card");
+let cardTimer = 0;
+function onCard(ev) {
+  clearTimeout(cardTimer);
+  const [x, y] = local(ev.x || 0, ev.y || 0);
+  if (ev.phase !== "show" || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) {
+    card.classList.remove("on");
+    return;
+  }
+  const [first, ...rest] = String(ev.text || "").split("\n");
+  card.replaceChildren();
+  if (rest.length) {
+    const word = document.createElement("span");
+    word.className = "word";
+    word.textContent = first;
+    card.append(word, rest.join("\n").trim());
+  } else {
+    card.textContent = first;
+  }
+  card.hidden = false;
+  // Below and to the side of the cursor, kept on screen.
+  const w = card.offsetWidth, h = card.offsetHeight;
+  card.style.left = `${Math.max(8, Math.min(x + 16, innerWidth - w - 8))}px`;
+  card.style.top = `${y + 24 + h > innerHeight - 8 ? Math.max(8, y - h - 16) : y + 24}px`;
+  requestAnimationFrame(() => card.classList.add("on"));
+  cardTimer = setTimeout(() => card.classList.remove("on"), (ev.seconds || 10) * 1000);
+}
+
+// The caption of what is being said, on every monitor; the next sentence replaces it.
+const caption = document.getElementById("caption");
+let captionTimer = 0;
+function onCaption(ev) {
+  clearTimeout(captionTimer);
+  if (ev.phase !== "show") {
+    caption.classList.remove("on");
+    return;
+  }
+  caption.textContent = ev.text || "";
+  caption.classList.add("on");
+  captionTimer = setTimeout(() => caption.classList.remove("on"), (ev.seconds || 5) * 1000);
+}
+
 function connect() {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
   const socket = new WebSocket(`${scheme}://${location.host}/ws?token=${encodeURIComponent(query.get("token") || "")}`);
@@ -194,6 +258,8 @@ function connect() {
     let ev;
     try { ev = JSON.parse(message.data); } catch { return; }
     if (ev.type === "point") onPoint(ev);
+    else if (ev.type === "card") onCard(ev);
+    else if (ev.type === "caption") onCaption(ev);
   };
   socket.onclose = () => setTimeout(connect, 2000);
 }

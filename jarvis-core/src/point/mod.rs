@@ -14,7 +14,7 @@
 
 pub mod gesture;
 mod overlay;
-pub use overlay::follow;
+pub use overlay::{follow, Shown};
 pub mod x11;
 
 use std::sync::Arc;

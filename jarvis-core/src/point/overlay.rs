@@ -46,9 +46,17 @@ pub fn keep_running() {
     });
 }
 
-/// Follow the `point` phases of the Jarvis listening at `url` (`http://host:port`), until
-/// the connection ends (that Jarvis stopped).
-pub async fn follow(url: &str, token: &str, mut on_phase: impl FnMut(&str)) -> anyhow::Result<()> {
+/// What the overlay is told: a point-and-ask phase, or a card to show for some seconds
+/// (the word under the mouse, the caption of what is being said) or to take away.
+pub enum Shown {
+    Point(String),
+    Card { seconds: u64 },
+    NoCard,
+}
+
+/// Follow the `point` phases, `card`s and `caption`s of the Jarvis listening at `url`
+/// (`http://host:port`), until the connection ends (that Jarvis stopped).
+pub async fn follow(url: &str, token: &str, mut on_event: impl FnMut(Shown)) -> anyhow::Result<()> {
     use futures::StreamExt;
     use tokio_tungstenite::tungstenite::Message;
 
@@ -57,8 +65,13 @@ pub async fn follow(url: &str, token: &str, mut on_phase: impl FnMut(&str)) -> a
     while let Some(message) = socket.next().await {
         let Message::Text(text) = message? else { continue };
         let Ok(event) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
-        if event["type"] == "point" {
-            on_phase(event["phase"].as_str().unwrap_or(""));
+        match event["type"].as_str() {
+            Some("point") => on_event(Shown::Point(event["phase"].as_str().unwrap_or("").to_string())),
+            Some("card" | "caption") if event["phase"] == "show" => {
+                on_event(Shown::Card { seconds: event["seconds"].as_u64().unwrap_or(10) })
+            }
+            Some("card" | "caption") => on_event(Shown::NoCard),
+            _ => {}
         }
     }
     Ok(())

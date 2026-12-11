@@ -173,6 +173,17 @@ enum Command {
         #[arg(long)]
         remove_hotkey: bool,
     },
+    /// The word under the mouse, explained in a card beside it
+    Word {
+        /// Bind a free keyboard shortcut to it (XFCE)
+        #[arg(long)]
+        install_hotkey: bool,
+        /// The shortcut to bind, e.g. '<Super>w'
+        #[arg(long, default_value = "")]
+        keys: String,
+        #[arg(long)]
+        remove_hotkey: bool,
+    },
     /// Push-to-talk: one spoken question, answered aloud
     Ptt {
         #[arg(long, short)]
@@ -637,7 +648,8 @@ async fn main() -> Result<()> {
         Command::Models => cli_assistant::models(&settings).await,
         Command::Config { prompt } => cli_assistant::config(&settings, prompt),
         Command::Council(args) => cli_assistant::council(settings, args).await?,
-        Command::Popup { install_hotkey, keys, remove_hotkey } => cli_popup::run(&settings, install_hotkey, &keys, remove_hotkey)?,
+        Command::Popup { install_hotkey, keys, remove_hotkey } => cli_popup::popup(&settings, install_hotkey, &keys, remove_hotkey)?,
+        Command::Word { install_hotkey, keys, remove_hotkey } => cli_popup::word(&settings, install_hotkey, &keys, remove_hotkey).await?,
         Command::Ptt { model, remote } => cli_voice::ptt(settings, model, remote).await?,
         Command::Setup => cli_voice::setup(&settings).await?,
         Command::Voices { elevenlabs, search, language, gender, accent } => {

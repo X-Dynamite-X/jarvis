@@ -21,6 +21,26 @@ use super::reminders::Reminders;
 use crate::events::EventBus;
 
 pub const INTERVALS: &[u64] = &[30, 60, 120];
+
+/// Hold desktop notifications (Xfce, GNOME) or let them through again; what was done.
+async fn do_not_disturb(on: bool) -> String {
+    let value = if on { "true" } else { "false" };
+    let tries: [(&str, Vec<&str>); 2] = [
+        ("xfconf-query", vec!["-c", "xfce4-notifyd", "-p", "/do-not-disturb", "-n", "-t", "bool", "-s", value]),
+        // GNOME shows banners when *not* in do-not-disturb.
+        ("gsettings", vec!["set", "org.gnome.desktop.notifications", "show-banners", if on { "false" } else { "true" }]),
+    ];
+    for (program, args) in tries {
+        if crate::tools::exec::which(program).is_none() {
+            continue;
+        }
+        let done = tokio::process::Command::new(program).args(&args).output().await;
+        if done.is_ok_and(|out| out.status.success()) {
+            return format!("desktop notifications {}", if on { "held" } else { "back on" });
+        }
+    }
+    "desktop notifications unchanged (no Xfce or GNOME setting found)".into()
+}
 /// Between two offers.
 const QUIET: Duration = Duration::from_secs(15 * 60);
 /// After "not now", for the same kind.
@@ -125,6 +145,8 @@ struct State {
     snoozed: HashMap<String, Instant>,
     checked_in: HashSet<String>,
     last_title: String,
+    /// Focus mode: no offers, desktop notifications held, until then.
+    focus_until: Option<Instant>,
 }
 
 pub struct Proactive {
@@ -165,8 +187,50 @@ impl Proactive {
 
     pub fn state(&self) -> serde_json::Value {
         let s = self.state.lock().unwrap();
+        let focus_left = s.focus_until.map(|until| until.saturating_duration_since(Instant::now()).as_secs()).filter(|left| *left > 0);
         json!({"enabled": s.enabled, "interval": s.interval, "gaming": s.gaming || s.gaming_manual,
-               "gaming_manual": s.gaming_manual, "offer": s.pending})
+               "gaming_manual": s.gaming_manual, "offer": s.pending, "focus_seconds_left": focus_left})
+    }
+
+    /// Focus mode for `minutes` (on), or off now: offers wait and the desktop holds its
+    /// notifications. It ends by itself. What the desktop said is returned.
+    pub async fn focus(self: &Arc<Self>, on: bool, minutes: u64) -> String {
+        let until = on.then(|| Instant::now() + Duration::from_secs(minutes.max(1) * 60));
+        {
+            let mut s = self.state.lock().unwrap();
+            s.focus_until = until;
+            if on {
+                s.pending = None;
+            }
+        }
+        let desktop = do_not_disturb(on).await;
+        self.bus.publish("proactive", self.state());
+        if let Some(until) = until {
+            let me = self.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep_until(until.into()).await;
+                // Only this focus ends here: a newer one keeps going.
+                let ended = me.state.lock().unwrap().focus_until == Some(until);
+                if ended {
+                    me.end_focus().await;
+                    let _ = tokio::process::Command::new("notify-send")
+                        .args(["-a", "Jarvis", "Jarvis", "Focus time is over — انتهى وقت التركيز"])
+                        .status()
+                        .await;
+                }
+            });
+        }
+        desktop
+    }
+
+    async fn end_focus(&self) {
+        self.state.lock().unwrap().focus_until = None;
+        do_not_disturb(false).await;
+        self.bus.publish("proactive", self.state());
+    }
+
+    fn focused(&self, now: Instant) -> bool {
+        self.state.lock().unwrap().focus_until.is_some_and(|until| now < until)
     }
 
     pub fn configure(&self, enabled: Option<bool>, interval: Option<u64>, gaming: Option<bool>) -> Result<serde_json::Value, String> {
@@ -200,7 +264,7 @@ impl Proactive {
 
     /// One look at the active window: an offer, when one fits and it is the right time.
     pub async fn check(&self, now: Instant) -> Option<Offer> {
-        if !self.state.lock().unwrap().enabled || self.incognito.load(Ordering::Relaxed) {
+        if !self.state.lock().unwrap().enabled || self.incognito.load(Ordering::Relaxed) || self.focused(now) {
             return None;
         }
         let window = (self.window)().await;
@@ -356,6 +420,18 @@ mod tests {
         assert_eq!(proactive.respond(&offer.id, false, now).unwrap(), "");
         assert!(proactive.respond(&offer.id, true, now).is_err());
         assert!(proactive.check(now + Duration::from_secs(60)).await.is_none()); // quiet time
+    }
+
+    #[tokio::test]
+    async fn no_offers_while_focusing() {
+        // The state is set directly: focus() would change this desktop's notifications.
+        let (_dir, proactive, _) = setup("report.pdf — Okular");
+        proactive.configure(Some(true), Some(30), None).unwrap();
+        let now = Instant::now();
+        proactive.state.lock().unwrap().focus_until = Some(now + Duration::from_secs(600));
+        assert!(proactive.check(now).await.is_none());
+        assert!(proactive.state()["focus_seconds_left"].as_u64().is_some_and(|left| left > 500));
+        assert!(proactive.check(now + Duration::from_secs(601)).await.is_some()); // it ended
     }
 
     #[tokio::test]

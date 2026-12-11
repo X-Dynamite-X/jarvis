@@ -393,6 +393,14 @@ body[data-state="listening"] .voice-orb-btn {
   color: var(--text-dim);
 }
 
+.voice-timing {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.voice-timing[hidden] { display: none; }
+
 .focus-btn {
   width: 100%;
   padding: 6px 10px;

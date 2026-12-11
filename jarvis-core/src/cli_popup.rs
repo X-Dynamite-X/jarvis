@@ -1,19 +1,43 @@
-//! `jarvis popup`: the small silent-ask window of a running Jarvis, and a keyboard shortcut
-//! for it (XFCE).
+//! `jarvis popup` and `jarvis word`: the small silent-ask window of a running Jarvis, the
+//! word under the mouse explained in a card, and a keyboard shortcut for each (XFCE).
 
 use std::collections::BTreeSet;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
 
 use jarvis::config::Settings;
 use jarvis::tools::exec::which;
 
+/// A `jarvis` command a keyboard shortcut runs.
+pub struct Shortcut {
+    /// The subcommand, as typed after `jarvis`.
+    command: &'static str,
+    /// Tried in order; the first free one is bound.
+    keys: &'static [&'static str],
+    /// Bound by older versions, removed when found.
+    old_keys: &'static [&'static str],
+    /// What pressing it does, for the message.
+    does: &'static str,
+}
+
 /// Super+Space first: Space is the same key in every keyboard layout. Alt+Shift+… never
 /// works where Alt+Shift switches the layout, which is common on Arabic desktops.
-const POPUP_KEYS: [&str; 3] = ["<Super>space", "<Primary><Alt>j", "<Super>j"];
-/// Bound by older versions.
-const OLD_POPUP_KEYS: &str = "<Alt><Shift>s";
+pub const POPUP: Shortcut = Shortcut {
+    command: "popup",
+    keys: &["<Super>space", "<Primary><Alt>j", "<Super>j"],
+    old_keys: &["<Alt><Shift>s"],
+    does: "opens the silent ask window",
+};
+
+pub const WORD: Shortcut = Shortcut {
+    command: "word",
+    keys: &["<Primary><Alt>w", "<Super>w"],
+    old_keys: &[],
+    does: "explains the word under the mouse",
+};
 
 /// Readable name: `<Primary><Alt>j` becomes `Ctrl+Alt+J`.
 fn key_label(keys: &str) -> String {
@@ -67,23 +91,31 @@ fn bound(shortcut: &str) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&xfconf(shortcut, &[])?.stdout).trim().to_string())
 }
 
-/// A shortcut command that opens a Jarvis popup (this one's, or Python Jarvis's).
-fn is_ours(command: &str) -> bool {
-    command.contains("jarvis") && command.contains("popup")
+/// A shortcut command that runs `jarvis <subcommand>` (this one's, or Python Jarvis's).
+fn is_ours(command: &str, subcommand: &str) -> bool {
+    command.contains("jarvis") && command.split_whitespace().any(|word| word == subcommand)
 }
 
-pub fn run(settings: &Settings, install_hotkey: bool, keys: &str, remove_hotkey: bool) -> Result<()> {
-    if install_hotkey || remove_hotkey {
-        return hotkey(keys, remove_hotkey);
+/// Said on the desktop too: started from a shortcut there is no terminal.
+fn tell(message: &str) {
+    if which("notify-send").is_some() {
+        let _ = Command::new("notify-send").args(["Jarvis", message]).status();
     }
-    let Some(server) = jarvis::server::running(&settings.app.data_path()) else {
-        // Started from a shortcut there is no terminal, so say it on the desktop too.
+}
+
+fn running(settings: &Settings) -> Result<jarvis::server::Running> {
+    jarvis::server::running(&settings.app.data_path()).ok_or_else(|| {
         let message = "جارفيس لا يعمل الآن. شغّله أولًا: jarvis serve";
-        if which("notify-send").is_some() {
-            let _ = Command::new("notify-send").args(["Jarvis", message]).status();
-        }
-        bail!(message);
-    };
+        tell(message);
+        anyhow::anyhow!(message)
+    })
+}
+
+pub fn popup(settings: &Settings, install_hotkey: bool, keys: &str, remove_hotkey: bool) -> Result<()> {
+    if install_hotkey || remove_hotkey {
+        return hotkey(&POPUP, keys, remove_hotkey);
+    }
+    let server = running(settings)?;
     let url = format!("{}/ask?token={}", server.url, server.token);
     for browser in ["brave-browser", "brave", "google-chrome", "chromium"] {
         if let Some(path) = which(browser) {
@@ -99,17 +131,43 @@ pub fn run(settings: &Settings, install_hotkey: bool, keys: &str, remove_hotkey:
     Ok(())
 }
 
-fn hotkey(keys: &str, remove: bool) -> Result<()> {
+/// The word under the mouse, explained in a card beside it. The running Jarvis shows the
+/// card; the answer is printed too, for a terminal.
+pub async fn word(settings: &Settings, install_hotkey: bool, keys: &str, remove_hotkey: bool) -> Result<()> {
+    if install_hotkey || remove_hotkey {
+        return hotkey(&WORD, keys, remove_hotkey);
+    }
+    let server = running(settings)?;
+    let reply = reqwest::Client::new()
+        .post(format!("{}/api/ask", server.url))
+        .bearer_auth(&server.token)
+        .json(&json!({"mode": "word"}))
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await
+        .context("Jarvis did not answer")?;
+    let ok = reply.status().is_success();
+    let body: Value = reply.json().await.unwrap_or_default();
+    let text = body.get(if ok { "answer" } else { "detail" }).and_then(Value::as_str).unwrap_or_default();
+    if !ok {
+        tell(text);
+        bail!("{text}");
+    }
+    println!("{text}");
+    Ok(())
+}
+
+fn hotkey(spec: &Shortcut, keys: &str, remove: bool) -> Result<()> {
     if which("xfconf-query").is_none() {
         bail!("xfconf-query not found: add the shortcut in your desktop settings");
     }
     let mut gone = vec![];
-    let mut known: Vec<&str> = POPUP_KEYS.into_iter().chain([OLD_POPUP_KEYS]).collect();
+    let mut known: Vec<&str> = spec.keys.iter().chain(spec.old_keys).copied().collect();
     if !keys.is_empty() && !known.contains(&keys) {
         known.push(keys);
     }
     for shortcut in known {
-        if is_ours(&bound(shortcut)?) {
+        if is_ours(&bound(shortcut)?, spec.command) {
             xfconf(shortcut, &["-r"])?;
             gone.push(key_label(shortcut));
         }
@@ -119,9 +177,9 @@ fn hotkey(keys: &str, remove: bool) -> Result<()> {
         return Ok(());
     }
     let program = std::env::current_exe()?;
-    let command = format!("{} popup", program.display());
+    let command = format!("{} {}", program.display(), spec.command);
     let blocked = layout_switch_keys();
-    let choices: Vec<&str> = if keys.is_empty() { POPUP_KEYS.to_vec() } else { vec![keys] };
+    let choices: Vec<&str> = if keys.is_empty() { spec.keys.to_vec() } else { vec![keys] };
     for shortcut in choices {
         if keys_blocked(shortcut, &blocked) {
             println!("{}: those keys switch your keyboard layout", key_label(shortcut));
@@ -136,7 +194,7 @@ fn hotkey(keys: &str, remove: bool) -> Result<()> {
         if !done.status.success() {
             bail!("{}", String::from_utf8_lossy(&done.stderr).trim());
         }
-        println!("✓ {} opens the silent ask window", key_label(shortcut));
+        println!("✓ {} {}", key_label(shortcut), spec.does);
         return Ok(());
     }
     bail!("no free shortcut: choose one with --keys '<Super>F9'")
@@ -162,9 +220,12 @@ mod tests {
     }
 
     #[test]
-    fn only_jarvis_popups_are_removed() {
-        assert!(is_ours("/usr/bin/jarvis popup"));
-        assert!(is_ours("/usr/bin/python3 -m jarvis.cli.main popup --port 8765"));
-        assert!(!is_ours("xfce4-popup-whiskermenu"));
+    fn only_our_own_shortcuts_are_removed() {
+        assert!(is_ours("/usr/bin/jarvis popup", "popup"));
+        assert!(is_ours("/usr/bin/python3 -m jarvis.cli.main popup --port 8765", "popup"));
+        assert!(!is_ours("xfce4-popup-whiskermenu", "popup"));
+        assert!(is_ours("/usr/bin/jarvis word", "word"));
+        assert!(!is_ours("/usr/bin/jarvis popup", "word"));
+        assert!(!is_ours("/usr/bin/jarvis-word-helper", "word"));
     }
 }

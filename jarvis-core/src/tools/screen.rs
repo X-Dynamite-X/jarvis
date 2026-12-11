@@ -1002,6 +1002,7 @@ pub fn register(
     );
 
     let (catalog_for_region, model_for_region) = (catalog.clone(), current_model.clone());
+    let (catalog_for_translate, model_for_translate) = (catalog.clone(), current_model.clone());
     registry.add(
         Tool::new(
             "screen_point",
@@ -1064,6 +1065,46 @@ pub fn register(
         .with_summary(|_| "النظر إلى منطقة تحددها أنت".into())
         .tags(&["screen", "vision"]),
     );
+    let (cat, model_fn) = (catalog_for_translate, model_for_translate);
+    registry.add(
+        Tool::new(
+            "screen_translate",
+            "Ask the user to drag a rectangle on the screen, then translate the text inside it.",
+            schema(json!({"to": {"type": "string", "description": "Language to translate into (default: the user's language, Arabic)"}}), &[]),
+            Risk::Read,
+            move |args| {
+                let (cat, model_fn) = (cat.clone(), model_fn.clone());
+                async move {
+                    let picture = select_region().await?;
+                    let bytes = std::fs::read(picture.path()).map_err(|e| e.to_string())?;
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                    let to = arg_str(&args, "to");
+                    let to = if to.trim().is_empty() { "Arabic" } else { to.trim() };
+                    vision_describe(&cat, || (model_fn)(), &b64, &translate_question(to), "").await
+                }
+            },
+        )
+        .private()
+        .untrusted()
+        .with_summary(|_| "ترجمة نص منطقة تحددها أنت".into())
+        .tags(&["screen", "vision"]),
+    );
+    registry.add(
+        Tool::new(
+            "screen_copy_region",
+            "Ask the user to drag a rectangle on the screen and copy it to the clipboard as a picture.",
+            schema(json!({}), &[]),
+            Risk::Read,
+            |_| async {
+                let picture = select_region().await?;
+                copy_picture(picture.path()).await?;
+                Ok("the selected area is on the clipboard as a picture".into())
+            },
+        )
+        .private()
+        .with_summary(|_| "نسخ منطقة من الشاشة كصورة".into())
+        .tags(&["screen"]),
+    );
     registry.add(
         Tool::new(
             "screen_recent_text",
@@ -1090,6 +1131,83 @@ const OCR_LANGS: &[&str] = &["ara", "eng"];
 const OCR_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Let the user drag a rectangle; a picture of only that part of the screen.
+/// The strip around the cursor that the word is looked for in, in screen pixels.
+const WORD_AREA: (i64, i64) = (520, 140);
+
+/// A red ring on the picture where the cursor is, so the model knows which word is meant.
+fn mark_cursor(png: &[u8], cx: i64, cy: i64) -> Result<Vec<u8>, String> {
+    let mut picture = image::load_from_memory(png).map_err(|e| e.to_string())?.to_rgba8();
+    let (w, h) = (picture.width() as i64, picture.height() as i64);
+    const RADIUS: f64 = 11.0;
+    for y in (cy - 14).max(0)..(cy + 15).min(h) {
+        for x in (cx - 14).max(0)..(cx + 15).min(w) {
+            let distance = (((x - cx).pow(2) + (y - cy).pow(2)) as f64).sqrt();
+            if (distance - RADIUS).abs() <= 1.3 {
+                picture.put_pixel(x as u32, y as u32, image::Rgba([239, 68, 68, 255]));
+            }
+        }
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    Ok(out.into_inner())
+}
+
+fn word_question(language: &str) -> &'static str {
+    if language == "en" {
+        "The red ring marks the mouse cursor. Which word or short phrase is it on? Reply in English: \
+         the first line is that word exactly as written; then one or two short sentences on what it \
+         means here (when it is not English, its English translation first). No preamble."
+    } else {
+        "The red ring marks the mouse cursor. Which word or short phrase is it on? Reply in Arabic: \
+         the first line is that word exactly as written; then one or two short sentences on what it \
+         means here (when it is not Arabic, its Arabic translation first). No preamble."
+    }
+}
+
+/// The word under the mouse at `mouse`, explained (or translated) in `language`.
+pub async fn word_under_cursor<F, Fut>(
+    catalog: &Catalog,
+    current_model_fn: F,
+    mouse: &MouseLocation,
+    language: &str,
+) -> Result<String, String>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = String>,
+{
+    let (w, h) = WORD_AREA;
+    let rect = clamp_crop(mouse.x - w / 2, mouse.y - h / 2, w, h, display_geometry().await)?;
+    let picture = TempPng::new("jarvis-word");
+    capture_to_file(picture.path(), &CaptureTarget::Crop(rect)).await?;
+    let png = std::fs::read(picture.path()).map_err(|e| e.to_string())?;
+    let marked = mark_cursor(&png, mouse.x - rect.x, mouse.y - rect.y)?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(marked);
+    vision_describe(catalog, current_model_fn, &b64, word_question(language), "").await
+}
+
+/// What a vision model is asked to translate the text of a picture.
+fn translate_question(to: &str) -> String {
+    format!(
+        "Translate all the text in this picture into {to}. Keep its order and line breaks; \
+         leave names, code and numbers as they are. Reply with the translation only."
+    )
+}
+
+/// Put a PNG on the clipboard. xclip stays behind to hold it, so nothing waits on its output.
+async fn copy_picture(path: &Path) -> Result<(), String> {
+    which("xclip").ok_or("install xclip to copy pictures")?;
+    let status = tokio::process::Command::new("xclip")
+        .args(["-selection", "clipboard", "-t", "image/png", "-i"])
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .await
+        .map_err(|e| e.to_string())?;
+    if status.success() { Ok(()) } else { Err(format!("xclip failed ({status})")) }
+}
+
 pub async fn select_region() -> Result<TempPng, String> {
     let picture = TempPng::new("jarvis-region");
     if which("slop").is_some() {
@@ -1224,6 +1342,18 @@ pub async fn locate_text(png: &Path, wanted: &str) -> Option<(i64, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cursor_is_ringed_in_red() {
+        let blank = image::RgbaImage::from_pixel(60, 40, image::Rgba([255, 255, 255, 255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        blank.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let marked = image::load_from_memory(&mark_cursor(&png.into_inner(), 30, 20).unwrap()).unwrap().to_rgba8();
+        assert_eq!(marked.get_pixel(41, 20).0, [239, 68, 68, 255]); // on the ring
+        assert_eq!(marked.get_pixel(30, 20).0, [255, 255, 255, 255]); // the word itself stays readable
+        // Near an edge the ring is cut, not wrapped or a panic.
+        assert!(mark_cursor(&{ let mut b = std::io::Cursor::new(Vec::new()); blank.write_to(&mut b, image::ImageFormat::Png).unwrap(); b.into_inner() }, 2, 2).is_ok());
+    }
     use crate::config::{ProviderConfig, Settings};
     use crate::permissions::PermissionManager;
     use crate::providers::testing::{says, Scripted};

@@ -101,10 +101,12 @@ gemini_live_model = "gemini-2.5-flash-native-audio-latest"
 gemini_tts_model = "gemini-3.8-flash-tts"
 voice_fx = "off"             # off | jarvis (cinematic holographic AI baritone studio polish)
 tts_chunk_chars = 180
+phrase_after_ms = 1200        # a reply slow to start opens with a short phrase said ahead of time ("لحظة بس"); 0 = off
+captions = true               # what Jarvis says is written at the bottom of the screen as it is heard
 kokoro_model = "kokoro-v1.0.fp16.onnx"    # local British/American ONNX model (<0.8 s first sentence)
 kokoro_voices = "voices-v1.0.bin"
 kokoro_speed = 0.96
-elevenlabs_model = "eleven_v3"            # most expressive; supports [giggles]-style tags
+elevenlabs_model = "eleven_v3"            # most expressive; supports [giggles]-style tags (eleven_v4 and the faster eleven_v4_turbo do too)
 elevenlabs_fast_model = "eleven_flash_v2_5"
 tts_rate = "+0%"
 tts_live_guard = false                    # false = keep a slow local engine (Audar/XTTS) in conversations

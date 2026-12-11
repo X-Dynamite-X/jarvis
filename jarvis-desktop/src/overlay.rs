@@ -1,4 +1,5 @@
-//! `jarvis-desktop --overlay`: the drawing layer of point and ask. One transparent,
+//! `jarvis-desktop --overlay`: the drawing layer of point and ask (and of the card that
+//! explains the word under the mouse, and the captions of what Jarvis says). One transparent,
 //! click-through window over each monitor shows `/static/overlay.html` of the running
 //! Jarvis. The windows are hidden until the talk key is held, so nothing sits over the
 //! desktop otherwise. Started (and restarted) by Jarvis itself; it ends with that Jarvis.
@@ -96,14 +97,23 @@ pub fn run() -> anyhow::Result<()> {
             let turn = Arc::new(AtomicU64::new(0));
             let handle = core.clone();
             core.spawn(async move {
-                let followed = jarvis::point::follow(&jarvis.url, &jarvis.token, |phase| match phase {
-                    "start" => layer.later(&handle, &turn, SHOW_AFTER, true),
-                    "end" | "cancel" => layer.later(&handle, &turn, HIDE_AFTER, false),
-                    "blocked" => {
+                use jarvis::point::Shown;
+                let followed = jarvis::point::follow(&jarvis.url, &jarvis.token, |shown| match shown {
+                    Shown::Point(phase) => match phase.as_str() {
+                        "start" => layer.later(&handle, &turn, SHOW_AFTER, true),
+                        "end" | "cancel" => layer.later(&handle, &turn, HIDE_AFTER, false),
+                        "blocked" => {
+                            layer.set_visible(true);
+                            layer.later(&handle, &turn, FLASH_FOR, false);
+                        }
+                        _ => {}
+                    },
+                    // A card stays its time, then the page fades it and the windows go.
+                    Shown::Card { seconds } => {
                         layer.set_visible(true);
-                        layer.later(&handle, &turn, FLASH_FOR, false);
+                        layer.later(&handle, &turn, Duration::from_secs(seconds) + HIDE_AFTER, false);
                     }
-                    _ => {}
+                    Shown::NoCard => layer.later(&handle, &turn, HIDE_AFTER, false),
                 })
                 .await;
                 if let Err(e) = followed {

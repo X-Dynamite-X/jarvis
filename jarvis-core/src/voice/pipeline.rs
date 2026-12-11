@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use serde_json::json;
+use serde_json::{json, Value};
 use tokio::sync::{mpsc, Mutex, Notify};
 
 use super::audio::{self, Mic, Player, BLOCK_MS};
@@ -16,12 +16,16 @@ use super::identity::{self, Identity};
 use super::aec;
 use super::speaker::{Level, SpeakerId, SPEAKER};
 use super::stt::{EnergyVad, Transcriber};
-use super::tts::{clean_for_speech, extract_sentences, TtsEngine};
+use super::tts::{clean_for_speech, extract_sentences, strip_audio_tags, AudioClip, TtsEngine};
 use super::wake::WakeWord;
 use crate::assistant::{load_profile, Assistant};
 use crate::config::Settings;
 use crate::events::EventBus;
 use crate::permissions::{ConfirmationRequest, PermissionManager};
+
+/// How long a reply may take to start before a short phrase fills the wait
+/// (`[voice] phrase_after_ms`; 0 turns the phrases off).
+const PHRASE_AFTER_MS: f64 = 1200.0;
 
 fn voice_f64(settings: &Settings, key: &str, default: f64) -> f64 {
     settings.raw.get("voice").and_then(|v| v.get(key)).and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64))).unwrap_or(default)
@@ -83,6 +87,37 @@ pub struct VoicePipeline {
     /// The level of the turn being answered (None: not checked). Kept here as well as in
     /// the task-local, since the voice confirmer answers from another task.
     speaker: std::sync::Mutex<Option<Level>>,
+    /// When each step of the turn being answered happened (see `TurnClock`).
+    clock: std::sync::Mutex<TurnClock>,
+}
+
+/// Where a voice turn's time goes: the speech ended, its words were read, the model wrote
+/// its first word, the first sound played (a short phrase counts), the reply itself began.
+#[derive(Default, Clone, Copy)]
+struct TurnClock {
+    heard: Option<Instant>,
+    read: Option<Instant>,
+    first_word: Option<Instant>,
+    first_sound: Option<Instant>,
+    first_reply_sound: Option<Instant>,
+}
+
+impl TurnClock {
+    fn mark(slot: &mut Option<Instant>) {
+        slot.get_or_insert_with(Instant::now);
+    }
+
+    /// Milliseconds from the end of speech to each step; None when the turn was not timed.
+    fn report(&self) -> Option<Value> {
+        let heard = self.heard?;
+        let ms = |at: Option<Instant>| at.map(|t| t.duration_since(heard).as_millis() as u64);
+        Some(json!({
+            "transcribed_ms": ms(self.read),
+            "first_word_ms": ms(self.first_word),
+            "first_sound_ms": ms(self.first_sound),
+            "reply_sound_ms": ms(self.first_reply_sound),
+        }))
+    }
 }
 
 impl VoicePipeline {
@@ -129,6 +164,7 @@ impl VoicePipeline {
             barge_preroll: std::sync::Mutex::new(vec![]),
             speaker_id,
             speaker: std::sync::Mutex::new(None),
+            clock: std::sync::Mutex::new(TurnClock::default()),
         })
     }
 
@@ -194,6 +230,7 @@ impl VoicePipeline {
         *self.mic.lock().await = Some(Mic::start(&self.input_device)?);
         self.running.store(true, Ordering::Relaxed);
         self.attach_confirmer();
+        self.warm_phrases();
         let me = self.clone();
         let task = tokio::spawn(async move {
             if let Err(e) = me.run(wake).await {
@@ -357,6 +394,7 @@ impl VoicePipeline {
         let mut audio = self.record(vad, vec![]).await;
         // Each pass answers one question; talking over the answer asks the next one.
         while !audio.is_empty() && self.active() {
+            *self.clock.lock().unwrap() = TurnClock { heard: Some(Instant::now()), ..Default::default() };
             self.bus.set_state("thinking");
             let language = self.speech_language();
             let hint = self.stt_hint(language.as_deref());
@@ -371,6 +409,7 @@ impl VoicePipeline {
             if text.trim().is_empty() {
                 break;
             }
+            TurnClock::mark(&mut self.clock.lock().unwrap().read);
             // The follow-up may be someone else: each question is checked on its own.
             let level = self.identify(audio_copy).await;
             *self.speaker.lock().unwrap() = level;
@@ -434,6 +473,7 @@ impl VoicePipeline {
     /// Nothing listens for barge-in here: the key is held again to ask the next question.
     pub async fn answer_with_images(self: &Arc<Self>, turn: crate::assistant::UserTurn, spoken: Option<&str>) {
         let language = self.reply_language(spoken);
+        self.tts.set_serious(identity::is_serious(&turn.text));
         let (tx, rx) = mpsc::unbounded_channel::<String>();
         let speaker = {
             let me = self.clone();
@@ -455,6 +495,7 @@ impl VoicePipeline {
     /// `barge_preroll`).
     pub async fn converse(self: &Arc<Self>, text: &str, spoken: Option<&str>) -> bool {
         let language = self.reply_language(spoken);
+        self.tts.set_serious(identity::is_serious(text));
         let (tx, rx) = mpsc::unbounded_channel::<String>();
         let speaker = {
             let me = self.clone();
@@ -463,6 +504,7 @@ impl VoicePipeline {
         };
         tokio::pin!(speaker);
         let send = move |delta: &str| {
+            TurnClock::mark(&mut self.clock.lock().unwrap().first_word);
             let _ = tx.send(delta.to_string());
         };
         self.interrupted.store(false, Ordering::Relaxed);
@@ -488,6 +530,10 @@ impl VoicePipeline {
             };
         }
         let _ = speaker.await;
+        let clock = std::mem::take(&mut *self.clock.lock().unwrap());
+        if let Some(report) = clock.report() {
+            self.bus.publish("voice_timing", report);
+        }
         if !barged {
             self.flush_mic().await;
         }
@@ -539,8 +585,46 @@ impl VoicePipeline {
         false
     }
 
+    /// Say this voice's short phrases ahead of time, in the background (see `speak_stream`).
+    fn warm_phrases(&self) {
+        if voice_f64(&self.settings, "phrase_after_ms", PHRASE_AFTER_MS) <= 0.0 {
+            return;
+        }
+        let (tts, identity) = (self.tts.clone(), self.identity());
+        tokio::spawn(async move { tts.warm_phrases(&identity).await });
+    }
+
+    /// What is being said, written on the screen while it is heard (the overlay shows it
+    /// at the bottom of each monitor). `[voice] captions = false` turns it off.
+    fn caption(&self, sentence: &str, seconds: f64) {
+        if !voice_bool(&self.settings, "captions", true) {
+            return;
+        }
+        let text = strip_audio_tags(sentence);
+        let text = text.trim();
+        if !text.is_empty() {
+            // A little longer than the sound: the next sentence replaces it anyway.
+            self.bus.publish("caption", json!({"phase": "show", "text": text, "seconds": seconds.ceil() as u64 + 1}));
+        }
+    }
+
+    /// Cut off: the caption goes with the voice.
+    fn caption_gone(&self) {
+        if voice_bool(&self.settings, "captions", true) {
+            self.bus.publish("caption", json!({"phase": "hide"}));
+        }
+    }
+
+    /// Play one clip with its caption.
+    async fn play_said(&self, clip: &AudioClip, said: &str) -> std::io::Result<()> {
+        self.caption(said, clip.samples.len() as f64 / f64::from(clip.rate.max(1)));
+        self.player.play(&clip.samples, clip.rate).await
+    }
+
     async fn speak_stream(self: &Arc<Self>, mut rx: mpsc::UnboundedReceiver<String>, language: &str) {
         let identity = self.identity();
+        // A changed voice gets its phrases ready for the next turns.
+        self.warm_phrases();
         let (clips_tx, mut clips_rx) = mpsc::channel(2);
         let min_chars = (voice_f64(&self.settings, "tts_chunk_chars", 180.0) / 3.0).clamp(45.0, 90.0) as usize;
         // Synthesis runs one sentence ahead of playback.
@@ -559,7 +643,8 @@ impl VoicePipeline {
                     async move {
                         let clean = clean_for_speech(&sentence);
                         if clean.is_empty() { return None; }
-                        tts.synthesize(&clean, Some(&language), &identity, &previous).await.ok()
+                        let clip = tts.synthesize(&clean, Some(&language), &identity, &previous).await.ok()?;
+                        Some((clip, clean))
                     }
                 };
                 while let Some(delta) = rx.recv().await {
@@ -582,7 +667,32 @@ impl VoicePipeline {
             })
         };
         let mut speaking = false;
-        while let Some(clip) = clips_rx.recv().await {
+        // A reply slow to start (tools, a long think) opens with a short phrase said ahead
+        // of time: "one sec", "let me check". Once per turn; none when it is quick.
+        let after = voice_f64(&self.settings, "phrase_after_ms", PHRASE_AFTER_MS);
+        let mut first = None;
+        if after > 0.0 {
+            match tokio::time::timeout(Duration::from_millis(after as u64), clips_rx.recv()).await {
+                Ok(clip) => first = Some(clip),
+                Err(_) => {
+                    if let Some(phrase) = self.tts.ready_phrase(&identity, language) {
+                        if !self.interrupted.load(Ordering::Relaxed) {
+                            self.bus.set_state("speaking");
+                            speaking = true;
+                            self.bus.publish("tts", json!({"state": "speaking", "phrase": true}));
+                            TurnClock::mark(&mut self.clock.lock().unwrap().first_sound);
+                            let _ = self.player.play(&phrase.samples, phrase.rate).await;
+                        }
+                    }
+                }
+            }
+        }
+        loop {
+            let next = match first.take() {
+                Some(clip) => clip,
+                None => clips_rx.recv().await,
+            };
+            let Some((clip, said)) = next else { break };
             if self.interrupted.load(Ordering::Relaxed) {
                 break;
             }
@@ -591,9 +701,17 @@ impl VoicePipeline {
                 speaking = true;
             }
             self.bus.publish("tts", json!({"state": "speaking"}));
-            let _ = self.player.play(&clip.samples, clip.rate).await;
+            {
+                let mut clock = self.clock.lock().unwrap();
+                TurnClock::mark(&mut clock.first_sound);
+                TurnClock::mark(&mut clock.first_reply_sound);
+            }
+            let _ = self.play_said(&clip, &said).await;
         }
         producer.abort();
+        if self.interrupted.load(Ordering::Relaxed) {
+            self.caption_gone();
+        }
         self.bus.publish("tts", json!({"state": "done"}));
     }
 
@@ -618,6 +736,8 @@ impl VoicePipeline {
                 if self.interrupted.load(Ordering::Relaxed) {
                     break;
                 }
+                // Played as it arrives, so its length is not known yet: about 14 letters a second.
+                self.caption(&sentence, sentence.chars().count() as f64 / 14.0);
                 match self
                     .tts
                     .synthesize_and_play(&sentence, language, &identity, &previous, &self.player)
@@ -645,7 +765,7 @@ impl VoicePipeline {
                 let mut previous = String::new();
                 for sentence in sentences {
                     let clip = tts.synthesize(&sentence, language.as_deref(), &identity, &previous).await;
-                    if clips_tx.send(clip).await.is_err() {
+                    if clips_tx.send(clip.map(|clip| (clip, sentence.clone()))).await.is_err() {
                         return;
                     }
                     previous = sentence;
@@ -658,10 +778,10 @@ impl VoicePipeline {
                 break;
             }
             match clip {
-                Ok(clip) => {
+                Ok((clip, said)) => {
                     let seconds = clip.samples.len() as f64 / f64::from(clip.rate.max(1));
                     tracing::info!("say: {} ({}) {seconds:.1} s", clip.engine, clip.voice);
-                    if let Err(e) = self.player.play(&clip.samples, clip.rate).await {
+                    if let Err(e) = self.play_said(&clip, &said).await {
                         tracing::warn!("say: playing failed: {e}");
                         if !reported {
                             reported = true;
@@ -678,6 +798,9 @@ impl VoicePipeline {
             }
         }
         producer.abort();
+        if self.interrupted.load(Ordering::Relaxed) {
+            self.caption_gone();
+        }
     }
 
     /// A question from the permission engine, asked aloud.
