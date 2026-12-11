@@ -16,27 +16,28 @@ fn desktop_app() -> Option<PathBuf> {
     which("jarvis-desktop")
 }
 
-/// Start the overlay, and start it again if it ends (at most once every 30 s).
-pub fn keep_running() {
+/// Start `jarvis-desktop <flag>` (`--overlay`, `--island`), and start it again if it ends
+/// (at most once every 30 s).
+pub fn keep_running(flag: &'static str) {
     let Some(app) = desktop_app() else {
-        tracing::info!("point and ask: jarvis-desktop not found, nothing is drawn on the screen");
+        tracing::info!("jarvis-desktop not found: nothing of {flag} is shown on the screen");
         return;
     };
     tokio::spawn(async move {
         loop {
             let started = Instant::now();
             let child = tokio::process::Command::new(&app)
-                .arg("--overlay")
+                .arg(flag)
                 .stdin(std::process::Stdio::null())
                 .kill_on_drop(true)
                 .spawn();
             match child {
                 Ok(mut child) => match child.wait().await {
-                    Ok(status) => tracing::warn!("point and ask: the overlay ended ({status})"),
-                    Err(e) => tracing::warn!("point and ask: the overlay: {e}"),
+                    Ok(status) => tracing::warn!("jarvis-desktop {flag} ended ({status})"),
+                    Err(e) => tracing::warn!("jarvis-desktop {flag}: {e}"),
                 },
                 Err(e) => {
-                    tracing::warn!("point and ask: cannot start the overlay: {e}");
+                    tracing::warn!("cannot start jarvis-desktop {flag}: {e}");
                     return;
                 }
             }

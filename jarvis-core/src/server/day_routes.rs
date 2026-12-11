@@ -21,6 +21,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/digest/build", post(digest_build))
         .route("/api/proactive", get(proactive_state).post(proactive_configure))
         .route("/api/proactive/offers/{id}", post(proactive_answer))
+        .route("/api/focus", post(focus))
         .route("/ask", get(ask_page))
         .route("/api/ask", post(quick_ask))
 }
@@ -77,6 +78,23 @@ async fn proactive_configure(State(s): Shared, Json(request): Json<ProactiveRequ
         Ok(state) => Json(state).into_response(),
         Err(e) => error(StatusCode::BAD_REQUEST, e),
     }
+}
+
+#[derive(Deserialize)]
+struct FocusRequest {
+    on: bool,
+    #[serde(default = "focus_minutes")]
+    minutes: u64,
+}
+
+fn focus_minutes() -> u64 {
+    50
+}
+
+/// Focus mode from a button (the island): the same as the `focus_mode` tool.
+async fn focus(State(s): Shared, Json(request): Json<FocusRequest>) -> Json<serde_json::Value> {
+    let said = s.runtime.life.proactive.focus(request.on, request.minutes.clamp(1, 480)).await;
+    Json(json!({"ok": true, "text": said, "state": s.runtime.life.proactive.state()}))
 }
 
 #[derive(Deserialize)]

@@ -1025,10 +1025,18 @@ const ELEVEN_DEFAULT_FEMALE: &str = "EXAVITQu4vr4xnSDxMaL";
 const ELEVEN_DEFAULT_MALE: &str = "onwK4e9ZLuTAKqWW03F9";
 
 pub fn resolve_elevenlabs_voice(settings: &Settings, speech: &Speech) -> String {
+    mapped_voice(settings, speech, "elevenlabs").unwrap_or_else(|| {
+        if speech.voice.gender == "male" { ELEVEN_DEFAULT_MALE.into() } else { ELEVEN_DEFAULT_FEMALE.into() }
+    })
+}
+
+/// The `[voice] <engine>_voices` entry for this voice, else one of the same dialect and
+/// gender, else of the same language and gender, else `<engine>_default_male|female`.
+fn mapped_voice(settings: &Settings, speech: &Speech, engine: &str) -> Option<String> {
     let voices = settings
         .raw
         .get("voice")
-        .and_then(|v| v.get("elevenlabs_voices"))
+        .and_then(|v| v.get(format!("{engine}_voices").as_str()))
         .and_then(|v| v.as_table())
         .cloned()
         .unwrap_or_default();
@@ -1041,7 +1049,7 @@ pub fn resolve_elevenlabs_voice(settings: &Settings, speech: &Speech) -> String 
             .map(String::from)
     };
     if let Some(exact) = pick(&speech.voice.id) {
-        return exact;
+        return Some(exact);
     }
     if let Some(same_dialect) = speech
         .dialect
@@ -1050,7 +1058,7 @@ pub fn resolve_elevenlabs_voice(settings: &Settings, speech: &Speech) -> String 
         .filter(|v| v.gender == speech.voice.gender)
         .find_map(|v| pick(&v.id))
     {
-        return same_dialect;
+        return Some(same_dialect);
     }
     for d in super::identity::dialects().values() {
         if d.language == speech.dialect.language {
@@ -1060,24 +1068,12 @@ pub fn resolve_elevenlabs_voice(settings: &Settings, speech: &Speech) -> String 
                 .filter(|v| v.gender == speech.voice.gender)
                 .find_map(|v| pick(&v.id))
             {
-                return same_lang;
+                return Some(same_lang);
             }
         }
     }
-    let default_key = if speech.voice.gender == "male" {
-        "elevenlabs_default_male"
-    } else {
-        "elevenlabs_default_female"
-    };
-    let configured_default = voice_cfg_str(settings, default_key);
-    if !configured_default.trim().is_empty() {
-        return configured_default.trim().to_string();
-    }
-    if speech.voice.gender == "male" {
-        ELEVEN_DEFAULT_MALE.into()
-    } else {
-        ELEVEN_DEFAULT_FEMALE.into()
-    }
+    let gender = if speech.voice.gender == "male" { "male" } else { "female" };
+    Some(voice_cfg_str(settings, &format!("{engine}_default_{gender}")).trim().to_string()).filter(|v| !v.is_empty())
 }
 
 /// What is asked of ElevenLabs for one sentence: the persona's delivery, the dialect's
@@ -1155,6 +1151,63 @@ async fn elevenlabs(settings: &Settings, speech: &Speech, text: &str, previous: 
         rate: 24_000,
         engine: "elevenlabs".into(),
         voice: voice_id,
+    })
+}
+
+// ------------------------------------------------------------------ Fish Audio
+
+/// What is asked of Fish Audio for one sentence. S2 models act out [bracket] cues, so the
+/// persona's tags stay; its pace goes in the prosody. No voice mapped: the model's own.
+fn fish_request(settings: &Settings, speech: &Speech, text: &str) -> serde_json::Value {
+    let speed = voice_cfg_opt_f64(settings, "fish_speed")
+        .or_else(|| speech.persona.voice_settings.get("speed").copied())
+        .unwrap_or(1.0);
+    let mut payload = json!({
+        "text": text,
+        "format": "pcm",
+        "sample_rate": 24_000,
+        "latency": "balanced",
+        "normalize": true,
+        "prosody": {"speed": speed},
+    });
+    if let Some(voice) = mapped_voice(settings, speech, "fish") {
+        payload["reference_id"] = json!(voice);
+    }
+    payload
+}
+
+async fn fish(settings: &Settings, speech: &Speech, text: &str) -> Result<AudioClip, TtsError> {
+    let key = std::env::var("FISH_API_KEY").ok().filter(|k| !k.trim().is_empty())
+        .ok_or_else(|| TtsError::Unavailable("FISH_API_KEY is not set".into()))?;
+    let model = match voice_cfg_str(settings, "fish_model") { m if m.is_empty() => "s2-pro".to_string(), m => m };
+    let payload = fish_request(settings, speech, text);
+    let response = reqwest::Client::new()
+        .post("https://api.fish.audio/v1/tts")
+        .bearer_auth(key)
+        .header("model", &model)
+        .json(&payload)
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|e| TtsError::Failed(format!("Fish Audio: {e}")))?;
+    let status = response.status().as_u16();
+    let body = response.bytes().await.map_err(|e| TtsError::Failed(e.to_string()))?;
+    if status == 401 || status == 402 {
+        let why = if status == 401 { "rejected the API key" } else { "has no credit left" };
+        return Err(TtsError::Unavailable(format!("Fish Audio {why} ({status})")));
+    }
+    if status >= 400 {
+        return Err(TtsError::Failed(format!("Fish Audio error {status}: {}", String::from_utf8_lossy(&body).chars().take(200).collect::<String>())));
+    }
+    let samples: Vec<i16> = body.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    if samples.is_empty() {
+        return Err(TtsError::Failed("Fish Audio returned no audio".into()));
+    }
+    Ok(AudioClip {
+        samples,
+        rate: 24_000,
+        engine: "fish".into(),
+        voice: payload["reference_id"].as_str().unwrap_or(&model).to_string(),
     })
 }
 
@@ -1440,6 +1493,9 @@ impl TtsEngine {
                 "elevenlabs" => elevenlabs(&self.settings, &speech, &said, previous)
                     .await
                     .map(LiveAudioOutcome::Buffered),
+                "fish" => fish(&self.settings, &speech, &said)
+                    .await
+                    .map(LiveAudioOutcome::Buffered),
                 "piper" => piper(&self.settings, &language, &said)
                     .await
                     .map(LiveAudioOutcome::Buffered),
@@ -1713,6 +1769,22 @@ mod tests {
 
     fn with_voice(pairs: &str) -> Settings {
         Settings { raw: toml::from_str(&format!("[voice]\n{pairs}")).unwrap(), ..Default::default() }
+    }
+
+    #[test]
+    fn fish_keeps_the_cues_and_takes_the_personas_pace() {
+        let id = super::super::identity::resolve(&Settings::default(), &json!({"assistant": {"voice_mode": "custom",
+            "dialect_ar": "egyptian", "voice_ar": "egyptian.m1", "persona": "cheerful"}}));
+        let speech = id.speech("ar");
+        let plain = fish_request(&Settings::default(), speech, "[laughs] أهلا");
+        assert_eq!(plain["text"], "[laughs] أهلا");
+        assert_eq!(plain["prosody"]["speed"], 1.06);
+        assert_eq!(plain["format"], "pcm");
+        assert!(plain.get("reference_id").is_none()); // the model's own voice
+        let settings = with_voice("fish_default_male = \"abc123\"\nfish_speed = 0.9");
+        let mapped = fish_request(&settings, speech, "أهلا");
+        assert_eq!(mapped["reference_id"], "abc123");
+        assert_eq!(mapped["prosody"]["speed"], 0.9);
     }
 
     #[test]

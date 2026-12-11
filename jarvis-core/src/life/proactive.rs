@@ -156,6 +156,10 @@ pub struct Proactive {
     incognito: Arc<AtomicBool>,
     window: WindowReader,
     screen_text: Option<ScreenText>,
+    /// Told when a game starts or ends (seen on screen, or gaming mode turned on or off).
+    on_gaming: Option<Box<dyn Fn(bool) + Send + Sync>>,
+    /// "Your usual": offered when nothing on screen calls for an offer.
+    habits: Option<Arc<super::habits::Habits>>,
     state: Mutex<State>,
 }
 
@@ -171,6 +175,8 @@ impl Proactive {
             incognito,
             window: Arc::new(|| Box::pin(active_window())),
             screen_text: None,
+            on_gaming: None,
+            habits: None,
             state: Mutex::new(State { enabled, interval, ..State::default() }),
         }
     }
@@ -183,6 +189,28 @@ impl Proactive {
     pub fn with_screen_text(mut self, read: ScreenText) -> Self {
         self.screen_text = Some(read);
         self
+    }
+
+    pub fn with_habits(mut self, habits: Arc<super::habits::Habits>) -> Self {
+        self.habits = Some(habits);
+        self
+    }
+
+    pub fn on_gaming(mut self, tell: impl Fn(bool) + Send + Sync + 'static) -> Self {
+        self.on_gaming = Some(Box::new(tell));
+        self
+    }
+
+    /// A game started or ended: say so on the bus and to `on_gaming`.
+    fn gaming_changed(&self) {
+        let playing = {
+            let s = self.state.lock().unwrap();
+            s.gaming || s.gaming_manual
+        };
+        if let Some(tell) = &self.on_gaming {
+            tell(playing);
+        }
+        self.bus.publish("proactive", self.state());
     }
 
     pub fn state(&self) -> serde_json::Value {
@@ -229,6 +257,12 @@ impl Proactive {
         self.bus.publish("proactive", self.state());
     }
 
+    /// Playing, or focusing: no interruptions.
+    pub fn busy(&self) -> bool {
+        let s = self.state.lock().unwrap();
+        s.gaming || s.gaming_manual || s.focus_until.is_some_and(|until| Instant::now() < until)
+    }
+
     fn focused(&self, now: Instant) -> bool {
         self.state.lock().unwrap().focus_until.is_some_and(|until| now < until)
     }
@@ -250,6 +284,9 @@ impl Proactive {
             }
             if let Some(gaming) = gaming {
                 s.gaming_manual = gaming;
+                if let Some(tell) = &self.on_gaming {
+                    tell(s.gaming || gaming);
+                }
             }
             let saved = json!({"enabled": s.enabled, "interval": s.interval}).to_string();
             if let Some(parent) = self.path.parent() {
@@ -274,7 +311,7 @@ impl Proactive {
             was != s.gaming
         };
         if changed_gaming {
-            self.bus.publish("proactive", self.state());
+            self.gaming_changed();
         }
         {
             let s = self.state.lock().unwrap();
@@ -283,7 +320,10 @@ impl Proactive {
                 return None;
             }
         }
-        let mut offer = self.think(&window).await?;
+        let mut offer = match self.think(&window).await {
+            Some(offer) => offer,
+            None => self.usual()?,
+        };
         let mut s = self.state.lock().unwrap();
         if s.snoozed.get(&offer.kind).is_some_and(|until| now < *until) {
             return None;
@@ -333,6 +373,12 @@ impl Proactive {
         let line: String = named.trim().chars().take(80).collect();
         Some(Offer::new("error", format!("أرى خطأ على الشاشة ({line}). هل أشرحه؟"),
             "اقرأ نص الشاشة واشرح الخطأ الظاهر فيها واقترح إصلاحًا."))
+    }
+
+    /// Something you usually do at about this time and have not done yet today.
+    fn usual(&self) -> Option<Offer> {
+        let usual = self.habits.as_ref()?.due(Local::now().naive_local())?;
+        Some(Offer::new("usual", usual.text(), usual.action()))
     }
 
     /// While distracted: a reminder due within 20 minutes, once per reminder.
@@ -432,6 +478,46 @@ mod tests {
         assert!(proactive.check(now).await.is_none());
         assert!(proactive.state()["focus_seconds_left"].as_u64().is_some_and(|left| left > 500));
         assert!(proactive.check(now + Duration::from_secs(601)).await.is_some()); // it ended
+    }
+
+    #[tokio::test]
+    async fn a_game_is_told_when_it_starts_and_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let reminders = Arc::new(Reminders::new(JsonFile::new(dir.path().join("r.json")), None));
+        let game = Arc::new(AtomicBool::new(true));
+        let playing = Arc::new(AtomicBool::new(false));
+        let (shown, told) = (game.clone(), playing.clone());
+        let proactive = Proactive::new(dir.path().join("proactive.json"), EventBus::new(), reminders, Arc::default())
+            .with_window(Arc::new(move || {
+                let game = shown.load(Ordering::Relaxed);
+                Box::pin(async move { Window { wm_class: if game { "steam_app_1".into() } else { "okular".into() }, fullscreen: true, ..Window::default() } })
+            }))
+            .on_gaming(move |on| told.store(on, Ordering::Relaxed));
+        proactive.configure(Some(true), None, None).unwrap();
+        proactive.check(Instant::now()).await;
+        assert!(playing.load(Ordering::Relaxed));
+        game.store(false, Ordering::Relaxed);
+        proactive.check(Instant::now()).await;
+        assert!(!playing.load(Ordering::Relaxed));
+        // Gaming mode turned on by hand counts too.
+        proactive.configure(None, None, Some(true)).unwrap();
+        assert!(playing.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn your_usual_when_nothing_else_fits() {
+        let (dir, proactive, _) = setup("Terminal");
+        let file = JsonFile::new(dir.path().join("habits.json"));
+        let now = Local::now().naive_local();
+        let done: Vec<super::super::habits::Done> = (1..=3)
+            .map(|days| super::super::habits::Done { tool: "open_app".into(), target: "spotify".into(), at: now - chrono::Duration::days(days) })
+            .collect();
+        file.write(&done).unwrap();
+        let proactive = proactive.with_habits(Arc::new(super::super::habits::Habits::new(file, Arc::default())));
+        proactive.configure(Some(true), None, None).unwrap();
+        let offer = proactive.check(Instant::now()).await.unwrap();
+        assert_eq!(offer.kind, "usual");
+        assert_eq!(offer.action, "افتح تطبيق spotify.");
     }
 
     #[tokio::test]

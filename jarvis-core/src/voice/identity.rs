@@ -6,6 +6,7 @@
 //! exported to `data/*.json` and built into the program.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::LazyLock;
 
 use serde::Deserialize;
@@ -397,9 +398,27 @@ fn or(a: String, b: &str) -> String {
 pub const VOICE_FX_MODES: &[&str] = &["off", "jarvis"];
 
 /// The engines Jarvis (Rust) can speak with; others in a saved profile fall back to edge.
-pub const RUST_ENGINES: &[&str] = &["gemini_live", "gemini", "elevenlabs", "edge", "piper"];
+pub const RUST_ENGINES: &[&str] = &["gemini_live", "gemini", "elevenlabs", "fish", "edge", "piper"];
+
+/// A game is being played (seen on screen, or gaming mode turned on): the assistant takes
+/// its gaming persona meanwhile.
+static GAMING: AtomicBool = AtomicBool::new(false);
+
+pub fn set_gaming(on: bool) {
+    GAMING.store(on, Ordering::Relaxed);
+}
+
+/// The persona taken while a game is played: `[voice] gaming_persona`, "gamer" when not set,
+/// none when set empty.
+fn gaming_persona(settings: &Settings) -> &str {
+    settings.raw.get("voice").and_then(|v| v.get("gaming_persona")).and_then(|v| v.as_str()).unwrap_or("gamer")
+}
 
 pub fn resolve(settings: &Settings, profile: &Value) -> Identity {
+    resolve_with(settings, profile, GAMING.load(Ordering::Relaxed))
+}
+
+fn resolve_with(settings: &Settings, profile: &Value, gaming: bool) -> Identity {
     let primary = or(pick(profile, "user", "display_name"), &pick(profile, "user", "name"));
     let name_ar = pick(profile, "user", "name_ar");
     let name_en = pick(profile, "user", "name_en");
@@ -418,7 +437,10 @@ pub fn resolve(settings: &Settings, profile: &Value) -> Identity {
             locked("tts_engine").to_string(),
         )
     } else {
-        let persona = or(pick(profile, "assistant", "persona"), voice_cfg(settings, "persona"));
+        let persona = match gaming_persona(settings) {
+            playing if gaming && !playing.is_empty() => playing.to_string(),
+            _ => or(pick(profile, "assistant", "persona"), voice_cfg(settings, "persona")),
+        };
         (
             speech(&or(pick(profile, "assistant", "dialect_ar"), voice_cfg(settings, "dialect_ar")),
                    &or(pick(profile, "assistant", "voice_ar"), voice_cfg(settings, "voice_ar")), &persona, "ar"),
@@ -525,7 +547,8 @@ pub fn spoken_reply_prompt(identity: &Identity) -> String {
         "- No Markdown, lists, code, emoji or URLs.".to_string(),
     ];
     let persona = identity.ar.persona;
-    if identity.tts_engine == "elevenlabs" && !persona.audio_tags.is_empty() {
+    // ElevenLabs and Fish Audio act out [delivery tags]; the others would read them aloud.
+    if matches!(identity.tts_engine.as_str(), "elevenlabs" | "fish") && !persona.audio_tags.is_empty() {
         let count = if persona.max_tags <= 1 { "one delivery tag".to_string() } else { format!("{} delivery tags", persona.max_tags) };
         lines.push(format!(
             "- You may add at most {count} in square brackets before the words it colours, chosen from: {}. Never invent other tags.",
@@ -616,6 +639,21 @@ mod tests {
         assert_eq!(tags.first().map(String::as_str), Some("[chuckles]"));
         assert!(tags.contains(&"[sarcastic]".to_string()) && tags.contains(&"[mischievously]".to_string()));
         assert!(delivery_tags(&with("calm")).is_empty());
+    }
+
+    #[test]
+    fn a_game_brings_the_gaming_buddy() {
+        let profile = json!({"assistant": {"voice_mode": "custom", "dialect_ar": "lebanese", "voice_ar": "lebanese.m1", "persona": "calm"}});
+        let settings = Settings::default();
+        assert_eq!(resolve_with(&settings, &profile, false).ar.persona.id, "calm");
+        let playing = resolve_with(&settings, &profile, true);
+        assert_eq!(playing.ar.persona.id, "gamer");
+        assert!(delivery_tags(&playing).contains(&"[sarcastic]".to_string()));
+        // Turned off, or the locked J.A.R.V.I.S. voice: the usual persona stays.
+        let off = Settings { raw: toml::from_str("[voice]\ngaming_persona = \"\"").unwrap(), ..Default::default() };
+        assert_eq!(resolve_with(&off, &profile, true).ar.persona.id, "calm");
+        let locked = resolve_with(&settings, &json!({"assistant": {"voice_mode": "jarvis"}}), true);
+        assert_eq!(locked.ar.persona.id, "jarvis");
     }
 
     #[test]

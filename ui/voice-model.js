@@ -347,6 +347,10 @@
       const parts = [g, "11Labs"].filter(Boolean);
       return `${v.id} — ${tag} (${parts.join(" · ")})`;
     }
+    if (engine === "fish") {
+      const parts = [g, "Fish Audio"].filter(Boolean);
+      return `${v.id} (${parts.join(" · ")})`;
+    }
     if (engine === "piper") {
       const pModel = v.piper_model || (isAr() ? "موديل غير مضبوط" : "model not set");
       const parts = [g, "Piper"].filter(Boolean);
@@ -361,7 +365,7 @@
       list = voices.filter((v) => v.source === "gemini");
     } else if (engine === "edge") {
       list = voices.filter((v) => v.source === "edge");
-    } else if (engine === "elevenlabs" || engine === "piper") {
+    } else if (engine === "elevenlabs" || engine === "fish" || engine === "piper") {
       list = voices.filter((v) => !v.source);
     } else {
       list = voices;
@@ -547,6 +551,7 @@
         );
         const geminiOk = Boolean(data.gemini_tts && data.gemini_tts.configured);
         const elevenOk = Boolean(data.elevenlabs_configured);
+        const fishOk = Boolean(data.fish_configured);
         engSel.innerHTML = data.tts_engines
           .map((e) => {
             let label = e;
@@ -574,6 +579,14 @@
                 : elevenOk
                   ? "ElevenLabs (Human ✓)"
                   : "ElevenLabs (not configured)";
+            } else if (e === "fish") {
+              label = isAr()
+                ? fishOk
+                  ? "Fish Audio s2-pro (بشري ✓)"
+                  : "Fish Audio (غير مضبوط)"
+                : fishOk
+                  ? "Fish Audio s2-pro (Human ✓)"
+                  : "Fish Audio (not configured)";
             } else if (e === "edge") {
               label = isAr() ? "Microsoft Edge (مجاني)" : "Microsoft Edge (Free)";
             } else if (e === "piper") {
