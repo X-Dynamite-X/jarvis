@@ -19,6 +19,17 @@ const MAX_WEB_CHARS: usize = 16_000;
 const USER_AGENT: &str = "Jarvis/0.1 (+https://local)";
 /// Dashboards never fetched by the model: Jarvis 8765, Hermes 8642/9119, and this app.
 pub static FORBIDDEN_PORTS: RwLock<Vec<u16>> = RwLock::new(Vec::new());
+/// Search engines filter adult results unless `[tools] safe_search = false`.
+pub static SAFE_SEARCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn safe_search() -> bool {
+    SAFE_SEARCH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// DuckDuckGo's safe-search switch: moderate, or off.
+pub fn ddg_safe_search() -> &'static str {
+    if safe_search() { "-1" } else { "-2" }
+}
 
 static SCRIPT_STYLE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)<(script|style|noscript)[^>]*>.*?</(script|style|noscript)>").unwrap());
@@ -83,7 +94,7 @@ async fn addresses(host: &str, port: u16) -> Vec<SocketAddr> {
     tokio::net::lookup_host((host.as_str(), port)).await.map(|i| i.collect()).unwrap_or_default()
 }
 
-fn refusal(port: u16, found: &[SocketAddr]) -> Option<&'static str> {
+pub fn refusal(port: u16, found: &[SocketAddr]) -> Option<&'static str> {
     if found.iter().any(|a| is_metadata(&a.ip())) {
         return Some("عنوان خدمات داخلية للنظام أو السحابة");
     }
@@ -306,7 +317,7 @@ pub async fn web_search(args: Value) -> Result<String, String> {
     }
     let client = http();
     if let Ok(data) = get_json(client.get("https://api.duckduckgo.com/")
-        .query(&[("q", query.as_str()), ("format", "json"), ("no_html", "1"), ("skip_disambig", "1")])).await
+        .query(&[("q", query.as_str()), ("format", "json"), ("no_html", "1"), ("skip_disambig", "1"), ("kp", ddg_safe_search())])).await
     {
         let mut lines = vec![];
         if let Some(text) = data["AbstractText"].as_str().filter(|t| !t.is_empty()) {
@@ -324,7 +335,7 @@ pub async fn web_search(args: Value) -> Result<String, String> {
     // The instant-answer API is empty for most queries: real results from the HTML page.
     let body = client
         .post("https://html.duckduckgo.com/html/")
-        .form(&[("q", query.as_str())])
+        .form(&[("q", query.as_str()), ("kp", ddg_safe_search())])
         .send()
         .await
         .map_err(|e| format!("error searching {query:?}: {e}"))?

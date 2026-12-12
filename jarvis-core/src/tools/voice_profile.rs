@@ -290,9 +290,11 @@ pub fn register(registry: &mut Registry, settings: &Settings, data: &Path) {
     registry.add(
         tool(&profile, "set_persona",
             "Change Jarvis's personality: dalou3a (playful & charming), shaqiyya (spoiled, roasting, dares, casual \
-             swearing), jaree2a (all-in-one: spoiled dalaa, sassy teasing, sultry bold flirtation, English-only \
-             casual swearing), natural (relaxed & friendly), jarvis (composed British-style butler), calm \
-             (professional), cheerful (energetic), or default (follow the voice).",
+             swearing), jaree2a (bold, filthy-mouthed, obedient masochist, English-only swearing), sadiya \
+             (cruel sadistic dominatrix, filthy English-only swearing), ghunj (soft, breathy, coquettish & \
+             alluring voice), natural (relaxed & friendly), relaxed (sleepy, slow & laid-back), gamer (gaming \
+             buddy: hype, roasts & trash talk), jarvis (composed British-style butler), calm (professional), \
+             cheerful (energetic), or default (follow the voice).",
             schema(json!({"persona": {"type": "string", "enum": persona_ids}}), &["persona"]),
             Risk::Safe, Profile::set_persona)
         .with_summary(|a| format!("تغيير الشخصية إلى {}", arg_str(a, "persona"))),

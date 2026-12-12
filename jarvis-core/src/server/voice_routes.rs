@@ -92,6 +92,7 @@ pub fn profile_payload(s: &AppState) -> Value {
             "persona": if id.voice_mode == "jarvis" { "jarvis".to_string() } else { stored["assistant"]["persona"].as_str().unwrap_or("").to_string() },
             "persona_effective": id.ar.persona.id, "reply_language": id.reply_language,
             "speech_language": id.speech_language, "tts_engine": id.tts_engine, "voice_fx": id.voice_fx,
+            "fish_tier": id.fish_tier,
         },
         "voice_modes": ["jarvis", "custom"],
         "tts_engines": RUST_ENGINES,
@@ -100,6 +101,7 @@ pub fn profile_payload(s: &AppState) -> Value {
         "gemini_tts": {"configured": has_gemini_key, "model": gemini_model},
         "elevenlabs_configured": has_eleven_key,
         "fish_configured": has_fish_key,
+        "fish_tiers": identity::FISH_TIERS,
         "kokoro": {"installed": false, "model": ""},
         "audar": {"installed": false, "gguf": "", "server_url": "", "ready_voices": [], "ready_count": 0},
         "dialects": dialects().values().map(|d| json!({
@@ -144,6 +146,7 @@ struct ProfileRequest {
     persona: Option<String>,
     tts_engine: Option<String>,
     voice_fx: Option<String>,
+    fish_tier: Option<String>,
     voice_mode: Option<String>,
     reply_language: Option<String>,
     speech_language: Option<String>,
@@ -233,6 +236,13 @@ async fn set_profile(State(s): Shared, Json(req): Json<ProfileRequest>) -> Respo
             }
             changes.push(("assistant.voice_fx".into(), json!(fx)));
         }
+    }
+    // Which Fish model is paid for, whatever the voice mode.
+    if let Some(tier) = req.fish_tier.as_deref().map(str::trim) {
+        if !tier.is_empty() && !identity::FISH_TIERS.contains(&tier) {
+            return error(StatusCode::BAD_REQUEST, "fish_tier: free, paid");
+        }
+        changes.push(("assistant.fish_tier".into(), json!(tier)));
     }
     let refs: Vec<(&str, Value)> = changes.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
     if let Err(e) = s.runtime.profile.update(&refs) {
@@ -374,6 +384,7 @@ fn dialect_test_phrase(dialect_id: &str, persona_id: &str, assistant_name: &str,
         ("egyptian", "jaree2a") => format!("أهلاً يا قمر، أنا {assistant_name}... ده صوتي بالمصري، جريئة وناعمة على الآخر عشانك."),
         ("saudi", "jaree2a") => format!("يا هلا يا قلبي، أنا {assistant_name}... كذا صوتي بالنجدي، دافية وجريئة لما أسولف معك الحين."),
         (_, "jaree2a") => format!("أهلاً بك، أنا {assistant_name}... هذا صوتي الدافئ والجريء باللهجة {dialect_native}."),
+        (_, "sadiya") => format!("أنا {assistant_name}... ونزّل راسك لما تحكي معي. هيك صوتي باللهجة {dialect_native}، وانت رح تسمع الكلام."),
 
         ("syrian", "shaqiyya") => format!("أهلين! أنا {assistant_name}، وهيك صوتي بالشامي لمّا كون شقية ومشاكسة، لا تعمل حالك بريء هلأ!"),
         ("lebanese", "shaqiyya") => format!("ولووو، أنا {assistant_name}! هيك صوتي باللبناني، شقية ولساني طويل شوي، شو ناوي تعمل هلّق؟"),
@@ -411,6 +422,7 @@ fn dialect_test_phrase(dialect_id: &str, persona_id: &str, assistant_name: &str,
 fn english_test_phrase(persona_id: &str, assistant_name: &str, dialect_label: &str) -> String {
     match persona_id {
         "jaree2a" => format!("Hey there, I'm {assistant_name}... come closer, this is my bold, warm, and alluring {dialect_label} voice. What are we getting into?"),
+        "sadiya" => format!("I'm {assistant_name}... and you'll keep your head down when you talk to me. This is my {dialect_label} voice. Now obey."),
         "shaqiyya" => format!("Oh look who's testing my voice! I'm {assistant_name}, and yes, I sound this playful in {dialect_label}."),
         "dalou3a" => format!("Hey sweetie, I'm {assistant_name}. Here's my warm, charming {dialect_label} voice — what can I do for you?"),
         "cheerful" => format!("Hi there! I'm {assistant_name}, super excited to help you out with my {dialect_label} voice!"),
