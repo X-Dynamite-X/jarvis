@@ -22,6 +22,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/proactive", get(proactive_state).post(proactive_configure))
         .route("/api/proactive/offers/{id}", post(proactive_answer))
         .route("/api/focus", post(focus))
+        .route("/api/gestures", get(gestures_state).post(gestures_set))
         .route("/ask", get(ask_page))
         .route("/api/ask", post(quick_ask))
 }
@@ -95,6 +96,30 @@ fn focus_minutes() -> u64 {
 async fn focus(State(s): Shared, Json(request): Json<FocusRequest>) -> Json<serde_json::Value> {
     let said = s.runtime.life.proactive.focus(request.on, request.minutes.clamp(1, 480)).await;
     Json(json!({"ok": true, "text": said, "state": s.runtime.life.proactive.state()}))
+}
+
+#[derive(Deserialize, Default)]
+struct GesturesRequest {
+    /// Absent: flip it.
+    on: Option<bool>,
+}
+
+async fn gestures_state(State(s): Shared) -> Json<Value> {
+    Json(s.runtime.gestures.status())
+}
+
+/// Gesture mode from the island's button or `jarvis gestures`: the same as the
+/// `gesture_control` tool.
+async fn gestures_set(State(s): Shared, request: Option<Json<GesturesRequest>>) -> Response {
+    let on = request.map(|Json(r)| r.on).unwrap_or_default();
+    match s.runtime.gestures.set(on) {
+        Ok(text) => {
+            let mut state = s.runtime.gestures.status();
+            state["text"] = json!(text);
+            Json(state).into_response()
+        }
+        Err(e) => error(StatusCode::CONFLICT, e),
+    }
 }
 
 #[derive(Deserialize)]

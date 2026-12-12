@@ -10,6 +10,7 @@ pub mod config;
 pub mod connectors;
 pub mod evals;
 pub mod events;
+pub mod gestures;
 pub mod google;
 pub mod mcp;
 pub mod memory;

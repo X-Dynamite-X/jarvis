@@ -198,6 +198,51 @@ the turn. A short tap does nothing.
 - **In the conversation:** your words and the pictures are kept with it. Where each
   picture sits on the screen is told to the model only.
 
+## Hand gestures
+
+With gesture mode on, the webcam watches your hands and arms and you control the desktop
+in the air. A ring on the screen shows where your hand is and what it is doing.
+
+| Gesture | Does |
+|---|---|
+| Pinch (thumb + index) and move | drags the focused window, onto the other monitor too |
+| …let go at the view's left/right edge | snaps it to that half of its monitor (top edge: maximizes) |
+| A short pinch | clicks (two quick pinches: double click) |
+| Thumb on the middle fingertip | right click |
+| Point with the index finger | the mouse follows the fingertip |
+| Two fingers (✌) moving up / down | scroll |
+| Thumb, index and middle fingertips together, moved up / down | the window grows / shrinks |
+| Both fists held a second | pause (again: resume) |
+| Point at a window and say "maximize this" / «كبّر هذه» | Jarvis does it to the window under the finger |
+| Pinch a window and let go while flicking the hand | throws it: minimize, or `close` to discard it * |
+| Open palm turned clockwise / back, like a dial | volume up / down, a step each 15° * |
+| Open palm moved up / down quickly | maximize / minimize * |
+| Open palm moved left / right quickly | the window to the monitor on that side * |
+| ✌ held still | fullscreen on/off * |
+| Open palm held still 1.5 s | show the desktop * |
+| A fist, then open the hand | the app menu * |
+| Three fingers swiped left / right | previous / next window * |
+| Thumb up / down | volume up / down (repeats while held) * |
+| Right / left arm raised above the head | next / previous workspace * |
+| Both arms raised | the list of open windows * |
+| Arms crossed in front of the chest | gesture mode off * |
+
+\* The action is set in `[gestures]` in jarvis.toml.
+
+Turn it on by voice ("شغّل الإيماءات"), with the island's hand button, or with
+`jarvis gestures` (`on`, `off`, `status`; nothing flips it). `jarvis gestures
+--install-hotkey` binds Super+G. It turns itself off after two minutes with no hand in view.
+
+- **How:** ffmpeg reads the camera; MediaPipe's palm detector and hand landmark model,
+  and its person detector and pose model for the arms (OpenCV Zoo's ONNX exports, Apache
+  2.0, in `models/hands/` and `models/body/`) run in Jarvis through ONNX Runtime. The
+  pointer is smoothed with a One Euro filter. Windows are moved with EWMH messages, clicks
+  and the wheel sent with XTest. The ring is drawn by `jarvis-desktop --overlay`.
+- **Privacy:** frames stay in memory, are never saved and never leave the machine.
+- **Settings:** `[gestures]` picks the camera, the speed, whether to watch the arms, and
+  the action of each gesture marked * (see the list in `config/jarvis.toml`).
+- **Limits:** X11 only.
+
 ## Pictures and files
 
 In the chat, the paperclip adds pictures and files (up to 25 MB each); pasting or

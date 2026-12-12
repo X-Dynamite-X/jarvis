@@ -1,5 +1,6 @@
 //! `jarvis-desktop --overlay`: the drawing layer of point and ask (and of the card that
-//! explains the word under the mouse, and the captions of what Jarvis says). One transparent,
+//! explains the word under the mouse, the captions of what Jarvis says, and the ring where
+//! the hand is in gesture mode). One transparent,
 //! click-through window over each monitor shows `/static/overlay.html` of the running
 //! Jarvis. The windows are hidden until the talk key is held, so nothing sits over the
 //! desktop otherwise. Started (and restarted) by Jarvis itself; it ends with that Jarvis.
@@ -19,15 +20,20 @@ const SHOW_AFTER: Duration = Duration::from_millis(150);
 const HIDE_AFTER: Duration = Duration::from_millis(700);
 /// A refused turn (incognito, too many shots) flashes the pill this long.
 const FLASH_FOR: Duration = Duration::from_millis(900);
+/// The hand's ring stays this long after the last news of the hand.
+const HAND_FOR: Duration = Duration::from_millis(1_500);
 
 /// The overlay windows and the monitor each one covers.
 struct Layer {
     app: AppHandle,
     places: Vec<(String, PhysicalPosition<i32>, PhysicalSize<u32>)>,
+    /// Whether the windows are on screen: the hand's news comes ten times a second.
+    shown: std::sync::atomic::AtomicBool,
 }
 
 impl Layer {
     fn set_visible(&self, visible: bool) {
+        self.shown.store(visible, Ordering::SeqCst);
         for (label, at, size) in &self.places {
             let Some(window) = self.app.get_webview_window(label) else { continue };
             if visible {
@@ -93,7 +99,7 @@ pub fn run() -> anyhow::Result<()> {
                 window.gtk_window()?.set_type_hint(gtk::gdk::WindowTypeHint::Dock);
                 places.push((label, at, size));
             }
-            let layer = Arc::new(Layer { app: app.handle().clone(), places });
+            let layer = Arc::new(Layer { app: app.handle().clone(), places, shown: false.into() });
             let turn = Arc::new(AtomicU64::new(0));
             let handle = core.clone();
             core.spawn(async move {
@@ -114,6 +120,13 @@ pub fn run() -> anyhow::Result<()> {
                         layer.later(&handle, &turn, Duration::from_secs(seconds) + HIDE_AFTER, false);
                     }
                     Shown::NoCard => layer.later(&handle, &turn, HIDE_AFTER, false),
+                    Shown::Hand(true) => {
+                        if !layer.shown.load(Ordering::SeqCst) {
+                            layer.set_visible(true);
+                        }
+                        layer.later(&handle, &turn, HAND_FOR, false);
+                    }
+                    Shown::Hand(false) => layer.later(&handle, &turn, HIDE_AFTER, false),
                 })
                 .await;
                 if let Err(e) = followed {

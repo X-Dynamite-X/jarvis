@@ -191,6 +191,51 @@ enabled = true
 key = "Control_R"             # Control_R | Control_L | Alt_R | Super_L | Super_R | Menu | F1–F12
 max_shots = 8                 # circled areas per question
 
+[gestures]
+# Hand and arm gestures from the webcam, while gesture mode is on (say "turn on gestures",
+# the island's hand button, or `jarvis gestures`; `jarvis gestures --install-hotkey` binds
+# Super+G). Frames stay in memory, never saved or sent. X11 only. Always on:
+#   pinch (thumb + index) and move → drag the focused window; let go at the view's edge
+#     to snap it to that half (top edge: maximize)
+#   a short pinch → click          thumb on the middle fingertip → right click
+#   point with the index finger → the mouse follows      ✌ moving up/down → scroll
+#   thumb, index and middle tips together, moved up/down → the window grows/shrinks
+#   both fists held 1 s → pause/resume
+#   point at a window and say "maximize this" / "كبّر هذه": Jarvis acts on the window
+#     under the finger (the pointed_window tool)
+enabled = true
+camera = "/dev/video0"
+width = 640
+height = 360
+fps = 20
+idle_minutes = 2              # off after this long with no hand in view (0: never)
+speed = 1.2                   # desktop widths a window moves for a hand across the view
+two_hands = true
+arms = true                   # watch the arms too (the body model)
+body_every = 3                # run the body model every this many frames
+# The gestures below can do any of: none | maximize | minimize | restore | fullscreen |
+# monitor_left | monitor_right | next_window | prev_window | next_desktop | prev_desktop |
+# show_desktop | windows | launcher | volume_up | volume_down | close | stop |
+# open:<program> | keys:<xdotool keys>
+swipe_up = "maximize"         # open palm moved up quickly
+swipe_down = "minimize"       # ... down
+swipe_left = "monitor_left"   # ... left: the window to the monitor on the left
+swipe_right = "monitor_right" # ... right
+fist_open = "launcher"        # a fist, then open the hand
+victory_hold = "fullscreen"   # ✌ held still
+palm_hold = "show_desktop"    # open palm held still 1.5 s
+three_left = "prev_window"    # three fingers swiped left
+three_right = "next_window"   # ... right
+thumb_up = "volume_up"        # thumb up (repeats while held)
+thumb_down = "volume_down"    # thumb down
+arm_right = "next_desktop"    # right arm raised above the head
+arm_left = "prev_desktop"     # left arm raised
+arms_up = "windows"           # both arms raised: the list of open windows
+arms_crossed = "stop"         # arms crossed in front of the chest: gesture mode off
+throw = "minimize"            # a pinched (held) window let go while the hand flies: "close" discards it
+dial_right = "volume_up"      # open palm turned clockwise like a dial: a step each 15°
+dial_left = "volume_down"     # ... anticlockwise
+
 [permissions]
 mode = "balanced"            # strict | balanced | full
 confirm_timeout = 90.0       # seconds to wait for a confirmation before denying

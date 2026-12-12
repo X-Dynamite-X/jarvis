@@ -139,6 +139,8 @@ pub struct Runtime {
     /// The machine's security posture, for the dashboard.
     pub security: tools::security::PostureCache,
     pub profile: ProfileStore,
+    /// Hand gestures from the webcam, while gesture mode is on.
+    pub gestures: Arc<crate::gestures::Gestures>,
     /// ElevenLabs credits, kept a minute.
     pub voice_credits: crate::voice::credits::CreditsCache,
     pub life: Life,
@@ -158,6 +160,7 @@ impl Runtime {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700));
         let bus = EventBus::new();
+        let gestures = crate::gestures::Gestures::new(&settings, bus.clone());
         let profile = ProfileStore::new(&data);
         let saved = profile.load();
 
@@ -262,6 +265,7 @@ impl Runtime {
             };
             tools::screen::register(&mut registry, catalog.clone(), current_model_fn, data.clone());
             tools::ui::register(&mut registry, catalog.clone(), ui_model);
+            crate::gestures::register(&gestures, &mut registry);
             tools::web::register(&mut registry, settings.server.port);
             tools::security::register(&mut registry, &settings.server.host);
             crate::connectors::agents::register(&crate::connectors::agents::Connectors::new(&settings, Some(bus.clone())), &mut registry);
@@ -349,6 +353,7 @@ impl Runtime {
             twring_lock: Arc::new(Mutex::new(())),
             security,
             profile,
+            gestures,
             voice_credits: Default::default(),
             life,
             quick,
@@ -360,6 +365,7 @@ impl Runtime {
 
     /// Before the program ends: work cut short now can be continued after the restart.
     pub async fn close(&self) {
+        self.gestures.stop();
         self.scheduler.close();
         self.research.close();
         self.monitor.close();
