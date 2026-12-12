@@ -64,6 +64,11 @@ const THROW_SPAN: f32 = 0.15;
 const DIAL_START: f32 = 25.0;
 const DIAL_STEP: f32 = 15.0;
 const DIAL_DRIFT: f32 = 0.15;
+/// Both hands pinching hold the window like a picture on a tablet: pulling them apart grows
+/// it, bringing them together shrinks it, and moving them both moves it. Both must pinch
+/// this long first, at least `STRETCH_GAP` apart (closer, it is one hand seen twice).
+const STRETCH_HOLD: f32 = 0.15;
+const STRETCH_GAP: f32 = 0.1;
 /// Both fists held this long pause or resume.
 const PAUSE_HOLD: f32 = 1.0;
 /// Arms held this long act; crossed arms a little longer.
@@ -150,6 +155,9 @@ pub enum Command {
     ResizeStart,
     /// The window's size as a multiple of its size at the start.
     Resize { scale: f32 },
+    /// Held in both hands: its size as a multiple of its size at the start, and how far its
+    /// middle moved since then (in frames, 0..1). Begun with `ResizeStart`.
+    Stretch { scale: f32, dx: f32, dy: f32 },
     ResizeEnd,
     Pause,
     Resume,
@@ -171,6 +179,13 @@ struct Dial {
     from: f32,
     at: (f32, f32),
     dialled: Option<f32>,
+}
+
+/// The window in both hands: the gap between them and their middle when it began.
+#[derive(Debug, Clone, Copy)]
+struct Stretch {
+    gap: f32,
+    mid: (f32, f32),
 }
 
 /// A pose held in place: since when, and where it began.
@@ -211,10 +226,23 @@ pub struct Recognizer {
     fists: Option<Hold>,
     paused: bool,
     arms: Option<(Arms, f32, bool)>,
+    /// Since when both hands have pinched, before the stretch begins.
+    both_since: Option<f32>,
+    stretch: Option<Stretch>,
+    /// When both hands were last seen pinching during the stretch.
+    stretch_seen: f32,
+    /// The left and right hand (as the camera sees them), each smoothed on its own.
+    stretch_smooth: [Smooth2; 2],
+    /// A pinch left over from the stretch: nothing until that hand lets go.
+    pinch_spent: bool,
 }
 
 fn apart(a: (f32, f32), b: (f32, f32)) -> f32 {
     (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+fn middle_of(a: (f32, f32), b: (f32, f32)) -> (f32, f32) {
+    ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)
 }
 
 /// Keep the points of `trail` no older than `SWIPE_TIME`, with `(now, x, y)` added.
@@ -253,7 +281,12 @@ fn travel(trail: &VecDeque<(f32, f32, f32)>) -> (f32, f32) {
 impl Recognizer {
     /// Whether the main hand was pinching, for the pose's hysteresis.
     pub fn pinching(&self) -> bool {
-        self.pinch.is_some()
+        self.pinch.is_some() || self.stretch.is_some()
+    }
+
+    /// Whether the window is held in both hands (the other hand's hysteresis too).
+    pub fn stretching(&self) -> bool {
+        self.stretch.is_some()
     }
 
     pub fn paused(&self) -> bool {
@@ -262,7 +295,7 @@ impl Recognizer {
 
     /// Something is being dragged or resized: arm gestures wait.
     fn busy(&self) -> bool {
-        self.pinch.is_some_and(|p| p.dragging) || self.resizing
+        self.pinch.is_some_and(|p| p.dragging) || self.resizing || self.stretch.is_some()
     }
 
     /// The commands for one frame at time `now` (seconds), with the hands seen (best
@@ -276,6 +309,10 @@ impl Recognizer {
         }
         if let Some(arms) = arms {
             self.arms(now, arms, &mut out);
+        }
+        // The window in both hands: nothing else until it is let go.
+        if self.stretch(now, hands, &mut out) {
+            return out;
         }
         let hand = if both(Pose::Fist) { None } else { hands.first().copied() };
         let with = |pose: Pose| hand.filter(|h| h.pose == pose);
@@ -306,7 +343,7 @@ impl Recognizer {
             // Nothing half-done is left behind.
             if self.paused {
                 self.pinch = None;
-                if std::mem::take(&mut self.resizing) {
+                if std::mem::take(&mut self.resizing) | self.stretch.take().is_some() {
                     out.push(Command::ResizeEnd);
                 }
             }
@@ -355,7 +392,63 @@ impl Recognizer {
         }
     }
 
+    /// Both hands pinching: the window grows, shrinks and moves with them. True while the
+    /// window is held so (the other gestures wait).
+    fn stretch(&mut self, now: f32, hands: &[Seen], out: &mut Vec<Command>) -> bool {
+        let pair = match hands {
+            [a, b, ..] if a.pose == Pose::Pinch && b.pose == Pose::Pinch => {
+                let (left, right) = if a.palm.0 <= b.palm.0 { (a.palm, b.palm) } else { (b.palm, a.palm) };
+                (apart(left, right) > STRETCH_GAP).then_some((left, right))
+            }
+            _ => None,
+        };
+        let Some((left, right)) = pair else {
+            self.both_since = None;
+            if self.stretch.is_none() {
+                return false;
+            }
+            // A hand lost, or its pinch missed, for a moment: still held.
+            if now - self.stretch_seen < LOST {
+                return true;
+            }
+            self.stretch = None;
+            out.push(Command::ResizeEnd);
+            // The hands opening and leaving are no swipe.
+            self.swiped = Some(now);
+            return false;
+        };
+        let begun = self.stretch.is_some();
+        if !begun && now - *self.both_since.get_or_insert(now) < STRETCH_HOLD {
+            return false;
+        }
+        if !begun {
+            // A window one hand was dragging goes on in both, as a second finger on a tablet.
+            if self.pinch.take().is_some_and(|p| p.dragging) {
+                out.push(Command::DragEnd { edge: None });
+            }
+            self.stretch_smooth.iter_mut().for_each(Smooth2::reset);
+            (self.dial, self.palm) = (None, None);
+            self.trail.clear();
+            self.pinch_spent = true;
+            out.push(Command::ResizeStart);
+        }
+        self.stretch_seen = now;
+        let left = self.stretch_smooth[0].filter(now, left);
+        let right = self.stretch_smooth[1].filter(now, right);
+        let (gap, mid) = (apart(left, right), middle_of(left, right));
+        let from = *self.stretch.get_or_insert(Stretch { gap, mid });
+        out.push(Command::Stretch { scale: gap / from.gap, dx: mid.0 - from.mid.0, dy: mid.1 - from.mid.1 });
+        true
+    }
+
     fn pinch(&mut self, now: f32, hand: Option<Seen>, out: &mut Vec<Command>) {
+        // The pinch that held the window in both hands is spent: it neither clicks nor drags.
+        if self.pinch_spent {
+            if hand.is_some_and(|h| h.pose == Pose::Pinch) {
+                return;
+            }
+            self.pinch_spent = false;
+        }
         if let Some(hand) = hand.filter(|h| h.pose == Pose::Pinch) {
             self.pinch_seen = now;
             push_trail(&mut self.pinch_trail, now, hand.palm);
@@ -855,6 +948,98 @@ mod tests {
         let down: Vec<Vec<Seen>> = (0..6).map(|i| vec![at(Pose::Gather, 0.5, 0.4 + 0.025 * i as f32)]).collect();
         let Some(Command::Resize { scale }) = run(&mut r, 2.0, &down).last().copied() else { panic!() };
         assert!(scale < 1.0);
+    }
+
+    /// Both hands pinching, their palms at `left` and `right`.
+    fn pinching(left: (f32, f32), right: (f32, f32)) -> Vec<Seen> {
+        vec![at(Pose::Pinch, left.0, left.1), at(Pose::Pinch, right.0, right.1)]
+    }
+
+    /// The last stretch sent.
+    fn last_stretch(out: &[Command]) -> (f32, f32, f32) {
+        out.iter()
+            .rev()
+            .find_map(|c| if let Command::Stretch { scale, dx, dy } = *c { Some((scale, dx, dy)) } else { None })
+            .expect("a stretch")
+    }
+
+    #[test]
+    fn both_hands_pinching_stretch_the_window() {
+        let mut r = Recognizer::default();
+        // Pinch with both hands 0.2 apart, then pull them to 0.4 apart, then hold.
+        let mut frames = vec![pinching((0.4, 0.5), (0.6, 0.5)); 5];
+        frames.extend((1..=10).map(|i| pinching((0.4 - 0.01 * i as f32, 0.5), (0.6 + 0.01 * i as f32, 0.5))));
+        frames.extend(vec![pinching((0.3, 0.5), (0.7, 0.5)); 20]);
+        let out = run(&mut r, 0.0, &frames);
+        assert_eq!(out.iter().filter(|c| **c == Command::ResizeStart).count(), 1);
+        assert!(!out.iter().any(|c| matches!(c, Command::DragStart | Command::Click)));
+        let (scale, dx, dy) = last_stretch(&out);
+        assert!((scale - 2.0).abs() < 0.05, "twice as far apart, twice the size: {scale}");
+        assert!(dx.abs() < 0.01 && dy.abs() < 0.01, "the middle stayed: {dx}, {dy}");
+        // One hand lets go: the window is let go too, with no click and no swipe.
+        let open = vec![at(Pose::Open, 0.3, 0.5), at(Pose::Pinch, 0.7, 0.5)];
+        let after: Vec<Vec<Seen>> = (0..10).map(|i| vec![at(Pose::Open, 0.3 - 0.05 * i as f32, 0.5), at(Pose::Pinch, 0.7, 0.5)]).collect();
+        let mut rest = vec![open];
+        rest.extend(after);
+        assert_eq!(run(&mut r, 5.0, &rest), vec![Command::ResizeEnd]);
+    }
+
+    #[test]
+    fn moving_both_pinching_hands_moves_the_window() {
+        let mut r = Recognizer::default();
+        let mut frames = vec![pinching((0.4, 0.5), (0.6, 0.5)); 5];
+        frames.extend((1..=10).map(|i| pinching((0.4 + 0.01 * i as f32, 0.5 - 0.005 * i as f32), (0.6 + 0.01 * i as f32, 0.5 - 0.005 * i as f32))));
+        frames.extend(vec![pinching((0.5, 0.45), (0.7, 0.45)); 20]);
+        let (scale, dx, dy) = last_stretch(&run(&mut r, 0.0, &frames));
+        assert!((scale - 1.0).abs() < 0.02, "same gap, same size: {scale}");
+        assert!((dx - 0.1).abs() < 0.01 && (dy + 0.05).abs() < 0.01, "moved with the hands: {dx}, {dy}");
+    }
+
+    #[test]
+    fn a_dragged_window_goes_on_in_both_hands() {
+        let mut r = Recognizer::default();
+        // One hand drags…
+        let drag: Vec<Vec<Seen>> = (0..10).map(|i| vec![at(Pose::Pinch, 0.4 + 0.01 * i as f32, 0.5)]).collect();
+        let out = run(&mut r, 0.0, &drag);
+        assert_eq!(out[0], Command::DragStart);
+        // …the other hand pinches too: the drag ends where it is and the stretch begins.
+        let out = run(&mut r, 0.5, &vec![pinching((0.49, 0.5), (0.75, 0.5)); 6]);
+        assert_eq!(out.iter().filter(|c| matches!(c, Command::DragEnd { .. } | Command::ResizeStart)).copied().collect::<Vec<_>>(), [
+            Command::DragEnd { edge: None },
+            Command::ResizeStart
+        ]);
+        // Both let go: the hand still pinching after neither clicks nor drags again.
+        let out = run(&mut r, 1.0, &vec![vec![at(Pose::Pinch, 0.5, 0.5)]; 20]);
+        assert_eq!(out, vec![Command::ResizeEnd]);
+        assert!(run(&mut r, 2.0, &[vec![at(Pose::Open, 0.5, 0.5)]]).is_empty());
+        // A fresh pinch after that clicks as ever.
+        let mut click = still(Pose::Pinch, 3);
+        click.push(vec![at(Pose::Open, 0.5, 0.5)]);
+        assert_eq!(run(&mut r, 3.0, &click), vec![Command::Click]);
+    }
+
+    #[test]
+    fn a_passing_pinch_or_one_hand_seen_twice_is_no_stretch() {
+        let mut r = Recognizer::default();
+        // The second hand pinches for one frame only.
+        let mut frames = vec![vec![at(Pose::Pinch, 0.4, 0.5), at(Pose::Open, 0.6, 0.5)]; 2];
+        frames.push(pinching((0.4, 0.5), (0.6, 0.5)));
+        frames.extend(vec![vec![at(Pose::Pinch, 0.4, 0.5), at(Pose::Open, 0.6, 0.5)]; 2]);
+        assert!(!run(&mut r, 0.0, &frames).contains(&Command::ResizeStart));
+        // Two pinches almost on top of each other: one hand found twice.
+        let mut r = Recognizer::default();
+        assert!(!run(&mut r, 0.0, &vec![pinching((0.5, 0.5), (0.55, 0.5)); 10]).contains(&Command::ResizeStart));
+    }
+
+    #[test]
+    fn a_hand_missed_for_a_moment_keeps_the_stretch() {
+        let mut r = Recognizer::default();
+        run(&mut r, 0.0, &vec![pinching((0.4, 0.5), (0.6, 0.5)); 6]);
+        // The other hand drops out for two frames.
+        let out = run(&mut r, 0.3, &vec![vec![at(Pose::Pinch, 0.4, 0.5)]; 2]);
+        assert!(out.is_empty(), "{out:?}");
+        let out = run(&mut r, 0.4, &vec![pinching((0.4, 0.5), (0.6, 0.5)); 2]);
+        assert!(out.iter().all(|c| matches!(c, Command::Stretch { .. })), "{out:?}");
     }
 
     #[test]

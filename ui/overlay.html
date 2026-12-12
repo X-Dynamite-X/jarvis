@@ -52,7 +52,7 @@ let trail = [], shots = [];
 let session = null;            // {monitor, since}
 let fading = null;             // {since, ms}
 let flash = null;              // {since, color}
-let hand = null;               // {x, y, pose, paused, t}: gesture mode's hand
+let hand = null;               // {x, y, pose, paused, other, t}: gesture mode's hand (other: the second hand holding a window)
 let frame = 0;
 const HAND_MS = 1200;          // a hand not heard of this long is gone
 // The ring's colour and mark for each pose.
@@ -109,7 +109,7 @@ function onPoint(ev) {
 }
 
 function onHand(ev) {
-  hand = ev.hidden ? null : { x: ev.x, y: ev.y, pose: ev.pose, paused: ev.paused, t: performance.now() };
+  hand = ev.hidden ? null : { x: ev.x, y: ev.y, pose: ev.pose, paused: ev.paused, other: ev.other || null, t: performance.now() };
   wake();
 }
 
@@ -124,6 +124,7 @@ function drawHand(now) {
   const holding = hand.pose === "pinch" || hand.pose === "fist";
   ctx.save();
   ctx.globalAlpha = 1 - Math.max(0, (now - hand.t - 400) / (HAND_MS - 400));
+  if (hand.other) drawHeld(x, y, ...local(hand.other.x, hand.other.y), color);
   ctx.beginPath();
   ctx.arc(x, y, holding ? 14 : 22, 0, Math.PI * 2);
   ctx.fillStyle = `rgba(${color}, ${holding ? 0.45 : 0.12})`;
@@ -140,6 +141,30 @@ function drawHand(now) {
     ctx.textAlign = "center";
     ctx.fillText(mark, x, y + 42);
   }
+  ctx.restore();
+}
+
+// The window held in both hands: a ring on the other hand and a beam between the two.
+function drawHeld(x, y, ox, oy, color) {
+  ctx.save();
+  ctx.lineWidth = 2;
+  ctx.setLineDash([10, 6]);
+  ctx.lineDashOffset = -performance.now() / 40;
+  ctx.strokeStyle = `rgba(${color}, 0.7)`;
+  ctx.shadowColor = `rgba(${color}, 0.9)`;
+  ctx.shadowBlur = 12;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(ox, oy);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.arc(ox, oy, 14, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(${color}, 0.45)`;
+  ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = `rgba(${color}, 0.95)`;
+  ctx.stroke();
   ctx.restore();
 }
 

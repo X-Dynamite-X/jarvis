@@ -212,6 +212,7 @@ in the air. A ring on the screen shows where your hand is and what it is doing.
 | Point with the index finger | the mouse follows the fingertip |
 | Two fingers (✌) moving up / down | scroll |
 | Thumb, index and middle fingertips together, moved up / down | the window grows / shrinks |
+| Pinch with both hands, then pull apart / together / move both | stretches the focused window like a picture on a tablet: grows, shrinks, moves (pinch with the second hand while dragging to take it into both) |
 | Both fists held a second | pause (again: resume) |
 | Point at a window and say "maximize this" / «كبّر هذه» | Jarvis does it to the window under the finger |
 | Pinch a window and let go while flicking the hand | throws it: minimize, or `close` to discard it * |

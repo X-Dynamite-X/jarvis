@@ -6,6 +6,9 @@
 //!   pinch clicks; thumb on the middle fingertip right-clicks.
 //! - Point with the index finger: the mouse follows it. Two fingers (✌) up/down: scroll.
 //! - Thumb, index and middle tips gathered, moving up or down: the window grows or shrinks.
+//! - Both hands pinching hold the window like a picture on a tablet: pull them apart to
+//!   grow it, together to shrink it, move them both to move it. A second hand pinching
+//!   while the first drags takes the window into both.
 //! - Both fists held a second: pause, and again to resume.
 //! - Point at a window and tell Jarvis what to do to "this" one (the `pointed_window` tool).
 //! - Set in `[gestures]` (defaults): a held window thrown, let go mid-flight (minimize),
@@ -226,7 +229,13 @@ fn watch(conf: &GestureSettings, stop: &AtomicBool, bus: &EventBus) -> anyhow::R
             }
             _ => None,
         };
-        let mut seen: Vec<pose::Seen> = found.iter().map(|hand| pose::seen(hand, recognizer.pinching())).collect();
+        // Each pinch lets go a little later than it closed; the other hand's only while
+        // the window is in both.
+        let mut seen: Vec<pose::Seen> = found
+            .iter()
+            .enumerate()
+            .map(|(i, hand)| pose::seen(hand, if i == 0 { recognizer.pinching() } else { recognizer.stretching() }))
+            .collect();
         let held = steady.feed(seen.first().map(|s| s.pose));
         if let Some(main) = seen.first_mut() {
             main.pose = held.unwrap_or(pose::Pose::Other);
@@ -249,7 +258,8 @@ fn watch(conf: &GestureSettings, stop: &AtomicBool, bus: &EventBus) -> anyhow::R
                 Err(e) => tracing::warn!("gesture {command:?}: {e}"),
             }
         }
-        cursor.show(bus, &desktop, seen.first(), recognizer.paused());
+        let other = seen.get(1).filter(|_| recognizer.stretching());
+        cursor.show(bus, &desktop, seen.first(), other, recognizer.paused());
         if let Some(rest) = frame_time.checked_sub(began.elapsed()) {
             std::thread::sleep(rest);
         }
@@ -258,7 +268,8 @@ fn watch(conf: &GestureSettings, stop: &AtomicBool, bus: &EventBus) -> anyhow::R
 }
 
 /// The ring the overlay draws where the hand is: about ten updates a second while a hand
-/// is in view, and one to hide it when the hand goes.
+/// is in view, and one to hide it when the hand goes. With the window in both hands, the
+/// other hand gets a ring too.
 #[derive(Default)]
 struct Cursor {
     shown: bool,
@@ -266,7 +277,7 @@ struct Cursor {
 }
 
 impl Cursor {
-    fn show(&mut self, bus: &EventBus, desktop: &desktop::Desktop, hand: Option<&pose::Seen>, paused: bool) {
+    fn show(&mut self, bus: &EventBus, desktop: &desktop::Desktop, hand: Option<&pose::Seen>, other: Option<&pose::Seen>, paused: bool) {
         let Some(hand) = hand else {
             if std::mem::take(&mut self.shown) {
                 bus.publish("hand", json!({"hidden": true}));
@@ -283,7 +294,12 @@ impl Cursor {
         let (x, y) = if hand.pose == pose::Pose::Point { hand.tip } else { hand.palm };
         let (x, y) = desktop.desktop_point(fit(x), fit(y));
         let pose = format!("{:?}", hand.pose).to_lowercase();
-        bus.publish("hand", json!({"x": x.round(), "y": y.round(), "pose": pose, "paused": paused}));
+        let mut event = json!({"x": x.round(), "y": y.round(), "pose": pose, "paused": paused});
+        if let Some(other) = other {
+            let (ox, oy) = desktop.desktop_point(fit(other.palm.0), fit(other.palm.1));
+            event["other"] = json!({"x": ox.round(), "y": oy.round()});
+        }
+        bus.publish("hand", event);
     }
 }
 
@@ -292,7 +308,7 @@ pub fn register(gestures: &Arc<Gestures>, registry: &mut Registry) {
     registry.add(
         Tool::new(
             "gesture_control",
-            "Gesture mode: the webcam watches the user's hands and arms to move, snap, maximize, minimize, fullscreen and resize windows, move them between monitors, switch windows and workspaces, scroll, click, change the volume, open the app menu and move the mouse. Turn it on or off (omit `on` to flip it).",
+            "Gesture mode: the webcam watches the user's hands and arms to move, snap, maximize, minimize, fullscreen and resize windows (pinching with both hands stretches one like a picture on a tablet), move them between monitors, switch windows and workspaces, scroll, click, change the volume, open the app menu and move the mouse. Turn it on or off (omit `on` to flip it).",
             schema(json!({"on": {"type": "boolean"}}), &[]),
             Risk::Safe,
             move |a| {

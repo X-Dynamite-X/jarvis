@@ -200,6 +200,8 @@ max_shots = 8                 # circled areas per question
 #   a short pinch → click          thumb on the middle fingertip → right click
 #   point with the index finger → the mouse follows      ✌ moving up/down → scroll
 #   thumb, index and middle tips together, moved up/down → the window grows/shrinks
+#   pinch with both hands → hold the window like a picture on a tablet: pull them
+#     apart to grow it, together to shrink it, move both to move it
 #   both fists held 1 s → pause/resume
 #   point at a window and say "maximize this" / "كبّر هذه": Jarvis acts on the window
 #     under the finger (the pointed_window tool)

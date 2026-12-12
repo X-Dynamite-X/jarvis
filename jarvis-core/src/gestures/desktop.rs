@@ -173,6 +173,17 @@ pub fn carry(window: Rect, from: Rect, to: Rect) -> Rect {
 }
 
 /// The half (or all) of `area` a window snaps to at `edge`.
+/// `from` grown `scale` times about its middle, the middle moved by `moved` (pixels): no
+/// smaller than `MIN_SIZE`, no larger than the desktop, its title bar on it.
+pub fn stretched(from: Rect, scale: f32, moved: (f32, f32), desktop: (f32, f32)) -> Rect {
+    let w = (from.w * scale).clamp(MIN_SIZE.0, desktop.0);
+    let h = (from.h * scale).clamp(MIN_SIZE.1, desktop.1);
+    let (cx, cy) = (from.x + from.w / 2.0 + moved.0, from.y + from.h / 2.0 + moved.1);
+    let x = (cx - w / 2.0).clamp(-w / 2.0, desktop.0 - w / 2.0);
+    let y = (cy - h / 2.0).clamp(0.0, desktop.1 - 40.0);
+    Rect { x, y, w, h }
+}
+
 pub fn snapped(area: Rect, edge: Edge) -> Rect {
     match edge {
         Edge::Left => Rect { w: area.w / 2.0, ..area },
@@ -354,6 +365,13 @@ impl Desktop {
                     let w = (from.w * scale).clamp(MIN_SIZE.0, self.size.0);
                     let h = (from.h * scale).clamp(MIN_SIZE.1, self.size.1);
                     let rect = Rect { x: from.x + (from.w - w) / 2.0, y: (from.y + (from.h - h) / 2.0).max(0.0), w, h };
+                    self.place(window, rect)?;
+                    self.held = Some((window, rect));
+                }
+            }
+            Command::Stretch { scale, dx, dy } => {
+                if let (Some((window, _)), Some(from)) = (self.held, self.resize_from) {
+                    let rect = stretched(from, scale, (dx * self.size.0 * self.speed, dy * self.size.1 * self.speed), self.size);
                     self.place(window, rect)?;
                     self.held = Some((window, rect));
                 }
@@ -662,6 +680,22 @@ mod tests {
         let wide = Rect { x: 1500.0, y: 35.0, w: 2500.0, h: 600.0 };
         let moved = carry(wide, LAPTOP, SCREEN);
         assert_eq!((moved.x, moved.w), (1920.0, 1920.0), "shrunk to fit and kept inside");
+    }
+
+    #[test]
+    fn stretched_about_its_middle_and_kept_on_screen() {
+        let from = Rect { x: 400.0, y: 300.0, w: 800.0, h: 600.0 };
+        let desktop = (3840.0, 2160.0);
+        // Twice the size, the middle where it was.
+        assert_eq!(stretched(from, 2.0, (0.0, 0.0), desktop), Rect { x: 0.0, y: 0.0, w: 1600.0, h: 1200.0 });
+        // Moved right 100 px at the same size.
+        assert_eq!(stretched(from, 1.0, (100.0, 0.0), desktop), Rect { x: 500.0, ..from });
+        // Squeezed small: no smaller than the least size.
+        let small = stretched(from, 0.1, (0.0, 0.0), desktop);
+        assert_eq!((small.w, small.h), MIN_SIZE);
+        // Pulled huge and up: the desktop's size, the title bar still on screen.
+        let huge = stretched(from, 10.0, (0.0, -2000.0), desktop);
+        assert_eq!((huge.w, huge.h, huge.y), (3840.0, 2160.0, 0.0));
     }
 
     #[test]
