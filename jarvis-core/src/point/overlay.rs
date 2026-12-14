@@ -1,6 +1,7 @@
 //! The drawing layer: `jarvis-desktop --overlay`, transparent windows over each monitor
-//! that draw the cursor's trail and the numbered circled areas. It follows the `point`
-//! events of the running Jarvis; without it, point and ask still works, unseen.
+//! that draw the cursor's trail and the numbered circled areas, and the ring where a hand
+//! is in gesture mode. It follows the `point` and `hand` events of the running Jarvis;
+//! without it, point and ask and the gestures still work, unseen.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -53,6 +54,8 @@ pub enum Shown {
     Point(String),
     Card { seconds: u64 },
     NoCard,
+    /// A hand in view in gesture mode (false: it went).
+    Hand(bool),
 }
 
 /// Follow the `point` phases, `card`s and `caption`s of the Jarvis listening at `url`
@@ -72,6 +75,7 @@ pub async fn follow(url: &str, token: &str, mut on_event: impl FnMut(Shown)) -> 
                 on_event(Shown::Card { seconds: event["seconds"].as_u64().unwrap_or(10) })
             }
             Some("card" | "caption") => on_event(Shown::NoCard),
+            Some("hand") => on_event(Shown::Hand(event["hidden"] != true)),
             _ => {}
         }
     }

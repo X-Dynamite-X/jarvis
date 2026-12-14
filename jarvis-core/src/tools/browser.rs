@@ -7,8 +7,11 @@
 //!   (`[12] button "Search"`), which is cheaper and more exact than a screenshot.
 //! - Clicking asks first; a click that sends, buys, pays, orders or deletes is dangerous.
 //!   Typing asks first. Password and card fields are never typed in.
-//! - Only public addresses (the same guard as `web_fetch`); at most [`MAX_PAGES`] pages an
-//!   hour; the browser closes itself after [`IDLE`] unused.
+//! - Every connection goes through [`crate::net_guard`]: links clicked, redirects, scripts
+//!   and frames too. An address in this machine or network opens only when you agreed to
+//!   open it; metadata addresses and Jarvis's dashboards never. At most [`MAX_PAGES`] pages
+//!   an hour; the browser closes itself after [`IDLE`] unused.
+//! - A download waits in a folder of its own; it is saved only when you agree.
 //! - Page text is other people's writing: it reaches the model as quoted data.
 
 use std::collections::HashMap;
@@ -131,6 +134,15 @@ impl BrowserAgent {
             opened.push(Instant::now());
         }
         self.ready().await?;
+        // You were asked before a private address was opened: it may pass the guard now.
+        let url = url.trim();
+        if let Ok(parsed) = reqwest::Url::parse(url) {
+            if let (Some(host), Some(port)) = (parsed.host_str(), parsed.port_or_known_default()) {
+                if !super::web::public_url(url).await {
+                    self.browser.guard.approve(host, port);
+                }
+            }
+        }
         self.browser.navigate(url).await?;
         tokio::time::sleep(Duration::from_millis(400)).await;
         // A page that opened a new tab is read there.
@@ -177,8 +189,10 @@ impl BrowserAgent {
             }
         }
         let listed = if lines.is_empty() { "(none)".into() } else { lines.join("\n") };
+        let notes = self.browser.take_notes();
+        let notes = if notes.is_empty() { String::new() } else { format!("\n\nOutside the page:\n{}", notes.join("\n")) };
         Ok(format!(
-            "{title}\n{url}\n\nElements (use the number with browser_click / browser_type):\n{listed}\n\nText:\n{text}"
+            "{title}\n{url}\n\nElements (use the number with browser_click / browser_type):\n{listed}\n\nText:\n{text}{notes}"
         ))
     }
 
@@ -335,6 +349,25 @@ pub fn register(registry: &mut Registry, agent: &Arc<BrowserAgent>) {
         .with_summary(|a| format!("type into [{}]: {}", arg_i64(a, "number", 0), arg_str(a, "text").chars().take(80).collect::<String>()))
         .tags(&["web", "browser"])
         .untrusted(),
+    );
+    let a = agent.clone();
+    registry.add(
+        Tool::new(
+            "browser_keep_download",
+            "Save a file the page downloaded (held until now) into the user's Downloads folder, by the name \
+             browser_read reported. Only when the user wants the file.",
+            schema(json!({"name": {"type": "string"}}), &["name"]),
+            Risk::Write,
+            move |args| {
+                let agent = a.clone();
+                async move {
+                    let saved = agent.browser.keep_download(&arg_str(&args, "name"))?;
+                    Ok(format!("saved to {}", saved.display()))
+                }
+            },
+        )
+        .with_summary(|a| format!("حفظ الملف المنزَّل «{}»", arg_str(a, "name")))
+        .tags(&["browser"]),
     );
 }
 

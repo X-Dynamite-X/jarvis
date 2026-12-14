@@ -163,6 +163,8 @@ pub struct ToolsConfig {
     pub profile: String,
     pub allowed_roots: Vec<String>,
     pub env_passthrough: Vec<String>,
+    /// Search engines filter adult results (web_search, the browser's searches).
+    pub safe_search: bool,
 }
 
 impl Default for ToolsConfig {
@@ -174,6 +176,7 @@ impl Default for ToolsConfig {
             profile: "auto".into(),
             allowed_roots: vec![],
             env_passthrough: vec![],
+            safe_search: true,
         }
     }
 }

@@ -39,6 +39,13 @@ pub const WORD: Shortcut = Shortcut {
     does: "explains the word under the mouse",
 };
 
+pub const GESTURES: Shortcut = Shortcut {
+    command: "gestures",
+    keys: &["<Super>g", "<Primary><Alt>g"],
+    old_keys: &[],
+    does: "turns hand gestures on and off",
+};
+
 /// Readable name: `<Primary><Alt>j` becomes `Ctrl+Alt+J`.
 fn key_label(keys: &str) -> String {
     let keys = keys.replace("<Primary>", "<Ctrl>").replace('<', "");
@@ -152,6 +159,39 @@ pub async fn word(settings: &Settings, install_hotkey: bool, keys: &str, remove_
     if !ok {
         tell(text);
         bail!("{text}");
+    }
+    println!("{text}");
+    Ok(())
+}
+
+/// Gesture mode of the running Jarvis: `on`, `off`, `status`, or flipped (from a shortcut).
+pub async fn gestures(settings: &Settings, state: Option<&str>, install_hotkey: bool, keys: &str, remove_hotkey: bool) -> Result<()> {
+    if install_hotkey || remove_hotkey {
+        return hotkey(&GESTURES, keys, remove_hotkey);
+    }
+    let server = running(settings)?;
+    let url = format!("{}/api/gestures", server.url);
+    let client = reqwest::Client::new();
+    let request = match state {
+        Some("status") => client.get(&url),
+        Some("on") => client.post(&url).json(&json!({"on": true})),
+        Some("off") => client.post(&url).json(&json!({"on": false})),
+        None => client.post(&url).json(&json!({})),
+        Some(other) => bail!("unknown state {other:?}: on, off or status"),
+    };
+    let reply = request.bearer_auth(&server.token).timeout(Duration::from_secs(10)).send().await.context("Jarvis did not answer")?;
+    let ok = reply.status().is_success();
+    let body: Value = reply.json().await.unwrap_or_default();
+    if !ok {
+        let text = body.get("detail").and_then(Value::as_str).unwrap_or("gestures failed");
+        tell(text);
+        bail!("{text}");
+    }
+    let active = body["active"].as_bool().unwrap_or(false);
+    let text = body["text"].as_str().map_or_else(|| format!("gesture mode {}", if active { "on" } else { "off" }), str::to_string);
+    if state.is_none() {
+        // From a shortcut there is no terminal to read.
+        tell(if active { "التحكم بالإيماءات يعمل ✋" } else { "التحكم بالإيماءات متوقف" });
     }
     println!("{text}");
     Ok(())

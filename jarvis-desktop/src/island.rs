@@ -12,7 +12,7 @@ use std::time::Duration;
 use tauri::{LogicalPosition, LogicalSize, WebviewUrl, WebviewWindowBuilder};
 
 /// The bar's size, in logical pixels; the page draws a pill inside it.
-const WIDTH: f64 = 460.0;
+const WIDTH: f64 = 500.0;
 const HEIGHT: f64 = 52.0;
 /// Below the top of the free area, clear of a panel's shadow.
 const MARGIN: f64 = 4.0;

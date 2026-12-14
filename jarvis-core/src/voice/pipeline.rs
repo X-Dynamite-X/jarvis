@@ -617,6 +617,8 @@ impl VoicePipeline {
 
     /// Play one clip with its caption.
     async fn play_said(&self, clip: &AudioClip, said: &str) -> std::io::Result<()> {
+        // Which engine and voice said each sentence: a reply that changes voice shows here.
+        tracing::info!("speak: {} ({})", clip.engine, clip.voice);
         self.caption(said, clip.samples.len() as f64 / f64::from(clip.rate.max(1)));
         self.player.play(&clip.samples, clip.rate).await
     }

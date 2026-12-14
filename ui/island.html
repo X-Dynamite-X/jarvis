@@ -1,6 +1,7 @@
 <!doctype html>
 <!-- The island: a small bar at the top of the screen, shown by `jarvis-desktop --island`.
-     Jarvis's state, what he is saying, and buttons to listen, stop him talking and focus. -->
+     Jarvis's state, what he is saying, and buttons to listen, stop him talking, focus and
+     turn hand gestures on/off. -->
 <html>
 <head>
 <meta charset="utf-8">
@@ -43,6 +44,9 @@
   <button id="focus" type="button">
     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>
   </button>
+  <button id="hand" type="button">
+    <svg viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 0 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.4l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15"/></svg>
+  </button>
 </div>
 <script>
 "use strict";
@@ -51,12 +55,16 @@ const $ = (id) => document.getElementById(id);
 const WORDS = {
   ar: { idle: "جاهز", listening: "يسمعك…", thinking: "يفكر…", speaking: "يتكلم", error: "خطأ",
         off: "الاستماع مطفأ", focus: (m) => `تركيز · ${m} د`, listen: "تشغيل/إيقاف الاستماع",
-        hush: "أوقف الكلام", focusOn: "وضع التركيز 50 دقيقة", focusOff: "إنهاء التركيز" },
+        hush: "أوقف الكلام", focusOn: "وضع التركيز 50 دقيقة", focusOff: "إنهاء التركيز",
+        handOn: "تشغيل التحكم بالإيماءات", handOff: "إيقاف التحكم بالإيماءات", hands: "الإيماءات تعمل ✋",
+        handsPaused: "الإيماءات متوقفة مؤقتًا ✊✊" },
   en: { idle: "Ready", listening: "Listening…", thinking: "Thinking…", speaking: "Speaking", error: "Error",
         off: "Not listening", focus: (m) => `Focus · ${m} min`, listen: "Listen on/off",
-        hush: "Stop talking", focusOn: "Focus for 50 minutes", focusOff: "End focus" },
+        hush: "Stop talking", focusOn: "Focus for 50 minutes", focusOff: "End focus",
+        handOn: "Turn hand gestures on", handOff: "Turn hand gestures off", hands: "Gestures on ✋",
+        handsPaused: "Gestures paused ✊✊" },
 };
-const view = { words: WORDS.ar, state: "idle", listening: false, caption: "", focusUntil: 0 };
+const view = { words: WORDS.ar, state: "idle", listening: false, caption: "", focusUntil: 0, hands: false, handsPaused: false, gesture: "", gestureUntil: 0 };
 
 async function api(path, body) {
   const options = { headers: { "X-Jarvis-Token": token } };
@@ -76,6 +84,9 @@ function draw() {
   $("pill").dataset.state = view.state;
   let text = view.state === "speaking" && view.caption ? view.caption : w[view.state] || w.idle;
   if (view.state === "idle" && !view.listening) text = w.off;
+  if (view.state === "idle" && view.hands) {
+    text = Date.now() < view.gestureUntil ? `✋ ${view.gesture}` : view.handsPaused ? w.handsPaused : w.hands;
+  }
   $("text").textContent = text;
   if (focusing) {
     const note = document.createElement("small");
@@ -88,7 +99,15 @@ function draw() {
   $("hush").title = w.hush;
   $("focus").classList.toggle("on", focusing);
   $("focus").title = focusing ? w.focusOff : w.focusOn;
+  $("hand").classList.toggle("on", view.hands);
+  $("hand").title = view.hands ? w.handOff : w.handOn;
 }
+
+$("hand").addEventListener("click", async () => {
+  const reply = await api("/api/gestures", {});
+  if (reply) view.hands = Boolean(reply.active);
+  draw();
+});
 
 function setFocus(proactive) {
   const left = Number(proactive?.focus_seconds_left) || 0;
@@ -111,13 +130,22 @@ function onEvent(ev) {
     case "voice": view.listening = Boolean(ev.active); break;
     case "caption": view.caption = ev.phase === "show" ? ev.text || "" : ""; break;
     case "proactive": setFocus(ev); break;
+    case "gestures": view.hands = Boolean(ev.active); view.handsPaused = Boolean(ev.paused); break;
+    case "gesture":
+      view.gesture = ev.text || "";
+      view.gestureUntil = Date.now() + 1500;
+      setTimeout(draw, 1600);
+      break;
     default: return;
   }
   draw();
 }
 
 async function load() {
-  const [health, proactive, profile] = await Promise.all([api("/api/health"), api("/api/proactive"), api("/api/profile")]);
+  const [health, proactive, profile, gestures] = await Promise.all([
+    api("/api/health"), api("/api/proactive"), api("/api/profile"), api("/api/gestures"),
+  ]);
+  view.hands = Boolean(gestures?.active);
   if (profile?.effective?.reply_language === "en") view.words = WORDS.en;
   if (health) {
     view.state = health.state || "idle";

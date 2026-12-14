@@ -306,6 +306,11 @@
     return all.filter((d) => d.language === lang);
   }
 
+  /** The Fish Audio model choice only matters with that engine. */
+  function syncFishTier() {
+    $("profFishTierField")?.classList.toggle("hidden", activeTtsEngine() !== "fish");
+  }
+
   function isGeminiEngine(engine) {
     return engine === "gemini" || engine === "gemini_live";
   }
@@ -582,10 +587,10 @@
             } else if (e === "fish") {
               label = isAr()
                 ? fishOk
-                  ? "Fish Audio s2-pro (بشري ✓)"
+                  ? "Fish Audio (بشري ✓)"
                   : "Fish Audio (غير مضبوط)"
                 : fishOk
-                  ? "Fish Audio s2-pro (Human ✓)"
+                  ? "Fish Audio (Human ✓)"
                   : "Fish Audio (not configured)";
             } else if (e === "edge") {
               label = isAr() ? "Microsoft Edge (مجاني)" : "Microsoft Edge (Free)";
@@ -601,6 +606,10 @@
       // Dialects & voices (dynamically filtered per language and engine)
       populateDialectAndVoiceSelects(eff);
       refreshPersonaAvailability();
+
+      // Fish Audio: free or paid model, shown with that engine only
+      if ($("profFishTier")) $("profFishTier").value = eff.fish_tier || "free";
+      syncFishTier();
 
       // Voice FX
       const fxSel = $("profVoiceFx");
@@ -675,6 +684,9 @@
         if ($("profVoiceFx") && $("profVoiceFx").value) {
           payload.voice_fx = $("profVoiceFx").value;
         }
+      }
+      if ($("profFishTier")?.value) {
+        payload.fish_tier = $("profFishTier").value;
       }
 
       // Persist audio device preferences locally
@@ -1602,6 +1614,7 @@
       if (arSel) populateVoicesForDialect("ar", arSel.value, $("profVoiceAr")?.value || "");
       if (enSel) populateVoicesForDialect("en", enSel.value, $("profVoiceEn")?.value || "");
       refreshPersonaAvailability();
+      syncFishTier();
     });
     $("profVoiceAr")?.addEventListener("change", refreshPersonaAvailability);
     $("profVoiceEn")?.addEventListener("change", refreshPersonaAvailability);

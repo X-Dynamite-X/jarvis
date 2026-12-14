@@ -183,6 +183,15 @@ pub struct Persona {
     /// Some character concepts are intentionally tied to an adult female voice.
     #[serde(default)]
     pub female_voice_only: bool,
+    /// How the voice sounds, for engines told in words (Gemini); empty = the built-in cue.
+    #[serde(default)]
+    pub voice_cue: String,
+    /// A short [cue] put before each sentence for Fish Audio, which acts it out.
+    #[serde(default)]
+    pub fish_cue: String,
+    /// Fish Audio voices that carry this delivery, by dialect id or family.
+    #[serde(default)]
+    pub fish_voices: BTreeMap<String, String>,
 }
 
 fn one() -> u32 {
@@ -354,6 +363,18 @@ pub struct Identity {
     pub speech_language: String,
     /// "off" | "jarvis" (the studio polish on every buffered clip).
     pub voice_fx: String,
+    /// Fish Audio's model: "free" or "paid" (see [`FISH_TIERS`]).
+    pub fish_tier: String,
+}
+
+/// Fish Audio's free model (fair use) or the paid one.
+pub const FISH_TIERS: &[&str] = &["free", "paid"];
+
+/// The dashboard's choice, else `FISH_TIER` in `.env`, else free.
+fn fish_tier(profile: &Value) -> String {
+    let chosen = pick(profile, "assistant", "fish_tier");
+    let tier = if chosen.is_empty() { std::env::var("FISH_TIER").unwrap_or_default().trim().to_lowercase() } else { chosen };
+    if FISH_TIERS.contains(&tier.as_str()) { tier } else { "free".into() }
 }
 
 impl Identity {
@@ -461,6 +482,7 @@ fn resolve_with(settings: &Settings, profile: &Value, gaming: bool) -> Identity 
         ar, en, user_name: if primary.is_empty() { name_ar.clone() } else { primary }, user_gender: gender,
         assistant_name, user_name_ar: name_ar, user_name_en: name_en, reply_language: reply,
         voice_mode: if mode.is_empty() { "custom".into() } else { mode }, tts_engine: engine, speech_language, voice_fx,
+        fish_tier: fish_tier(profile),
     }
 }
 
@@ -639,6 +661,12 @@ mod tests {
         assert_eq!(tags.first().map(String::as_str), Some("[chuckles]"));
         assert!(tags.contains(&"[sarcastic]".to_string()) && tags.contains(&"[mischievously]".to_string()));
         assert!(delivery_tags(&with("calm")).is_empty());
+    }
+
+    #[test]
+    fn fish_is_free_unless_paid_is_chosen() {
+        assert_eq!(fish_tier(&json!({"assistant": {"fish_tier": "paid"}})), "paid");
+        assert_eq!(fish_tier(&json!({"assistant": {"fish_tier": "gold"}})), "free");
     }
 
     #[test]
