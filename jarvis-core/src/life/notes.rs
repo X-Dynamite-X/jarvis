@@ -1,4 +1,5 @@
-//! Notes: one Markdown file per note in `<data>/workspace/notes`. Deleting moves a
+//! Notes: one Markdown file per note in `<data>/workspace/notes`, or in the Obsidian
+//! vault's Notes folder when `[obsidian] notes` is on. Deleting moves a
 //! note to `.trash` there; nothing is erased.
 
 use std::io::Write;

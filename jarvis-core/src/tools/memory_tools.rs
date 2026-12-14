@@ -1,4 +1,5 @@
-//! remember / recall / forget_memory / organize_memory / search_conversations.
+//! remember / recall / forget_memory / organize_memory / search_conversations, and the
+//! graph's tools: memory_explore, memory_explain, memory_path, conversation_read.
 
 use serde_json::{json, Value};
 
@@ -80,6 +81,7 @@ pub fn register(registry: &mut Registry, memory: MemoryStore) {
         )
         .private(),
     );
+    register_graph(registry, &memory);
     let m = memory;
     registry.add(
         Tool::new("search_conversations", "Search what was said in past conversations.",
@@ -98,6 +100,79 @@ pub fn register(registry: &mut Registry, memory: MemoryStore) {
                         format!("[{} · {} · {}] {}", &when[..when.len().min(16)], t["conversation_id"].as_str().unwrap_or(""),
                             t["role"].as_str().unwrap_or(""), t["content"].as_str().unwrap_or("").chars().take(220).collect::<String>())
                     }).collect::<Vec<_>>().join("\n"))
+                }
+            },
+        )
+        .untrusted()
+        .private(),
+    );
+}
+
+/// Run a lookup off the async threads (SQLite blocks).
+async fn blocking(m: &MemoryStore, job: impl FnOnce(&MemoryStore) -> anyhow::Result<String> + Send + 'static) -> Result<String, String> {
+    let m = m.clone();
+    tokio::task::spawn_blocking(move || job(&m)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+fn register_graph(registry: &mut Registry, memory: &MemoryStore) {
+    let m = memory.clone();
+    registry.add(
+        Tool::new("memory_explore", "What memory knows around a subject: the people, projects, places and \
+            topics it names, what links them, their facts and past conversations about them. depth 1-3.",
+            schema(json!({"query": {"type": "string"}, "depth": {"type": "integer", "default": 1}}), &["query"]),
+            Risk::Read,
+            move |a: Value| {
+                let m = m.clone();
+                async move {
+                    let (query, depth) = (arg_str(&a, "query"), arg_i64(&a, "depth", 1).clamp(1, 3) as usize);
+                    blocking(&m, move |m| m.explore_text(&query, depth)).await
+                }
+            },
+        )
+        .private(),
+    );
+    let m = memory.clone();
+    registry.add(
+        Tool::new("memory_explain", "Everything memory holds about one person, project, place or topic, by name.",
+            schema(json!({"name": {"type": "string"}}), &["name"]),
+            Risk::Read,
+            move |a: Value| {
+                let m = m.clone();
+                async move {
+                    let name = arg_str(&a, "name");
+                    blocking(&m, move |m| m.explain_text(&name)).await
+                }
+            },
+        )
+        .private(),
+    );
+    let m = memory.clone();
+    registry.add(
+        Tool::new("memory_path", "How two things in memory are connected (the chain of links between them).",
+            schema(json!({"from": {"type": "string"}, "to": {"type": "string"}}), &["from", "to"]),
+            Risk::Read,
+            move |a: Value| {
+                let m = m.clone();
+                async move {
+                    let (from, to) = (arg_str(&a, "from"), arg_str(&a, "to"));
+                    blocking(&m, move |m| m.path_text(&from, &to)).await
+                }
+            },
+        )
+        .private(),
+    );
+    let m = memory.clone();
+    registry.add(
+        Tool::new("conversation_read", "Read a past conversation by its id (conv_…): its summary and last turns, \
+            or with query only the turns about that.",
+            schema(json!({"id": {"type": "string"}, "query": {"type": "string"},
+                "limit": {"type": "integer", "default": 20}}), &["id"]),
+            Risk::Read,
+            move |a: Value| {
+                let m = m.clone();
+                async move {
+                    let (id, query, limit) = (arg_str(&a, "id"), arg_str(&a, "query"), arg_i64(&a, "limit", 20).clamp(1, 60) as usize);
+                    blocking(&m, move |m| m.conversation_text(&id, &query, limit)).await
                 }
             },
         )

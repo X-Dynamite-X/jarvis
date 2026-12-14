@@ -276,6 +276,16 @@ enum Memory {
     },
     /// Delete one fact by its id
     Forget { id: i64 },
+    /// Read waiting conversations into the memory graph now, with the organizer model
+    Organize {
+        /// How many conversations at most
+        #[arg(long, short = 'n', default_value_t = 20)]
+        limit: usize,
+    },
+    /// What memory holds around a subject, as a turn would get it
+    Explore { query: String },
+    /// Write memory to the Obsidian vault now, reading your edits back first
+    Vault,
     /// Delete every saved fact (conversations are kept)
     Clear {
         /// Do not ask first
@@ -656,7 +666,7 @@ async fn main() -> Result<()> {
             }
         }
         Command::Device(action) => device(&settings.app.data_path(), action)?,
-        Command::Memory(action) => memory(&settings, action)?,
+        Command::Memory(action) => memory(&settings, action).await?,
         Command::Hermes(action) => cli_hermes::run(&settings, action).await?,
         Command::Models => cli_assistant::models(&settings).await,
         Command::Config { prompt } => cli_assistant::config(&settings, prompt),
@@ -748,7 +758,7 @@ fn device(data: &std::path::Path, action: Device) -> Result<()> {
     Ok(())
 }
 
-fn memory(settings: &config::Settings, action: Memory) -> Result<()> {
+async fn memory(settings: &config::Settings, action: Memory) -> Result<()> {
     if !settings.memory.enabled {
         println!("memory is disabled in config ([memory] enabled = false)");
         return Ok(());
@@ -764,6 +774,19 @@ fn memory(settings: &config::Settings, action: Memory) -> Result<()> {
         }
         Memory::Forget { id } => {
             println!("{}", if store.forget(id)? { format!("forgot #{id}") } else { format!("no memory #{id}") });
+            return Ok(());
+        }
+        Memory::Organize { limit } => return organize_memory(settings, store, limit).await,
+        Memory::Explore { query } => {
+            let block = store.recall_block(&query, "", settings.memory.recall_limit);
+            println!("{}", if block.is_empty() { "nothing in memory relates to that".into() } else { block });
+            return Ok(());
+        }
+        Memory::Vault => {
+            let vault = jarvis::obsidian::Vault::from_settings(settings)
+                .ok_or_else(|| anyhow::anyhow!("no vault: set [obsidian] vault in jarvis.toml"))?;
+            let report = vault.sync(&store)?;
+            println!("{}: {} written, {} read back, {} retired", vault.root().display(), report.written, report.read_back, report.retired);
             return Ok(());
         }
         Memory::Clear { yes } => {
@@ -786,6 +809,30 @@ fn memory(settings: &config::Settings, action: Memory) -> Result<()> {
     }
     let stats = store.stats()?;
     println!("\n{} facts · {} saved turns · {}", stats["facts"], stats["turns"], store.path.display());
+    Ok(())
+}
+
+/// Read waiting conversations into the graph, a few at a time, saying what each round added.
+async fn organize_memory(settings: &config::Settings, store: jarvis::memory::MemoryStore, limit: usize) -> Result<()> {
+    use jarvis::memory::organize::{ModelReader, Organizer};
+    let catalog = std::sync::Arc::new(jarvis::providers::Catalog::new(settings));
+    let model = if settings.memory.organizer_model.is_empty() { settings.models.default.clone() } else { settings.memory.organizer_model.clone() };
+    println!("reading conversations with {model}…");
+    let quick = jarvis::quick::QuickModel::new(catalog, &model);
+    let reader = std::sync::Arc::new(ModelReader { quick, model: String::new() });
+    let organizer = Organizer::new(store.clone(), reader, jarvis::runtime::assistant_names(settings), std::time::Duration::ZERO);
+    let mut left = limit;
+    while left > 0 {
+        let report = organizer.run_once(left.min(3), true).await.map_err(|e| anyhow::anyhow!(e))?;
+        let read = report.conversations + report.skipped;
+        if read == 0 {
+            break;
+        }
+        println!("{} read ({} skipped): +{} nodes, +{} links, +{} facts", report.conversations, report.skipped, report.added.nodes, report.added.links, report.added.facts);
+        left = left.saturating_sub(read);
+    }
+    let nodes = store.all_nodes()?;
+    println!("memory graph: {} nodes, {} links", nodes.len(), store.all_edges()?.len());
     Ok(())
 }
 
