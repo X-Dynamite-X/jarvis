@@ -3,7 +3,10 @@
 //! The schema is Jarvis's own (`memory.db`), so a copy of Jarvis's file opens here as it
 //! is. The full-text index of turns uses the same `jarvis_norm` function, registered on
 //! every connection. Facts live in layers (working, episodic, core, archive); archived
-//! facts are kept but never recalled by themselves.
+//! facts are kept but never recalled by themselves. On top of them sits a graph of the
+//! people, projects, places and topics they mention (`graph`), filled in the background
+//! from conversations (`organize`); a turn recalls only the part of it that relates to
+//! the message (`recall`).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -15,7 +18,12 @@ use serde_json::{json, Value};
 
 use crate::textsim::{fts_index_text, normalize_ar, semantic_similarity, tokens, variants};
 
+mod graph;
+pub mod organize;
+mod recall;
 mod tiers;
+
+pub use graph::{name_key, ConversationRef, Edge, Explained, Node, Subgraph, KINDS};
 
 pub const TIERS: &[&str] = &["working", "episodic", "core", "archive"];
 
@@ -35,6 +43,15 @@ fn default_importance(tier: &str) -> f64 {
         "archive" => 0.2,
         _ => 0.8,
     }
+}
+
+/// A full-text query for `query`: its words, stems and synonyms, each as a prefix.
+pub(crate) fn fts_match(query: &str) -> Option<String> {
+    let mut terms: Vec<String> = tokens(query).iter().flat_map(|t| variants(t)).map(|v| normalize_ar(&v)).collect();
+    terms.sort();
+    terms.dedup();
+    terms.retain(|v| v.chars().all(|c| c.is_alphanumeric()));
+    (!terms.is_empty()).then(|| terms.iter().map(|v| format!("\"{v}\"*")).collect::<Vec<_>>().join(" OR "))
 }
 
 pub fn now() -> String {
@@ -155,9 +172,16 @@ impl MemoryStore {
             Ok(names)
         };
         let conv = columns("conversations")?;
-        if !conv.iter().any(|c| c == "summary") {
-            conn.execute("ALTER TABLE conversations ADD COLUMN summary TEXT NOT NULL DEFAULT ''", [])?;
+        // summary: what the organizer read so far; organized_turns: how many turns that was.
+        for (name, ddl) in [
+            ("summary", "TEXT NOT NULL DEFAULT ''"), ("organized_turns", "INTEGER NOT NULL DEFAULT 0"),
+            ("area", "INTEGER NOT NULL DEFAULT 0"),
+        ] {
+            if !conv.iter().any(|c| c == name) {
+                conn.execute(&format!("ALTER TABLE conversations ADD COLUMN {name} {ddl}"), [])?;
+            }
         }
+        conn.execute_batch(graph::SCHEMA)?;
         // Pictures and files that came with a message (paths, JSON list).
         if !columns("turns")?.iter().any(|c| c == "attachments_json") {
             conn.execute("ALTER TABLE turns ADD COLUMN attachments_json TEXT NOT NULL DEFAULT ''", [])?;
@@ -289,6 +313,8 @@ impl MemoryStore {
     pub fn delete_conversation(&self, id: &str) -> Result<bool> {
         self.with(|c| {
             c.execute("DELETE FROM turns WHERE conversation_id = ?", [id])?;
+            c.execute("DELETE FROM graph_mentions WHERE kind = 'conversation' AND ref = ?", [id])?;
+            c.execute("DELETE FROM conversations_fts WHERE conv = ?", [id])?;
             Ok(c.execute("DELETE FROM conversations WHERE id = ?", [id])? > 0)
         })
     }
@@ -353,14 +379,7 @@ impl MemoryStore {
     /// Best matching things said, over all conversations (full-text index, then similarity).
     pub fn search_turns(&self, query: &str, limit: usize) -> Result<Vec<Value>> {
         let toks = tokens(query);
-        let mut vars: Vec<String> = toks.iter().flat_map(|t| variants(t)).map(|v| normalize_ar(&v)).collect();
-        vars.sort();
-        vars.dedup();
-        vars.retain(|v| v.chars().all(|c| c.is_alphanumeric()));
-        if vars.is_empty() {
-            return Ok(vec![]);
-        }
-        let fts_query = vars.iter().map(|v| format!("\"{v}\"*")).collect::<Vec<_>>().join(" OR ");
+        let Some(fts_query) = fts_match(query) else { return Ok(vec![]) };
         let rows: Vec<Value> = self.with(|c| {
             let mut stmt = c.prepare(
                 "SELECT turns.* FROM turns_fts JOIN turns ON turns.id = turns_fts.rowid
@@ -458,10 +477,28 @@ impl MemoryStore {
         Ok(scored.into_iter().take(limit.max(1)).map(|(_, _, v)| v).collect())
     }
 
+    pub fn fact(&self, id: i64) -> Result<Option<Value>> {
+        self.with(|c| c.query_row("SELECT * FROM facts WHERE id = ?", [id], fact_json).optional())
+    }
+
+    /// New words for a fact (the user corrected it); an archived fact comes back.
+    pub fn update_fact_text(&self, id: i64, text: &str) -> Result<bool> {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            return Ok(false);
+        }
+        let changed = self.with(|c| c.execute("UPDATE facts SET text = ?, updated_at = ? WHERE id = ?", params![text, now(), id]))? > 0;
+        if changed {
+            self.restore(id)?;
+        }
+        Ok(changed)
+    }
+
     pub fn forget(&self, id: i64) -> Result<bool> {
         self.with(|c| {
             c.execute("DELETE FROM fact_embeddings WHERE fact_id = ?", [id])?;
             c.execute("DELETE FROM fact_links WHERE a = ? OR b = ?", [id, id])?;
+            c.execute("DELETE FROM graph_mentions WHERE kind = 'fact' AND ref = ?", [id.to_string()])?;
             Ok(c.execute("DELETE FROM facts WHERE id = ?", [id])? > 0)
         })
     }
@@ -470,6 +507,7 @@ impl MemoryStore {
         self.with(|c| {
             c.execute("DELETE FROM fact_embeddings", [])?;
             c.execute("DELETE FROM fact_links", [])?;
+            c.execute("DELETE FROM graph_mentions WHERE kind = 'fact'", [])?;
             c.execute("DELETE FROM facts", [])
         })
     }
@@ -515,24 +553,6 @@ impl MemoryStore {
                 "conversations": count("SELECT COUNT(*) FROM conversations")?,
                 "council_runs": count("SELECT COUNT(*) FROM council_runs")?, "tiers": tiers}))
         })
-    }
-
-    /// Facts relevant to `query`, as a block for the turn.
-    pub fn recall_block(&self, query: &str, limit: Option<usize>) -> String {
-        let Ok(facts) = self.search_facts(query, limit.unwrap_or(self.recall_limit), false) else {
-            return String::new();
-        };
-        if facts.is_empty() {
-            return String::new();
-        }
-        let ids: Vec<i64> = facts.iter().filter_map(|f| f["id"].as_i64()).collect();
-        let _ = self.touch(&ids);
-        let lines: Vec<String> = facts.iter().map(|f| format!("- {}", f["text"].as_str().unwrap_or(""))).collect();
-        format!(
-            "## Long-term memory\nFacts the user asked you to remember earlier. Use them only when \
-             relevant; never invent a memory or mention this block.\n{}",
-            lines.join("\n")
-        )
     }
 
     // -- council runs -------------------------------------------------------------
@@ -628,7 +648,7 @@ mod tests {
         m.add_fact("لون سيارتي أزرق", "", "user", "core").unwrap();
         let found = m.search_facts("ما هي وظيفتي", 5, false).unwrap();
         assert_eq!(found[0]["id"], id);
-        assert!(m.recall_block("سيارتي", None).contains("أزرق"));
+        assert!(m.recall_block("سيارتي", "", 5).contains("أزرق"));
         m.set_tier(id, "archive").unwrap();
         assert!(m.search_facts("مهندس", 5, false).unwrap().is_empty());
         assert_eq!(m.restore(id).unwrap(), "core");

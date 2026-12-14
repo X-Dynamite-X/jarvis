@@ -267,8 +267,23 @@ restore_history = true
 save_turns = true
 auto_recall = true           # inject relevant facts into the system prompt
 recall_limit = 5
+# Quiet conversations are read in the background into a graph of the people, projects,
+# places and topics in them; each turn then gets only the part of memory it touches.
+organize = true
+organizer_model = "ollama/qwen3.5:9b"   # empty = the conversation's model
+organize_quiet_minutes = 10             # read a conversation once nothing was said for this long
 # Optional Ollama embedding model for vector semantic search (e.g. "nomic-embed-text")
 embedding_model = "nomic-embed-text"
+
+# ------------------------------------------------------------------ obsidian
+# Memory as linked pages of an Obsidian vault: one page per person, project, place and
+# topic, per conversation (its summary only) and per area. Edit a fact line, remove it or
+# add one, and Jarvis reads it back; write freely under "ملاحظاتي". `jarvis memory vault`.
+[obsidian]
+vault = "~/Documents/Obsidian"   # empty = no vault
+folder = "Jarvis"                # Jarvis writes only inside this folder of the vault
+notes = true                     # Jarvis's notes live in <vault>/<folder>/Notes
+sync_seconds = 60
 
 # ------------------------------------------------------------------- council
 [council]
@@ -381,7 +396,7 @@ message = ["schedule", "digest", "research"]
 [knowledge]
 # Folders of your documents Jarvis may search (PDF, Word, Excel, slides, text).
 # Or: `jarvis index add ~/Documents/work`. Your whole home is never indexed by default.
-folders = []
+folders = ["~/Documents/Obsidian"]
 # Ollama embedding model for search by meaning (e.g. "bge-m3"); empty = by words only.
 # After changing it: `jarvis index rebuild`.
 embedding_model = ""

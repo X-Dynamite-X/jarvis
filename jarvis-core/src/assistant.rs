@@ -556,9 +556,19 @@ impl Assistant {
             }
         }
         if let (Some(memory), false, true, false) = (&self.memory, self.incognito(), self.settings.memory.auto_recall, guest) {
-            let block = memory.recall_block(text, Some(self.settings.memory.recall_limit));
-            if !block.is_empty() {
-                attached = format!("{block}\n\n## User message\n{attached}");
+            // Only the part of memory this message touches, and what was said in this
+            // conversation before the turns the model sees.
+            let shown = turn_messages.iter().filter(|m| m.role == "user").count();
+            let mut blocks = vec![];
+            if let Some(earlier) = memory.earlier_summary(&cid, shown) {
+                blocks.push(format!("## Earlier in this conversation\n{earlier}"));
+            }
+            let recalled = memory.recall_block(text, &cid, self.settings.memory.recall_limit);
+            if !recalled.is_empty() {
+                blocks.push(recalled);
+            }
+            if !blocks.is_empty() {
+                attached = format!("{}\n\n## User message\n{attached}", blocks.join("\n\n"));
             }
         }
         // Small local models drift back to the language of earlier turns.

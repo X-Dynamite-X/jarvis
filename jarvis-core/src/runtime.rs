@@ -420,6 +420,7 @@ impl Runtime {
         });
         let every = std::time::Duration::from_secs(self.settings.knowledge.rescan_seconds.max(10));
         self.knowledge.start_watch(every);
+        self.start_memory_graph();
         // The island: a small bar at the top of the screen with Jarvis's state and buttons.
         if self.settings.raw.get("desktop").and_then(|d| d.get("island")).and_then(|i| i.as_bool()).unwrap_or(false) {
             crate::point::keep_running("--island");
@@ -430,6 +431,29 @@ impl Runtime {
             notifier.start();
             let _ = self.twring_notifier.set(notifier);
         }
+    }
+
+    /// The memory graph: quiet conversations are read into it in the background, and it
+    /// is kept as pages of the Obsidian vault when one is set.
+    fn start_memory_graph(&self) {
+        use std::time::Duration;
+        let Some(memory) = self.memory.clone() else { return };
+        let config = &self.settings.memory;
+        if config.organize {
+            let reader = Arc::new(crate::memory::organize::ModelReader { quick: self.quick.clone(), model: config.organizer_model.clone() });
+            let quiet = Duration::from_secs(config.organize_quiet_minutes.max(1) * 60);
+            let names = assistant_names(&self.settings);
+            crate::memory::organize::Organizer::new(memory.clone(), reader, names, quiet).start(Duration::from_secs(300), self.bus.clone());
+        }
+        let Some(vault) = crate::obsidian::Vault::from_settings(&self.settings) else { return };
+        if self.settings.obsidian.notes {
+            let data = self.settings.app.data_path();
+            let copied = crate::obsidian::adopt_notes(&data.join("workspace").join("notes"), &self.settings.notes_path(&data));
+            if copied > 0 {
+                tracing::info!("obsidian: {copied} notes copied into the vault");
+            }
+        }
+        Arc::new(vault).start(memory, Duration::from_secs(self.settings.obsidian.sync_seconds.max(10)));
     }
 
     /// The private Telegram bot, when it is on and `.env` has its token and owner ids. It
@@ -619,6 +643,12 @@ impl Runtime {
 
 /// The digest's audio, in the voice the user chose.
 /// One or two sentences on what changed in a watched page, by the active model.
+/// What the assistant is called (the app's name and the one the user gave it).
+pub fn assistant_names(settings: &Settings) -> Vec<String> {
+    let identity = crate::voice::identity::resolve(settings, &crate::assistant::load_profile(settings));
+    vec![settings.app.name.clone(), identity.assistant_name]
+}
+
 fn change_describer(model: Arc<QuickModel>) -> Describe {
     Arc::new(move |label, before, after| {
         let model = model.clone();

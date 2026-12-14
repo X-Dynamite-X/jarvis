@@ -2,7 +2,7 @@
 //! the morning digest and proactive offers.
 //!
 //! Files, in the Python version's layout under the data folder:
-//! `workspace/notes/*.md`, `workspace/reminders.json`, `tasks.json`, `modes.json`,
+//! `workspace/notes/*.md` (or the Obsidian vault's Notes folder), `workspace/reminders.json`, `tasks.json`, `modes.json`,
 //! `proactive.json`, `habits.json`, `digest/<day>.json`.
 
 pub mod calendar;
@@ -76,7 +76,7 @@ impl Life {
     pub fn new(needs: Needs) -> Self {
         let Needs { data, settings, bus, model, incognito, render } = needs;
         let workspace = data.join("workspace");
-        let notes = Notes::new(workspace.join("notes"));
+        let notes = Notes::new(settings.notes_path(data));
         let reminders = Arc::new(Reminders::new(JsonFile::new(workspace.join("reminders.json")), Some(bus.clone())));
         let tasks = Arc::new(Tasks::new(JsonFile::new(data.join("tasks.json"))));
         let calendar = settings.calendar.enabled.then(|| Arc::new(Calendar::new(settings.calendar.write)));

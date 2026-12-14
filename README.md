@@ -37,7 +37,7 @@ The desktop app then opens that Jarvis instead of starting a second one. `jarvis
 refuses to start while another Jarvis runs. `<data>/server.json` says where the running
 one listens; `scripts/twring_turn.py` reads it.
 
-Other commands: `jarvis memory` (list, search, add, forget, clear), `jarvis device`
+Other commands: `jarvis memory` (list, search, add, forget, clear, organize, explore, vault), `jarvis device`
 (a key for your phone or tablet, removable one by one), `jarvis hermes` (status, models,
 on/off, skills, update, rollback), `jarvis models`, `jarvis config` (`--prompt`),
 `jarvis council "task"`, `jarvis popup` (`--install-hotkey` on XFCE), `jarvis backup`,
@@ -81,6 +81,8 @@ start.
 | `providers/` | Ollama, OpenAI-compatible, Anthropic (prompt cache), Gemini. All stream and call tools. |
 | `assistant.rs` | one conversation: recall, streaming, tool rounds, saved turns |
 | `memory.rs`, `textsim.rs` | SQLite memory (Jarvis's schema and FTS), Arabic-aware recall |
+| `memory/` | layers (`tiers.rs`), the memory graph (`graph.rs`), reading conversations into it (`organize.rs`), what a turn recalls (`recall.rs`) |
+| `obsidian.rs` | memory as pages of an Obsidian vault, and the user's edits read back |
 | `tools/shell_policy.rs` | the bash parser that decides read / write / danger / blocked |
 | `tools/exec.rs` | clean environment, process-group kill, bubblewrap sandbox |
 | `tools/{files,shell,system,web,memory_tools,utility}.rs` | the tools (`calc.rs`: the safe calculator) |
@@ -243,6 +245,35 @@ Turn it on by voice ("شغّل الإيماءات"), with the island's hand butt
 - **Settings:** `[gestures]` picks the camera, the speed, whether to watch the arms, and
   the action of each gesture marked * (see the list in `config/jarvis.toml`).
 - **Limits:** X11 only.
+
+## Memory graph and Obsidian
+
+Memory works like a knowledge graph. When nothing has been said for a while
+(`organize_quiet_minutes`), a model reads each conversation that grew since it was last
+read: only what was said, from where it left off (`organizer_model`; by default a local
+one, so nothing leaves the machine). It writes a title and a summary, and names the
+people, projects, places and topics that matter, how they relate, and lasting facts.
+They become nodes, links and facts; nodes that hang together form areas, and each
+conversation joins the area it talks about most.
+
+A turn reads only what relates to it. The message's words find a few nodes through the
+full-text index, and recall walks one step to their strongest links, taking each node's
+facts and the summaries of past conversations about them. All of this stays within about
+700 tokens. When old turns of the current conversation have dropped out of the window,
+its summary stands in for them. The model asks for more when it needs it:
+`memory_explore` (around a subject), `memory_explain` (one thing), `memory_path` (how two
+things connect) and `conversation_read` (a past conversation, or only its turns about
+something). `jarvis memory explore "…"` shows what a message would get.
+
+With `[obsidian] vault` set, the graph is kept as pages in the vault's `Jarvis/` folder.
+Nothing outside that folder is touched. There is a home page (`ذاكرة Jarvis.md`), one
+page per person, project, place and topic with `[[links]]`, one per area, and one per
+conversation (its summary and links, never the conversation itself). Obsidian's graph
+view draws it. Edits come back: change a fact line, remove it (it is archived) or add one;
+rewrite a summary and Jarvis keeps your words. Anything under «ملاحظاتي» stays as you
+wrote it, and a page you changed is copied to `.history` before it is written again.
+Jarvis's notes live in `Jarvis/Notes`. `jarvis memory vault` syncs at once; otherwise the
+vault is checked every `sync_seconds`.
 
 ## Pictures and files
 

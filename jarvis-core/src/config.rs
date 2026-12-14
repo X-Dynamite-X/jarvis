@@ -191,6 +191,13 @@ pub struct MemoryConfig {
     pub save_turns: bool,
     pub auto_recall: bool,
     pub recall_limit: usize,
+    /// Read quiet conversations in the background into the memory graph
+    /// (`crate::memory::organize`).
+    pub organize: bool,
+    /// The model that reads them; empty = the conversation's model.
+    pub organizer_model: String,
+    /// How long nothing must have been said before a conversation is read.
+    pub organize_quiet_minutes: u64,
 }
 
 impl Default for MemoryConfig {
@@ -203,7 +210,38 @@ impl Default for MemoryConfig {
             save_turns: true,
             auto_recall: true,
             recall_limit: 5,
+            organize: true,
+            organizer_model: String::new(),
+            organize_quiet_minutes: 10,
         }
+    }
+}
+
+/// Jarvis's memory as pages of an Obsidian vault (`crate::obsidian`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ObsidianConfig {
+    /// The vault folder; empty = no vault.
+    pub vault: String,
+    /// The folder inside the vault Jarvis writes in; nothing outside it is touched.
+    pub folder: String,
+    /// Keep Jarvis's notes in `<folder>/Notes` of the vault.
+    pub notes: bool,
+    pub sync_seconds: u64,
+}
+
+impl Default for ObsidianConfig {
+    fn default() -> Self {
+        Self { vault: String::new(), folder: "Jarvis".into(), notes: true, sync_seconds: 60 }
+    }
+}
+
+impl ObsidianConfig {
+    /// Jarvis's folder in the vault, when there is a vault.
+    pub fn root(&self) -> Option<PathBuf> {
+        let folder = self.folder.trim().trim_matches('/');
+        let folder = if folder.is_empty() || folder.split('/').any(|part| part == "..") { "Jarvis" } else { folder };
+        (!self.vault.trim().is_empty()).then(|| expand(self.vault.trim()).join(folder))
     }
 }
 
@@ -568,6 +606,7 @@ pub struct Settings {
     pub skills: SkillsConfig,
     pub mcp: McpConfig,
     pub knowledge: KnowledgeConfig,
+    pub obsidian: ObsidianConfig,
     pub budget: BudgetConfig,
     pub telegram: TelegramConfig,
     pub twring: TwringConfig,
@@ -600,6 +639,7 @@ impl Default for Settings {
             skills: SkillsConfig::default(),
             mcp: McpConfig::default(),
             knowledge: KnowledgeConfig::default(),
+            obsidian: ObsidianConfig::default(),
             budget: BudgetConfig::default(),
             telegram: TelegramConfig::default(),
             twring: TwringConfig::default(),
@@ -630,6 +670,15 @@ impl Settings {
             self.app.data_path().join("memory.db")
         } else {
             expand(&self.memory.path)
+        }
+    }
+
+    /// Where Jarvis's notes live: the vault's Notes folder when `[obsidian] notes` is on,
+    /// else `<data>/workspace/notes`.
+    pub fn notes_path(&self, data: &Path) -> PathBuf {
+        match self.obsidian.root().filter(|_| self.obsidian.notes) {
+            Some(root) => root.join(crate::obsidian::NOTES),
+            None => data.join("workspace").join("notes"),
         }
     }
 
