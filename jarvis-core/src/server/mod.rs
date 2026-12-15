@@ -13,6 +13,7 @@ mod mcp_routes;
 mod skill_routes;
 mod twring_routes;
 mod day_routes;
+mod desk_routes;
 mod desktop_routes;
 mod google_routes;
 mod life_routes;
@@ -158,7 +159,7 @@ async fn index(State(state): Shared) -> Response {
     let version = env!("CARGO_PKG_VERSION");
     let mut page = page.replace("__JARVIS_TOKEN__", &html_escape::encode_double_quoted_attribute(&state.token));
     for asset in ["styles.css", "i18n.js", "ui.js", "views.js", "voice-model.js", "sections.js",
-                  "extras.js", "skills.js", "calendar.js", "research.js", "voice-web.js", "app.js"] {
+                  "extras.js", "skills.js", "calendar.js", "research.js", "desk.js", "voice-web.js", "app.js"] {
         page = page.replace(&format!("/static/{asset}\""), &format!("/static/{asset}?v={version}\""));
     }
     let cookie = format!("jarvis_token={}; SameSite=Strict; Path=/; HttpOnly", state.token);
@@ -180,6 +181,7 @@ pub fn router(state: AppState) -> Router {
         .merge(desktop_routes::routes())
         .merge(google_routes::routes())
         .merge(day_routes::routes())
+        .merge(desk_routes::routes())
         .merge(agent_routes::routes())
         .merge(hermes_routes::routes())
         .merge(skill_routes::routes())

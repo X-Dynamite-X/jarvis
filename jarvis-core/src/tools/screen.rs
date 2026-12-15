@@ -811,10 +811,13 @@ where
 }
 
 /// A picture file as base64 PNG, no side longer than `MAX_VISION_DIMENSION`.
-async fn picture_for_vision(path: &Path) -> Result<String, String> {
+pub async fn picture_for_vision(path: &Path) -> Result<String, String> {
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        let picture = image::open(&path).map_err(|e| format!("{} is not a picture I can read: {e}", path.display()))?;
+        let unreadable = |e: String| format!("{} is not a picture I can read: {e}", path.display());
+        // By its content: the name may have no extension, or a wrong one.
+        let reader = image::ImageReader::open(&path).and_then(image::ImageReader::with_guessed_format).map_err(|e| unreadable(e.to_string()))?;
+        let picture = reader.decode().map_err(|e| unreadable(e.to_string()))?;
         let picture = if picture.width() > MAX_VISION_DIMENSION || picture.height() > MAX_VISION_DIMENSION {
             picture.resize(MAX_VISION_DIMENSION, MAX_VISION_DIMENSION, image::imageops::FilterType::Triangle)
         } else {

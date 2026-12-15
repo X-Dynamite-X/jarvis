@@ -94,6 +94,10 @@
           <svg class="nav-ico" viewBox="0 0 20 20"><path d="M10 2.8l2 4.2 4.6.6-3.3 3.2.8 4.6-4.1-2.2-4.1 2.2.8-4.6L3.4 7.6 8 7l2-4.2z"/></svg>
           <span data-i18n="navProactive">Proactive &amp; Apps</span>
         </button>
+        <button class="nav-item" type="button" data-view="desk">
+          <svg class="nav-ico" viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="10" rx="1.5"/><circle cx="10" cy="8.5" r="2.2"/><path d="M7 16.5h6"/></svg>
+          <span data-i18n="navDesk">Devices &amp; Guard</span>
+        </button>
         <button class="nav-item" type="button" data-view="inbox">
           <svg class="nav-ico" viewBox="0 0 20 20"><rect x="2.5" y="4.5" width="15" height="11" rx="1.6"/><path d="M3 5.5l7 5.2 7-5.2"/></svg>
           <span data-i18n="navInbox">Mail</span>
@@ -782,6 +786,15 @@
         </section>
 
         <!-- ========== VIEW 16: SECURITY ========== -->
+        <section class="view" id="view-desk" data-view-panel="desk">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navDesk">Devices &amp; Guard</h1>
+              <p class="subview-sub" data-i18n="deskSub">The guard, meetings, watches, their settings and your devices</p>
+            </div>
+          </div>
+          <div class="section-mount" id="deskSectionRoot"></div>
+        </section>
         <section class="view" id="view-security" data-view-panel="security">
           <div class="subview-header">
             <div>
@@ -1072,6 +1085,7 @@
   <script src="/static/skills.js" defer></script>
   <script src="/static/calendar.js" defer></script>
   <script src="/static/research.js" defer></script>
+  <script src="/static/desk.js" defer></script>
   <script src="/static/voice-web.js" defer></script>
   <script src="/static/app.js" defer></script>
 </body>

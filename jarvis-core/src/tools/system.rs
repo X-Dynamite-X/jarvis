@@ -9,6 +9,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 
 use super::exec::{detach, run, which};
+use super::settings_undo::{remember, Setting};
 use super::{arg_bool, arg_i64, arg_str, schema, Assessment, Registry, Tool};
 use crate::events::EventBus;
 use crate::permissions::Risk;
@@ -94,14 +95,22 @@ async fn get_volume() -> Result<String, String> {
     if out.code != 0 {
         return Ok(failure(&out, "reading volume"));
     }
-    let muted = cmd(&["pactl", "get-sink-mute", "@DEFAULT_SINK@"], 8, None).await;
-    let suffix = if muted.code == 0 && muted.stdout.to_lowercase().contains("yes") { " (muted)" } else { "" };
+    let suffix = if muted().await == Some(true) { " (muted)" } else { "" };
     Ok(format!("{}%{suffix}", percent(&out.stdout).map_or("?".into(), |p| p.to_string())))
+}
+
+async fn muted() -> Option<bool> {
+    let out = cmd(&["pactl", "get-sink-mute", "@DEFAULT_SINK@"], 8, None).await;
+    (out.code == 0).then(|| out.stdout.to_lowercase().contains("yes"))
 }
 
 async fn set_volume(args: Value) -> Result<String, String> {
     let level = arg_i64(&args, "level", 50).clamp(0, 150);
+    let before = percent(&cmd(&["pactl", "get-sink-volume", "@DEFAULT_SINK@"], 8, None).await.stdout);
     let out = cmd(&["pactl", "set-sink-volume", "@DEFAULT_SINK@", &format!("{level}%")], 8, None).await;
+    if let Some(before) = before.filter(|_| out.code == 0) {
+        remember(Setting::Volume(before));
+    }
     Ok(if out.code != 0 { failure(&out, "setting volume") } else { format!("volume set to {level}%") })
 }
 
@@ -109,7 +118,11 @@ async fn mute(args: Value) -> Result<String, String> {
     let mode = if arg_bool(&args, "toggle", true) { "toggle".to_string() } else {
         match arg_str(&args, "mode").as_str() { "" => "toggle".into(), m => m.to_string() }
     };
+    let before = muted().await;
     let out = cmd(&["pactl", "set-sink-mute", "@DEFAULT_SINK@", &mode], 8, None).await;
+    if let Some(before) = before.filter(|_| out.code == 0) {
+        remember(Setting::Muted(before));
+    }
     Ok(if out.code != 0 { failure(&out, "muting") } else { "audio mute toggled".into() })
 }
 
@@ -194,17 +207,29 @@ async fn set_brightness(args: Value) -> Result<String, String> {
     } else {
         format!("{:+}%", arg_i64(&args, "delta", 10))
     };
+    let before = cmd(&["brightnessctl", "get"], 5, None).await.stdout.trim().parse().ok();
     let out = cmd(&["brightnessctl", "set", &target], 5, None).await;
+    if let Some(before) = before.filter(|_| out.code == 0) {
+        remember(Setting::Brightness(before));
+    }
     Ok(if out.code != 0 { failure(&out, "setting brightness") } else { format!("brightness set to {target}") })
 }
 
-async fn lock_screen() -> Result<String, String> {
-    for argv in [vec!["loginctl", "lock-session"], vec!["xflock4"], vec!["dm-tool", "lock"]] {
+/// Lock the screen. `loginctl` says yes even when no locker listens to it, so the
+/// desktop's own command goes first.
+pub async fn lock_screen() -> Result<String, String> {
+    // Asked of the running session: a systemd service is not told XDG_CURRENT_DESKTOP.
+    let xfce = cmd(&["pgrep", "-x", "xfce4-session"], 5, None).await.code == 0;
+    let mut ways = vec![vec!["loginctl", "lock-session"], vec!["xflock4"], vec!["dm-tool", "lock"]];
+    if xfce {
+        ways.swap(0, 1);
+    }
+    for argv in ways {
         if which(argv[0]).is_some() && cmd(&argv, 8, None).await.code == 0 {
             return Ok("screen locked".into());
         }
     }
-    Ok("could not lock the screen".into())
+    Err("could not lock the screen".into())
 }
 
 async fn clipboard_read() -> Result<String, String> {
@@ -378,6 +403,15 @@ async fn network_info() -> Result<String, String> {
     Ok(if lines.is_empty() { "network information unavailable".into() } else { lines.join("\n") })
 }
 
+async fn radio_on(device: &str) -> Option<bool> {
+    if device == "wifi" {
+        let out = cmd(&["nmcli", "radio", "wifi"], 8, None).await;
+        return (out.code == 0).then(|| out.stdout.trim() == "enabled");
+    }
+    let out = cmd(&["rfkill", "--noheadings", "--output", "SOFT", "list", device], 8, None).await;
+    (out.code == 0 && !out.stdout.is_empty()).then(|| out.stdout.lines().any(|l| l.trim() == "unblocked"))
+}
+
 async fn set_radio(args: Value) -> Result<String, String> {
     let device = arg_str(&args, "device").to_lowercase();
     let state = arg_str(&args, "state").to_lowercase();
@@ -393,7 +427,11 @@ async fn set_radio(args: Value) -> Result<String, String> {
     } else {
         return Ok("no tool available to control radios (install network-manager or rfkill)".into());
     };
+    let before = radio_on(&device).await;
     let out = run(&argv, Duration::from_secs(15), None, None, None).await;
+    if let Some(on) = before.filter(|_| out.code == 0) {
+        remember(Setting::Radio { device: device.clone(), on });
+    }
     Ok(if out.code != 0 { failure(&out, &format!("turning {device} {state}")) } else { format!("{device} turned {state}") })
 }
 

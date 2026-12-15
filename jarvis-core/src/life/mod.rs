@@ -5,12 +5,14 @@
 //! `workspace/notes/*.md` (or the Obsidian vault's Notes folder), `workspace/reminders.json`, `tasks.json`, `modes.json`,
 //! `proactive.json`, `habits.json`, `digest/<day>.json`.
 
+pub mod breaks;
 pub mod calendar;
 mod day_tools;
 pub mod digest;
 mod google_tools;
 pub mod habits;
 pub mod inbox;
+pub mod meetings;
 pub mod modes;
 pub mod notes;
 pub mod proactive;
@@ -91,7 +93,10 @@ impl Life {
             // While a game is played the assistant speaks as its gaming buddy.
             proactive: Arc::new(
                 Proactive::new(data.join("proactive.json"), bus.clone(), reminders.clone(), incognito.clone())
-                    .on_gaming(crate::voice::identity::set_gaming)
+                    .on_gaming(|playing| {
+                        crate::voice::identity::set_gaming(playing);
+                        crate::tools::power_profile::game(playing);
+                    })
                     .with_habits(habits.clone()),
             ),
             habits,

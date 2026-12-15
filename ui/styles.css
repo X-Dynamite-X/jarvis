@@ -2251,3 +2251,54 @@ html[lang="ar"] .gsearch-group { letter-spacing: 0; }
 .ui-dialog .sk-form textarea.hud-input { width: 100%; resize: vertical; }
 #view-tools > .split-2:not(.skills-split) { flex: none; height: 440px; }
 #view-tools { overflow-y: auto; }
+
+/* ---------- Devices & guard ---------- */
+.desk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+/* Latin text in an Arabic page keeps its order but stays on the right. */
+[dir="rtl"] .desk-grid div[dir="auto"] { text-align: right; }
+.desk-hint { margin: 0 0 8px; }
+.desk-gap { margin-top: 10px; }
+.desk-list { margin-top: 8px; max-height: 380px; }
+.desk-list .row-card { flex-shrink: 0; }
+.desk-tall { align-items: flex-start; }
+.desk-lines { white-space: pre-line; }
+.inline-form .desk-number { flex: 0 1 110px; min-width: 90px; }
+.desk-summary {
+  margin-top: 8px;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  line-height: 1.7;
+  font-size: 12.5px;
+}
+.desk-shots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+.desk-shot { margin: 0; }
+.desk-shot img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; }
+.desk-shot figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.desk-notices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  margin: 4px 0 0;
+  padding: 8px 11px;
+  border: 1px solid rgba(34, 211, 238, 0.16);
+  border-radius: 8px;
+}
+.desk-notices legend { padding: 0 5px; font-size: 11.5px; color: var(--text-dim); }

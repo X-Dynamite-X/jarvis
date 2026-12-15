@@ -1221,6 +1221,21 @@
       case "speech_interrupted": subtitle(""); break;
       case "reminder": toast(tr("reminderFired", { t: m.text || "" }), "warn"); break;
       case "timer": toast(tr("timerFired", { t: m.label || m.message || "" }), "warn"); break;
+      case "break_reminder": toast(m.text || ""); break;
+      case "hardware_hot":
+      case "guard_alert": toast(m.text || "", "err"); break;
+      case "guard":
+        toast(document.documentElement.lang === "ar" ? (m.active ? "الحراسة تعمل" : "انتهت الحراسة") : (m.active ? "The guard is on" : "The guard is off"));
+        break;
+      case "meeting":
+        toast(document.documentElement.lang === "ar"
+          ? (m.active ? `يُسجَّل الآن: ${m.title || ""}` : `انتهى التسجيل، أكتب الملخص: ${m.title || ""}`)
+          : (m.active ? `Recording: ${m.title || ""}` : `Recording ended, writing it up: ${m.title || ""}`), m.active ? "warn" : undefined);
+        break;
+      case "meeting_done":
+        if (m.state === "done") toast(document.documentElement.lang === "ar" ? `ملخص «${m.note || m.title || ""}» في ملاحظاتك` : `The write-up of “${m.note || m.title || ""}” is in your notes`);
+        else toast(`${m.title || ""}: ${m.error || ""}`, "err");
+        break;
       case "download_done": toast(tr("downloadDone", { n: m.name || "" })); break;
       case "task_run":
         if (m.run && m.run.state === "waiting" && m.run.question) toast(tr("runWaiting", { q: m.run.question }), "warn");

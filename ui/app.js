@@ -123,6 +123,7 @@
     });
     $("sidebar")?.classList.remove("open");
     window.JarvisExtras?.onViewChange(viewName);
+    window.JarvisDesk?.onViewChange(viewName);
     loadViewData(viewName);
   }
 
@@ -270,6 +271,8 @@
         window.JarvisSections?.loadCouncil();
       } else if (viewName === "proactive") {
         window.JarvisSections?.loadProactiveApps();
+      } else if (viewName === "desk") {
+        await window.JarvisDesk?.open();
       } else {
         await window.JarvisExtras?.loadView(viewName);
       }
@@ -994,6 +997,7 @@
     // Forward to modular controllers
     window.JarvisVoiceModel?.handleEvent(msg);
     window.JarvisExtras?.handleEvent(msg);
+    window.JarvisDesk?.handleEvent(msg);
     if (String(type || "").startsWith("council")) {
       window.JarvisSections?.handleCouncilEvent(msg);
     }

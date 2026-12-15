@@ -9,6 +9,7 @@ pub mod audio;
 pub mod tts;
 pub mod wake;
 pub mod stt;
+pub mod listen;
 pub mod pipeline;
 pub mod speaker;
 pub mod credits;
