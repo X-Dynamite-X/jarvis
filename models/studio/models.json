@@ -1,0 +1,92 @@
+{
+  "models": [
+    {
+      "file": "flux-2-klein-4b-Q4_0.gguf",
+      "kind": "image",
+      "use": "FLUX.2 klein 4B: draws the picture",
+      "repo": "leejet/FLUX.2-klein-4B-GGUF",
+      "revision": "3b1f5a9dc3abb32238b053aeb3d823c30afdacbd",
+      "url": "https://huggingface.co/leejet/FLUX.2-klein-4B-GGUF/resolve/3b1f5a9dc3abb32238b053aeb3d823c30afdacbd/flux-2-klein-4b-Q4_0.gguf",
+      "bytes": 2460378560,
+      "sha256": "d1023499ef3f2f82ff7c50e6778495195c1b6cc34835741778868428111f9ff4",
+      "license": "apache-2.0"
+    },
+    {
+      "file": "flux2-vae.safetensors",
+      "kind": "image",
+      "use": "VAE of FLUX.2 klein",
+      "repo": "Comfy-Org/flux2-klein-4B",
+      "revision": "5b3abca5c0dc1ecd4eaf3340868d09063fc1c965",
+      "url": "https://huggingface.co/Comfy-Org/flux2-klein-4B/resolve/5b3abca5c0dc1ecd4eaf3340868d09063fc1c965/split_files/vae/flux2-vae.safetensors",
+      "bytes": 336211292,
+      "sha256": "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3",
+      "license": "apache-2.0"
+    },
+    {
+      "file": "z_image_turbo-Q4_0.gguf",
+      "kind": "image",
+      "use": "Z-Image Turbo: draws the picture",
+      "repo": "leejet/Z-Image-Turbo-GGUF",
+      "revision": "c61c0e422dc8b541b7548cf33a4ef8302b0f8085",
+      "url": "https://huggingface.co/leejet/Z-Image-Turbo-GGUF/resolve/c61c0e422dc8b541b7548cf33a4ef8302b0f8085/z_image_turbo-Q4_0.gguf",
+      "bytes": 3683370944,
+      "sha256": "2bc57986874c84f7ec6d02d9d7070a53b0029954a0e38a6e1342eb91095572f5",
+      "license": "apache-2.0"
+    },
+    {
+      "file": "ae.safetensors",
+      "kind": "image",
+      "use": "VAE of Z-Image Turbo",
+      "repo": "Comfy-Org/z_image_turbo",
+      "revision": "6fc90a3b1b653e935a0d175e260736de25b84df5",
+      "url": "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/vae/ae.safetensors",
+      "bytes": 335304388,
+      "sha256": "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38",
+      "license": "apache-2.0"
+    },
+    {
+      "file": "Qwen3-4B-Q4_K_M.gguf",
+      "kind": "image",
+      "use": "Qwen3 4B: reads the prompt, for both image models",
+      "repo": "unsloth/Qwen3-4B-GGUF",
+      "revision": "22c9fc8a8c7700b76a1789366280a6a5a1ad1120",
+      "url": "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/22c9fc8a8c7700b76a1789366280a6a5a1ad1120/Qwen3-4B-Q4_K_M.gguf",
+      "bytes": 2497281312,
+      "sha256": "f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a",
+      "license": "apache-2.0"
+    },
+    {
+      "file": "wan2.1_t2v_1.3B_fp16.safetensors",
+      "kind": "video",
+      "use": "Wan 2.1 1.3B: makes the clip",
+      "repo": "Comfy-Org/Wan_2.1_ComfyUI_repackaged",
+      "revision": "d6258323e18f14c60d37899da97ca555f3118259",
+      "url": "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/d6258323e18f14c60d37899da97ca555f3118259/split_files/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors",
+      "bytes": 2838303560,
+      "sha256": "be531024cd9018cb5b48c40cfbb6a6191645b1c792eb8bf4f8c1c6e10f924dc5",
+      "license": "apache-2.0"
+    },
+    {
+      "file": "wan_2.1_vae.safetensors",
+      "kind": "video",
+      "use": "VAE of Wan 2.1",
+      "repo": "Comfy-Org/Wan_2.1_ComfyUI_repackaged",
+      "revision": "d6258323e18f14c60d37899da97ca555f3118259",
+      "url": "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/d6258323e18f14c60d37899da97ca555f3118259/split_files/vae/wan_2.1_vae.safetensors",
+      "bytes": 253815318,
+      "sha256": "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b",
+      "license": "apache-2.0"
+    },
+    {
+      "file": "umt5-xxl-encoder-Q4_K_M.gguf",
+      "kind": "video",
+      "use": "UMT5-XXL: reads the prompt for Wan 2.1",
+      "repo": "city96/umt5-xxl-encoder-gguf",
+      "revision": "b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7",
+      "url": "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7/umt5-xxl-encoder-Q4_K_M.gguf",
+      "bytes": 3655145312,
+      "sha256": "17cf97a5bbbc60a646d6105b832b6f657ce904a8a1ad970e4b59df0c67584a40",
+      "license": "apache-2.0"
+    }
+  ]
+}

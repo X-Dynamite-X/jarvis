@@ -311,6 +311,34 @@ with `image_look`, which also works for any picture on disk. Deleting or clearin
 conversation deletes them. In incognito mode, files are kept in a temporary folder and
 pictures are not kept at all.
 
+## Local studio (in progress)
+
+Pictures and short videos made on this computer with the open-source
+[stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT). The
+models are too big for git, so they are downloaded apart (about 16 GB in all):
+
+| File | For | Size |
+|---|---|---|
+| `flux-2-klein-4b-Q4_0.gguf` | pictures: FLUX.2 klein 4B | 2.46 GB |
+| `flux2-vae.safetensors` | pictures: VAE of FLUX.2 klein | 0.34 GB |
+| `z_image_turbo-Q4_0.gguf` | pictures: Z-Image Turbo | 3.68 GB |
+| `ae.safetensors` | pictures: VAE of Z-Image Turbo | 0.34 GB |
+| `Qwen3-4B-Q4_K_M.gguf` | pictures: reads the prompt for both models | 2.50 GB |
+| `wan2.1_t2v_1.3B_fp16.safetensors` | video: Wan 2.1 1.3B | 2.84 GB |
+| `wan_2.1_vae.safetensors` | video: VAE of Wan 2.1 | 0.25 GB |
+| `umt5-xxl-encoder-Q4_K_M.gguf` | video: reads the prompt for Wan 2.1 | 3.66 GB |
+
+```bash
+python3 scripts/studio_models.py                # download what is missing, check each file
+python3 scripts/studio_models.py --only image   # only the picture models
+python3 scripts/studio_models.py --list         # names, sizes, licences and links
+python3 scripts/studio_models.py --check        # check the files already here
+```
+
+They go to `~/my-ai/studio/models` (`--dir` for another folder). The links, fixed
+revisions and SHA-256 sums are in `models/studio/models.json`. All eight are listed as
+Apache 2.0 on Hugging Face.
+
 ## Differences from Jarvis today
 
 - **Voice:** Rust-native engines only. XTTS, Audar and Kokoro are not ported (decided
