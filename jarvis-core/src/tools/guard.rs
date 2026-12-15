@@ -28,8 +28,12 @@ use crate::gestures::Gestures;
 use crate::permissions::Risk;
 
 const LOOK_EVERY: Duration = Duration::from_millis(500);
-/// Looks in a row with someone in view before it is an alarm.
-const SURE: u32 = 3;
+/// An alarm needs this much: each look at a stranger in a row counts 2, at someone who
+/// cannot be made out 1 (so the owner, coming back, has time to look at the camera).
+const SURE: u32 = 6;
+/// After the owner was recognised, someone who cannot be made out (looking down, turned
+/// away) is taken for them until nobody was in view for this long.
+const OWNER_GONE: Duration = Duration::from_secs(10);
 /// Between two alarms.
 const REST: Duration = Duration::from_secs(60);
 const KEEP: usize = 100;
@@ -40,11 +44,20 @@ const DEFAULT_DELAY: i64 = 15;
 struct Alarm {
     seen: u32,
     last: Option<Instant>,
+    owner: Option<Instant>,
 }
 
 impl Alarm {
     fn look(&mut self, who: Who, now: Instant) -> bool {
-        self.seen = if who == Who::Someone { self.seen + 1 } else { 0 };
+        let owner_here = self.owner.is_some_and(|at| now.duration_since(at) < OWNER_GONE);
+        self.seen = match who {
+            Who::Someone => self.seen + 2,
+            Who::Unclear if !owner_here => self.seen + 1,
+            _ => 0,
+        };
+        if who == Who::Owner || who == Who::Unclear && owner_here {
+            self.owner = Some(now);
+        }
         if self.seen < SURE || self.last.is_some_and(|at| now.duration_since(at) < REST) {
             return false;
         }
@@ -117,7 +130,9 @@ fn watch(device: &str, face: Option<&FaceId>, stop: &AtomicBool, alarms: &mpsc::
         }
         last = Instant::now();
         let who = match face.map(|f| f.who(&frame)) {
-            Some(Ok(Who::Nobody)) | None => if body.body(&frame)?.is_some() { Who::Someone } else { Who::Nobody },
+            // Without an enrolled face anybody is a stranger.
+            None => if body.body(&frame)?.is_some() { Who::Someone } else { Who::Nobody },
+            Some(Ok(Who::Nobody)) => if body.body(&frame)?.is_some() { Who::Unclear } else { Who::Nobody },
             Some(Ok(who)) => who,
             Some(Err(e)) => anyhow::bail!(e),
         };
@@ -209,7 +224,10 @@ impl Guard {
     }
 
     async fn raise(&self, frame: Frame) {
-        let _ = lock_screen().await;
+        // Asked of a locked screen, it would lock once more after the owner unlocks.
+        if !locked().await {
+            let _ = lock_screen().await;
+        }
         let when = chrono::Local::now().format("%H:%M:%S").to_string();
         let text = format!("شخص أمام جهازك الساعة {when}");
         let folder = self.folder.clone();
@@ -275,6 +293,23 @@ mod tests {
         assert_eq!(looks.iter().position(|a| *a), Some(8));
         assert!(!looks[9]);
         assert!(alarm.look(Someone, now + REST));
+    }
+
+    #[test]
+    fn the_owner_may_turn_away() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut alarm = Alarm::default();
+        assert!(!alarm.look(Who::Owner, start));
+        assert!((1..120).all(|s| !alarm.look(Who::Unclear, at(s))), "it is still the owner");
+        // A clear stranger is told at once, whoever was there before.
+        assert_eq!((0..3).map(|_| alarm.look(Who::Someone, at(120))).collect::<Vec<_>>(), [false, false, true]);
+        // The owner left; who comes now is not taken for them.
+        assert!(!alarm.look(Who::Owner, at(200)) && !alarm.look(Who::Nobody, at(201)));
+        assert!((0..6).any(|_| alarm.look(Who::Unclear, at(215))));
+        // Nobody known, and never a clear face: told, only later.
+        let mut alarm = Alarm::default();
+        assert_eq!((0..6).map(|_| alarm.look(Who::Unclear, start)).position(|a| a), Some(5));
     }
 
     #[test]

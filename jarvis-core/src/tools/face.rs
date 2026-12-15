@@ -59,10 +59,21 @@ pub struct Face {
     score: f32,
 }
 
+impl Face {
+    /// Looking at the camera: from the side a face is too little like itself to learn.
+    fn is_straight(&self) -> bool {
+        let [left, right, nose, ..] = self.points;
+        let eyes = right.0 - left.0;
+        eyes > 0.3 * (self.rect[2] - self.rect[0]) && nose.0 > left.0 + 0.2 * eyes && nose.0 < right.0 - 0.2 * eyes
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Who {
     Nobody,
     Owner,
+    /// Someone, but turned away or without a clear face: it may be the owner.
+    Unclear,
     Someone,
 }
 
@@ -224,25 +235,33 @@ impl FaceId {
         sessions.as_mut().map_or_else(|| Err("face models are not loaded".into()), |s| work(s).map_err(|e| e.to_string()))
     }
 
-    /// The largest face's numbers.
-    fn look(&self, frame: &Frame) -> Result<Option<Vec<f32>>, String> {
+    /// The numbers of the only face in view, when it looks at the camera; else what is wrong.
+    fn look(&self, frame: &Frame) -> Result<Result<Vec<f32>, &'static str>, String> {
         self.with(|s| {
             let faces = s.faces(frame)?;
-            faces.first().map(|face| s.read(frame, face)).transpose()
+            Ok(match faces.as_slice() {
+                [] => Err("no face is in view: sit in front of the camera, in good light"),
+                [face] if face.is_straight() => Ok(s.read(frame, face)?),
+                [_] => Err("the face is turned away: look straight at the camera itself, not at the screen"),
+                _ => Err("more than one face is in view: be alone in front of the camera"),
+            })
         })
     }
 
-    /// Whose face is in the frame. Anyone beside the owner counts as someone.
+    /// Whose face is in the frame. A clear stranger beside the owner counts as someone.
     pub fn who(&self, frame: &Frame) -> Result<Who, String> {
         let looks = self.print.read::<Print>().looks;
         self.with(|s| {
             let mut who = Who::Nobody;
             for face in s.faces(frame)? {
                 let numbers = s.read(frame, &face)?;
-                if !looks.iter().any(|l| cosine(l, &numbers) >= SAME) {
+                if looks.iter().any(|l| cosine(l, &numbers) >= SAME) {
+                    who = Who::Owner;
+                } else if looks.is_empty() || face.is_straight() {
                     return Ok(Who::Someone);
+                } else if who == Who::Nobody {
+                    who = Who::Unclear;
                 }
-                who = Who::Owner;
             }
             Ok(who)
         })
@@ -254,9 +273,10 @@ impl FaceId {
         let until = Instant::now() + Duration::from_secs(25);
         let mut looks: Vec<Vec<f32>> = vec![];
         let mut last = Instant::now();
+        let mut problem = "the camera gave no picture";
         while looks.len() < LOOKS {
             if Instant::now() > until {
-                return Err("no clear face in view: sit in front of the camera, in good light, alone".into());
+                return Err(problem.into());
             }
             let Some(frame) = camera.next(Duration::from_secs(5)).map_err(|e| format!("{e} (is another program using the camera?)"))? else { continue };
             // One look a second, so that they differ a little.
@@ -264,9 +284,13 @@ impl FaceId {
                 continue;
             }
             last = Instant::now();
-            let Some(look) = self.look(&frame)? else { continue };
+            let look = match self.look(&frame)? {
+                Ok(look) => look,
+                Err(why) => { problem = why; continue }
+            };
             if looks.iter().any(|l| cosine(l, &look) < SAME) {
-                return Err("two different faces were in view: only you should be in front of the camera".into());
+                problem = "different faces were in view: be alone in front of the camera";
+                continue;
             }
             looks.push(look);
         }
@@ -285,10 +309,10 @@ impl FaceId {
             match self.who(&frame)? {
                 Who::Owner => return Ok("this is the owner".into()),
                 Who::Someone => return Ok("this is not the owner (or someone else is in view too)".into()),
-                Who::Nobody => {}
+                Who::Nobody | Who::Unclear => {}
             }
         }
-        Ok("no face in view".into())
+        Ok("no clear face in view (look straight at the camera)".into())
     }
 }
 
@@ -306,8 +330,8 @@ async fn tool(face: Arc<FaceId>, device: String, args: Value) -> Result<String, 
 
 pub fn register(registry: &mut Registry, face: Arc<FaceId>, device: String) {
     registry.add(
-        Tool::new("face_id", "The owner's face, for the guard: status, enroll (look at the camera for a few seconds; tell the user to sit alone in \
-            good light first), check who is in front of the camera, or forget it. The faceprint stays on this computer.",
+        Tool::new("face_id", "The owner's face, for the guard: status, enroll (tell the user first to sit alone in good light \
+            and look straight at the camera, not the screen, for some seconds), check who is in front of the camera, or forget it. The faceprint stays on this computer.",
             schema(json!({"action": {"type": "string", "enum": ["status", "enroll", "check", "forget"], "default": "status"}}), &[]),
             Risk::Write,
             move |a| tool(face.clone(), device.clone(), a))
@@ -338,6 +362,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_turned_face_is_not_learnt() {
+        // The turned one as a webcam gave it.
+        let face = |rect, points| Face { rect, points, score: 0.8 };
+        let turned = face([380.0, 191.0, 446.0, 287.0], [(424.0, 225.0), (436.0, 223.0), (442.0, 240.0), (425.0, 265.0), (434.0, 260.0)]);
+        let straight = face([300.0, 180.0, 380.0, 290.0], [(322.0, 222.0), (358.0, 223.0), (340.0, 242.0), (325.0, 262.0), (355.0, 263.0)]);
+        assert!(!turned.is_straight() && straight.is_straight());
+    }
+
     /// Needs the models: `JARVIS_FACE_MODELS=<folder> cargo test -- --ignored face`.
     #[test]
     #[ignore]
@@ -348,16 +381,19 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let face = FaceId { folder, ..FaceId::new(data.path()) };
         let whole = frame(image.clone());
-        let look = face.look(&whole).unwrap().expect("a face");
+        // The face in this picture is turned: good to compare, refused for enrolment.
+        let read = |frame: &Frame| face.with(|s| { let found = s.faces(frame)?; s.read(frame, &found[0]) }).unwrap();
+        let look = read(&whole);
+        assert!(face.look(&whole).unwrap().is_err());
         assert_eq!(look.len(), 128);
-        let smaller = face.look(&frame(image.resize(700, 700, image::imageops::FilterType::Triangle).brighten(25))).unwrap().expect("a face");
+        let smaller = read(&frame(image.resize(700, 700, image::imageops::FilterType::Triangle).brighten(25)));
         assert!(cosine(&look, &smaller) > 0.7, "{}", cosine(&look, &smaller));
         assert_eq!(face.who(&whole).unwrap(), Who::Someone, "nobody is enrolled");
         face.print.write(&Print { looks: vec![smaller] }).unwrap();
         assert_eq!(face.who(&whole).unwrap(), Who::Owner);
         // Someone else's numbers are far away.
         face.print.write(&Print { looks: vec![look.iter().rev().copied().collect()] }).unwrap();
-        assert_eq!(face.who(&whole).unwrap(), Who::Someone);
+        assert_eq!(face.who(&whole).unwrap(), Who::Unclear, "not known, but turned away");
         assert_eq!(face.who(&Frame { width: 64, height: 36, rgb: vec![0; 64 * 36 * 3] }).unwrap(), Who::Nobody);
     }
 }

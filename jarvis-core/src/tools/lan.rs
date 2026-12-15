@@ -190,13 +190,23 @@ fn parse_bluetooth(text: &str) -> BTreeMap<String, (String, Option<i64>)> {
     found
 }
 
+/// An adapter that was just switched on takes a moment to say so.
+async fn bluetooth_is_on() -> bool {
+    for pause in [0, 500, 1000, 2000] {
+        tokio::time::sleep(Duration::from_millis(pause)).await;
+        if cmd(&["bluetoothctl", "show"], 10, None).await.stdout.contains("Powered: yes") {
+            return true;
+        }
+    }
+    false
+}
+
 async fn bluetooth(args: Value) -> Result<String, String> {
     if which("bluetoothctl").is_none() {
         return Err("bluetoothctl is not installed (sudo apt install bluez)".into());
     }
     let seconds = arg_i64(&args, "seconds", 10).clamp(5, 30);
-    let show = cmd(&["bluetoothctl", "show"], 10, None).await;
-    if !show.stdout.contains("Powered: yes") {
+    if !bluetooth_is_on().await {
         return Err("Bluetooth is off (turn it on with set_radio)".into());
     }
     let out = cmd(&["bluetoothctl", "--timeout", &seconds.to_string(), "scan", "on"], seconds as u64 + 10, None).await;

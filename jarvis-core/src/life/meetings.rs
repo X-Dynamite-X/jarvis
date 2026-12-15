@@ -17,7 +17,7 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::process::Command;
+use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::oneshot;
 
 use super::notes::Notes;
@@ -70,6 +70,33 @@ pub struct Meetings {
 
 fn clock(seconds: usize) -> String {
     format!("{}:{:02}:{:02}", seconds / 3600, seconds % 3600 / 60, seconds % 60)
+}
+
+/// What a meeting is recorded from: the microphone, and what the computer plays.
+const LIVE: &[&str] = &["-f", "pulse", "-i", "default", "-f", "pulse", "-i", "@DEFAULT_MONITOR@"];
+
+/// ffmpeg mixing two `inputs` into `audio`, and the pipe its keys are typed into. The pipe
+/// is taken out of the child, whose `wait` would close it.
+fn recorder(inputs: &[&str], audio: &Path) -> Result<(Child, ChildStdin), String> {
+    let mut child = Command::new(resolve_binary("ffmpeg"))
+        .args(["-hide_banner", "-loglevel", "error"]).args(inputs)
+        .args(["-filter_complex", "[0:a][1:a]amix=inputs=2:duration=longest:normalize=0", "-ac", "1", "-ar", &RATE.to_string()])
+        // Written as it comes: a crash must not cost what was said before it.
+        .args(["-c:a", "libopus", "-b:a", "24k", "-flush_packets", "1", "-t", LONGEST, "-y"]).arg(audio)
+        .env_clear().envs(safe_env(&[]))
+        .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).process_group(0).kill_on_drop(true)
+        .spawn().map_err(|e| format!("ffmpeg is needed to record: {e}"))?;
+    let keys = child.stdin.take().ok_or("ffmpeg takes no keys")?;
+    Ok((child, keys))
+}
+
+/// Press q, so that ffmpeg completes the file.
+async fn finish(child: &mut Child, mut keys: ChildStdin) {
+    let _ = keys.write_all(b"q").await;
+    if tokio::time::timeout(Duration::from_secs(10), child.wait()).await.is_err() {
+        tracing::warn!("the recorder did not stop when asked");
+        let _ = child.kill().await;
+    }
 }
 
 impl Meetings {
@@ -127,13 +154,7 @@ impl Meetings {
         (self.ears)()?;
         let mut meeting = self.create(title, "recording")?;
         let audio = self.folder.join(&meeting.id).join("audio.ogg");
-        let mut child = Command::new(resolve_binary("ffmpeg"))
-            .args(["-hide_banner", "-loglevel", "error", "-f", "pulse", "-i", "default", "-f", "pulse", "-i", "@DEFAULT_MONITOR@"])
-            .args(["-filter_complex", "[0:a][1:a]amix=inputs=2:duration=longest:normalize=0", "-ac", "1", "-ar", &RATE.to_string()])
-            .args(["-c:a", "libopus", "-b:a", "24k", "-t", LONGEST, "-y"]).arg(&audio)
-            .env_clear().envs(safe_env(&[]))
-            .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).process_group(0).kill_on_drop(true)
-            .spawn().map_err(|e| format!("ffmpeg is needed to record: {e}"))?;
+        let (mut child, keys) = recorder(LIVE, &audio)?;
         // A recording that cannot start ends within a moment.
         if let Ok(Ok(_)) = tokio::time::timeout(Duration::from_millis(1200), child.wait()).await {
             let mut why = String::new();
@@ -157,14 +178,7 @@ impl Meetings {
             });
             tokio::select! {
                 _ = child.wait() => {} // four hours, or the sound server went away
-                _ = stopped => {
-                    if let Some(mut keys) = child.stdin.take() {
-                        let _ = keys.write_all(b"q").await;
-                    }
-                    if tokio::time::timeout(Duration::from_secs(10), child.wait()).await.is_err() {
-                        let _ = child.kill().await;
-                    }
-                }
+                _ = stopped => finish(&mut child, keys).await,
             }
             drain.abort();
             me.current.lock().unwrap().take_if(|r| r.id == meeting.id);
@@ -321,6 +335,25 @@ mod tests {
         let write_up: WriteUp = Arc::new(|title, transcript| Box::pin(async move { Ok(format!("## {title}\n{} lines", transcript.lines().count())) }));
         Arc::new(Meetings { folder: dir.join("meetings"), notes: Notes::new(dir.join("notes")), bus: EventBus::new(), ears, write_up,
             current: Mutex::default(), desk: tokio::sync::Mutex::default() })
+    }
+
+    #[tokio::test]
+    async fn a_recording_is_complete_when_stopped() {
+        if crate::tools::exec::which("ffmpeg").is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let audio = dir.path().join("audio.ogg");
+        let tones = ["-re", "-f", "lavfi", "-i", "sine=frequency=300", "-re", "-f", "lavfi", "-i", "sine=frequency=500"];
+        let (mut child, keys) = recorder(&tones, &audio).unwrap();
+        // As `start` does: waiting must not cost the keys.
+        assert!(tokio::time::timeout(Duration::from_millis(2500), child.wait()).await.is_err());
+        let asked = Instant::now();
+        finish(&mut child, keys).await;
+        assert!(asked.elapsed() < Duration::from_secs(5), "stopped by q, not killed");
+        let hear: crate::voice::listen::Hear = Arc::new(|sound| Box::pin(async move { Ok(format!("{}", sound.len() / RATE as usize)) }));
+        let heard = transcribe(&audio, &hear).await.unwrap();
+        assert!(heard[0].1.parse::<usize>().unwrap() >= 1, "{heard:?}");
     }
 
     #[tokio::test]

@@ -84,6 +84,9 @@ async fn yt_dlp(args: &[&str], folder: &Path) -> Result<String, String> {
     if out.code == 0 {
         return Ok(out.stdout);
     }
+    if out.stderr.contains("not a bot") {
+        return Err("YouTube refuses this connection (it asks for proof of not being a bot). That is usual through a VPN: turn it off and try again".into());
+    }
     let why = out.stderr.lines().rev().find(|l| l.starts_with("ERROR")).unwrap_or(&out.stderr).chars().take(300).collect::<String>();
     Err(format!("{why} (if YouTube changed something, update yt-dlp)"))
 }
@@ -111,7 +114,8 @@ async fn summary(model: Arc<QuickModel>, args: Value) -> Result<String, String> 
     let language = match arg_str(&args, "language").trim() { "" => "Arabic".to_string(), l => l.to_string() };
     let task = if question.is_empty() {
         format!("These are the captions of the video \"{title}\", with times. In {language}, say in two sentences what it is about, then list its \
-            main points with the time of each as [m:ss], then what to take away from it.")
+            main points with the time of each as [m:ss], then what to take away from it. Only what the captions say: add no name, place or fact \
+            from elsewhere.")
     } else {
         format!("These are the captions of the video \"{title}\", with times. Answer in {language}, from the captions only, with the times that support it: {question}")
     };
