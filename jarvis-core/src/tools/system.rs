@@ -218,7 +218,8 @@ async fn set_brightness(args: Value) -> Result<String, String> {
 /// Lock the screen. `loginctl` says yes even when no locker listens to it, so the
 /// desktop's own command goes first.
 pub async fn lock_screen() -> Result<String, String> {
-    let xfce = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_uppercase().contains("XFCE");
+    // Asked of the running session: a systemd service is not told XDG_CURRENT_DESKTOP.
+    let xfce = cmd(&["pgrep", "-x", "xfce4-session"], 5, None).await.code == 0;
     let mut ways = vec![vec!["loginctl", "lock-session"], vec!["xflock4"], vec!["dm-tool", "lock"]];
     if xfce {
         ways.swap(0, 1);
