@@ -88,7 +88,13 @@ impl Breaks {
         Arc::new(Self { file: JsonFile::new(data.join("breaks.json")), default })
     }
 
-    fn limit(&self) -> u64 {
+    /// Remind after so many minutes; 0 = never. Less than a quarter of an hour would only nag.
+    pub fn set(&self, minutes: u64) -> Result<(), String> {
+        let minutes = if minutes == 0 { 0 } else { minutes.clamp(15, 600) };
+        self.file.write(&Saved { minutes: Some(minutes) }).map_err(|e| e.to_string())
+    }
+
+    pub fn limit(&self) -> u64 {
         self.file.read::<Saved>().minutes.unwrap_or(self.default)
     }
 
@@ -119,9 +125,7 @@ pub fn register(breaks: &Arc<Breaks>, registry: &mut Registry) {
                 let breaks = breaks.clone();
                 async move {
                     if let Some(minutes) = a["minutes"].as_u64() {
-                        // Less than a quarter of an hour would only nag.
-                        let minutes = if minutes == 0 { 0 } else { minutes.clamp(15, 600) };
-                        breaks.file.write(&Saved { minutes: Some(minutes) }).map_err(|e| e.to_string())?;
+                        breaks.set(minutes)?;
                     }
                     Ok(match breaks.limit() { 0 => "break reminders are off".into(), m => format!("a break reminder after {m} minutes without a pause") })
                 }

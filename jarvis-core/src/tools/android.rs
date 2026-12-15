@@ -63,6 +63,11 @@ async fn status(args: Value) -> Result<String, String> {
     Ok(format!("{maker} {model} · Android {version} ({serial})\n{}\n{storage}", battery_line(&on("dumpsys battery").await)).trim().to_string())
 }
 
+/// The connected phone, its battery and storage; or why there is none.
+pub async fn summary() -> Result<String, String> {
+    status(json!({})).await
+}
+
 /// A path on the phone: its shared storage only, and nothing its shell would read as more.
 fn phone_path(raw: &str) -> Result<String, String> {
     let raw = raw.trim();

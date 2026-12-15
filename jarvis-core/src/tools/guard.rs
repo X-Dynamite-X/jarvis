@@ -246,6 +246,17 @@ impl Guard {
         }
     }
 
+    /// For the dashboard: whether it watches, and the names of the kept pictures.
+    pub fn state(&self) -> Value {
+        let names: Vec<String> = pictures(&self.folder).iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).collect();
+        json!({"active": self.active(), "camera": Path::new(&self.device).exists(), "face": self.face.enrolled(), "pictures": names})
+    }
+
+    /// The kept picture of that name: only one this guard lists, never a path.
+    pub fn picture(&self, name: &str) -> Option<PathBuf> {
+        pictures(&self.folder).into_iter().find(|p| p.file_name().is_some_and(|n| n == name))
+    }
+
     fn status(&self) -> String {
         let kept = pictures(&self.folder);
         let mut lines = vec![format!("guard: {}", if self.active() { "on" } else { "off" })];

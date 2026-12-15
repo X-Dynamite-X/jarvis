@@ -55,6 +55,9 @@ pub struct Watch {
     pub last_check: f64,
     #[serde(default)]
     pub last_change: f64,
+    /// What was told last.
+    #[serde(default)]
+    pub last_summary: String,
     #[serde(default)]
     pub errors: u32,
     #[serde(default = "yes")]
@@ -196,6 +199,7 @@ impl Monitor {
             last_text: String::new(),
             last_check: 0.0,
             last_change: 0.0,
+            last_summary: String::new(),
             errors: 0,
             enabled: true,
             created: now(),
@@ -281,6 +285,7 @@ impl Monitor {
             let added = added_sentences(&before, &text);
             summary = if added.is_empty() { "The content changed.".into() } else { format!("New: {}", cut(&added.join(". "), 300)) };
         }
+        self.change(id, |w| w.last_summary = summary.clone());
         Some(alert(&watch, &summary))
     }
 
@@ -291,8 +296,9 @@ impl Monitor {
         self.change(&watch.id, |w| {
             w.errors = 0;
             w.last_text = cut(&remember, KEEP_TEXT);
-            if tell.is_some() {
+            if let Some(summary) = &tell {
                 w.last_change = now();
+                w.last_summary = summary.clone();
             }
         })?;
         tell.map(|summary| alert(watch, &summary))

@@ -185,6 +185,8 @@ island = true
 # Full performance while a game is played, then back as it was (needs power-profiles-daemon).
 game_performance = true
 
+# The dashboard's Devices & Guard page can change game_performance, alert_celsius,
+# after_minutes and [telegram] notify; what is saved there wins over this file.
 [hardware]
 # Tell me when the processor stays this hot (°C); 0 = never.
 alert_celsius = 92

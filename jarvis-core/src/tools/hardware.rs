@@ -4,6 +4,7 @@
 //! watch looks every 30 seconds and speaks up only when the heat lasts (`[hardware]`).
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -11,7 +12,7 @@ use serde_json::json;
 use super::exec::which;
 use super::system::{cmd, notify_send};
 use super::{schema, Registry, Tool};
-use crate::config::Settings;
+use crate::desk::DeskPrefs;
 use crate::events::EventBus;
 use crate::permissions::Risk;
 
@@ -110,19 +111,16 @@ async fn status() -> Result<String, String> {
 }
 
 /// Decides when heat is worth a warning: it must last, and one warning is enough for a while.
+#[derive(Default)]
 pub struct HeatAlarm {
-    limit: f64,
     hot: u32,
     warned: Option<Instant>,
 }
 
 impl HeatAlarm {
-    pub fn new(limit: f64) -> Self {
-        Self { limit, hot: 0, warned: None }
-    }
-
-    pub fn look(&mut self, celsius: f64, now: Instant) -> bool {
-        self.hot = if celsius >= self.limit { self.hot + 1 } else { 0 };
+    /// `limit` 0 = never.
+    pub fn look(&mut self, celsius: f64, limit: f64, now: Instant) -> bool {
+        self.hot = if limit > 0.0 && celsius >= limit { self.hot + 1 } else { 0 };
         if self.hot < LASTING || self.warned.is_some_and(|at| now.duration_since(at) < REST) {
             return false;
         }
@@ -131,24 +129,24 @@ impl HeatAlarm {
     }
 }
 
+/// The processor's temperature now.
+pub fn cpu_celsius() -> Option<f64> {
+    cpu_temperature(&temperatures(Path::new("/sys/class/hwmon")))
+}
+
 async fn busiest() -> String {
     let out = cmd(&["ps", "-eo", "comm,%cpu", "--sort=-%cpu", "--no-headers"], 10, None).await;
     out.stdout.lines().next().and_then(|l| l.split_whitespace().next()).unwrap_or("").to_string()
 }
 
-/// Warn when the processor stays hot. `[hardware] alert_celsius = 0` turns it off.
-pub fn start(settings: &Settings, bus: EventBus) {
-    let limit = settings.raw.get("hardware").and_then(|h| h.get("alert_celsius"))
-        .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64))).unwrap_or(92.0);
-    if limit <= 0.0 {
-        return;
-    }
+/// Warn when the processor stays hot: `[hardware] alert_celsius`, or the dashboard's.
+pub fn start(prefs: Arc<DeskPrefs>, bus: EventBus) {
     tokio::spawn(async move {
-        let mut alarm = HeatAlarm::new(limit);
+        let mut alarm = HeatAlarm::default();
         loop {
             tokio::time::sleep(LOOK_EVERY).await;
-            let Some(celsius) = cpu_temperature(&temperatures(Path::new("/sys/class/hwmon"))) else { return };
-            if alarm.look(celsius, Instant::now()) {
+            let Some(celsius) = cpu_celsius() else { return };
+            if alarm.look(celsius, prefs.heat_celsius(), Instant::now()) {
                 let program = busiest().await;
                 let text = format!("المعالج ساخن منذ دقيقتين ({celsius:.0}°). أكثر برنامج يستهلكه: {program}");
                 let _ = notify_send("Jarvis", &text).await;
@@ -185,10 +183,11 @@ mod tests {
 
     #[test]
     fn only_lasting_heat_warns_and_once() {
-        let mut alarm = HeatAlarm::new(90.0);
+        let mut alarm = HeatAlarm::default();
         let now = Instant::now();
-        let looks: Vec<bool> = [95.0, 95.0, 80.0, 95.0, 95.0, 95.0, 95.0, 95.0].iter().map(|c| alarm.look(*c, now)).collect();
+        let looks: Vec<bool> = [95.0, 95.0, 80.0, 95.0, 95.0, 95.0, 95.0, 95.0].iter().map(|c| alarm.look(*c, 90.0, now)).collect();
         assert_eq!(looks, [false, false, false, false, false, false, true, false]);
-        assert!(alarm.look(95.0, now + REST));
+        assert!(alarm.look(95.0, 90.0, now + REST));
+        assert!((0..50).all(|_| !HeatAlarm::default().look(99.0, 0.0, now)), "0 = never");
     }
 }

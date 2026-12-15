@@ -47,6 +47,15 @@ impl Home {
     }
 }
 
+pub fn configured() -> bool {
+    Home::from_env().is_ok()
+}
+
+/// Whether Home Assistant answers, and with how many devices and sensors.
+pub async fn reach() -> Result<String, String> {
+    Ok(Home::from_env()?.states().await?.len().to_string())
+}
+
 fn id(state: &Value) -> &str {
     state["entity_id"].as_str().unwrap_or("")
 }

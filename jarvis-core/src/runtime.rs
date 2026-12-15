@@ -147,6 +147,8 @@ pub struct Runtime {
     pub guard: Arc<tools::guard::Guard>,
     pub meetings: Arc<Meetings>,
     pub breaks: Arc<Breaks>,
+    /// Settings of the dashboard's "Devices & guard" page.
+    pub desk: Arc<crate::desk::DeskPrefs>,
     pub life: Life,
     pub quick: Arc<QuickModel>,
     pub chat_lock: Mutex<()>,
@@ -238,7 +240,7 @@ impl Runtime {
         let guard = tools::guard::Guard::new(&data, camera.clone(), bus.clone(), face.clone(), gestures.clone(), telegram.clone());
         let meetings = Meetings::new(&data, crate::voice::listen::ears(&settings, &data), life.notes.clone(), bus.clone(), quick.clone());
         let breaks = Breaks::new(&data, &settings);
-        tools::power_profile::FOR_GAMES.store(desktop_option(&settings, "game_performance", true), std::sync::atomic::Ordering::Relaxed);
+        let desk = crate::desk::DeskPrefs::new(&data, &settings);
         if settings.tools.enabled {
             tools::utility::register(&mut registry);
             life.register(&mut registry);
@@ -381,6 +383,7 @@ impl Runtime {
             guard,
             meetings,
             breaks,
+            desk,
             life,
             quick,
             chat_lock: Mutex::new(()),
@@ -450,10 +453,10 @@ impl Runtime {
         self.knowledge.start_watch(every);
         self.start_memory_graph();
         // The island: a small bar at the top of the screen with Jarvis's state and buttons.
-        if desktop_option(&self.settings, "island", false) {
+        if self.settings.raw.get("desktop").and_then(|d| d.get("island")).and_then(|i| i.as_bool()).unwrap_or(false) {
             crate::point::keep_running("--island");
         }
-        tools::hardware::start(&self.settings, self.bus.clone());
+        tools::hardware::start(self.desk.clone(), self.bus.clone());
         self.breaks.start(self.life.proactive.clone(), self.bus.clone());
         self.start_telegram();
         if let Some(link) = self.twring.clone().filter(|link| link.ready()) {
@@ -499,7 +502,7 @@ impl Runtime {
         ));
         let permissions = Some(self.tools.permissions.clone());
         use crate::connectors::telegram::TelegramBot;
-        let Some(bot) = TelegramBot::from_env(chat.clone(), permissions, self.bus.clone(), &config.notify) else {
+        let Some(bot) = TelegramBot::from_env(chat.clone(), permissions, self.bus.clone(), &self.desk.notify()) else {
             return;
         };
         bot.attach(crate::connectors::telegram::Desk {
@@ -507,6 +510,7 @@ impl Runtime {
             ears: crate::voice::listen::ears(&self.settings, &self.settings.app.data_path()),
             camera: tools::camera::device(&self.settings),
         });
+        let desk = self.desk.clone();
         let (model, main, bus, slot) =
             (config.model.clone(), self.assistant.clone(), self.bus.clone(), self.telegram.clone());
         tokio::spawn(async move {
@@ -520,6 +524,8 @@ impl Runtime {
                 return;
             }
             chat.load_history(None).await;
+            // They may have been changed while it was connecting.
+            bot.set_notify(&desk.notify());
             *slot.write().unwrap() = Some(bot);
         });
     }
@@ -676,10 +682,6 @@ impl Runtime {
             "network_rx_per_s": rx_rate.round(), "network_tx_per_s": tx_rate.round(),
         })
     }
-}
-
-fn desktop_option(settings: &Settings, key: &str, default: bool) -> bool {
-    settings.raw.get("desktop").and_then(|d| d.get(key)).and_then(|v| v.as_bool()).unwrap_or(default)
 }
 
 /// What the assistant is called (the app's name and the one the user gave it).

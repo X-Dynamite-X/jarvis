@@ -91,7 +91,7 @@ start.
 | `google/` | Google sign-in (PKCE, loopback), the refresh token in the keyring (shared with Jarvis) |
 | `quick.rs` | the small model for short jobs (sorting mail, the digest) |
 | `tools/hints.rs` | the lean, request-filtered tool list for local models |
-| `server/` | the dashboard API (token, host and origin checks); `life_routes.rs`, `desktop_routes.rs`, `google_routes.rs`, `day_routes.rs` (digest, proactive, quick ask) |
+| `server/` | the dashboard API (token, host and origin checks); `life_routes.rs`, `desktop_routes.rs`, `desk_routes.rs`, `google_routes.rs`, `day_routes.rs` (digest, proactive, quick ask) |
 | `import.rs` | the one-time copy from Jarvis |
 | `jarvis-desktop/` | the Tauri window and tray |
 | `ui/` | Jarvis's dashboard, built into the program |
@@ -247,6 +247,11 @@ Turn it on by voice ("شغّل الإيماءات"), with the island's hand butt
 - **Limits:** X11 only.
 
 ## Meetings, guard, phone and home
+
+The dashboard's **Devices & Guard** page holds the buttons for these: the guard and its alarm
+pictures, your face, recordings and their summaries, the watches, and the state of the phone,
+Telegram and the smart home. Break, heat, game and Telegram notice settings saved there take
+effect at once and win over `jarvis.toml` (they are kept in `<data>/desk.json`).
 
 | Say | Tools | Notes |
 |---|---|---|

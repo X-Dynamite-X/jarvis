@@ -124,6 +124,11 @@ impl Meetings {
         }
     }
 
+    /// What is being recorded now.
+    pub fn recording(&self) -> Option<Value> {
+        self.current.lock().unwrap().as_ref().map(|r| json!({"title": r.title, "seconds": r.since.elapsed().as_secs()}))
+    }
+
     /// The newest first.
     pub fn list(&self) -> Vec<Meeting> {
         let mut found: Vec<Meeting> = std::fs::read_dir(&self.folder).into_iter().flatten().flatten()

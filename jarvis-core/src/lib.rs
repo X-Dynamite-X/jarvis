@@ -37,6 +37,7 @@ pub mod logs;
 pub mod loop_guard;
 pub mod net_guard;
 pub mod obsidian;
+pub mod desk;
 pub mod devices;
 pub mod doctor;
 pub mod service;

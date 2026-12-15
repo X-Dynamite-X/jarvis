@@ -145,6 +145,11 @@ impl Chat for Assistant {
     }
 }
 
+/// The events of those `NOTICES`.
+fn events_of(names: &[String]) -> BTreeSet<&'static str> {
+    NOTICES.iter().filter(|(name, _)| names.iter().any(|n| n == name)).map(|&(_, event)| event).collect()
+}
+
 /// How a file is shown in the chat.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Media {
@@ -298,6 +303,7 @@ struct State {
     offset: i64,
     started_at: f64,
     username: String,
+    online: bool,
     /// The turn in flight, and its chat.
     turn: Option<JoinHandle<()>>,
     chat: Option<i64>,
@@ -312,7 +318,8 @@ pub struct TelegramBot {
     chat: Arc<dyn Chat>,
     permissions: Option<PermissionManager>,
     bus: EventBus,
-    notify_events: BTreeSet<&'static str>,
+    /// Events sent unasked.
+    notify_events: RwLock<BTreeSet<&'static str>>,
     desk: OnceLock<Desk>,
     state: Mutex<State>,
 }
@@ -326,11 +333,7 @@ impl TelegramBot {
         bus: EventBus,
         notify: &[String],
     ) -> Arc<Self> {
-        let notify_events = NOTICES
-            .iter()
-            .filter(|(name, _)| notify.iter().any(|n| n == name))
-            .map(|&(_, event)| event)
-            .collect();
+        let notify_events = RwLock::new(events_of(notify));
         Arc::new(Self { api, allowed, chat, permissions, bus, notify_events, desk: OnceLock::new(), state: Mutex::default() })
     }
 
@@ -348,6 +351,16 @@ impl TelegramBot {
             return None;
         }
         Some(Self::new(Arc::new(HttpApi::new(API, token)), allowed, chat, permissions, bus, notify))
+    }
+
+    /// Change what is sent unasked (names of `NOTICES`).
+    pub fn set_notify(&self, names: &[String]) {
+        *self.notify_events.write().unwrap() = events_of(names);
+    }
+
+    /// Whether Telegram answered the last time it was asked.
+    pub fn online(&self) -> bool {
+        self.state.lock().unwrap().online
     }
 
     /// Give the bot its desk; without one it only talks.
@@ -398,11 +411,10 @@ impl TelegramBot {
             }
             state.started_at = now();
             state.username = username.clone();
+            state.online = true;
             state.tasks.push(tokio::spawn(self.clone().poll()));
             state.tasks.push(tokio::spawn(self.clone().watch_confirms()));
-            if !self.notify_events.is_empty() {
-                state.tasks.push(tokio::spawn(self.clone().watch_notices()));
-            }
+            state.tasks.push(tokio::spawn(self.clone().watch_notices()));
         }
         tracing::info!("telegram bot @{username} ready for {} user(s)", self.allowed.len());
         self.bus.publish("log", json!({"message": format!("Telegram: @{username} متصل")}));
@@ -423,7 +435,9 @@ impl TelegramBot {
             let offset = self.state.lock().unwrap().offset;
             let params = json!({"offset": offset, "timeout": POLL_SECONDS,
                                 "allowed_updates": ["message", "callback_query"]});
-            let updates = match self.api.call("getUpdates", params, Duration::from_secs(POLL_SECONDS + 10)).await {
+            let answer = self.api.call("getUpdates", params, Duration::from_secs(POLL_SECONDS + 10)).await;
+            self.state.lock().unwrap().online = answer.is_ok();
+            let updates = match answer {
                 Ok(updates) => updates,
                 Err(e) => {
                     tracing::warn!("telegram poll: {e}");
@@ -628,7 +642,7 @@ impl TelegramBot {
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => return,
             };
-            let wanted = event["type"].as_str().is_some_and(|kind| self.notify_events.contains(kind));
+            let wanted = event["type"].as_str().is_some_and(|kind| self.notify_events.read().unwrap().contains(kind));
             let text = if wanted { notice_text(&event) } else { String::new() };
             if !text.is_empty() {
                 self.notify(&text).await;
