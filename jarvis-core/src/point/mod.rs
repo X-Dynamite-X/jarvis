@@ -66,7 +66,11 @@ impl PointSettings {
     }
 }
 
-/// Watch the talk key, when point and ask is on and there is an X11 display.
+/// After the display went, or the key could not be watched.
+const LISTEN_AGAIN: Duration = Duration::from_secs(10);
+
+/// Watch the talk key, when point and ask is on and there is an X11 display: from when the
+/// desktop is up, and again after it was restarted (a logout).
 pub fn start(runtime: Arc<Runtime>) {
     let conf = PointSettings::from(&runtime.settings);
     if !conf.enabled {
@@ -80,14 +84,28 @@ pub fn start(runtime: Arc<Runtime>) {
         tracing::warn!("point and ask: unknown key {:?} in [point] key", conf.key);
         return;
     };
-    let (tx, rx) = mpsc::unbounded_channel();
-    if let Err(e) = x11::listen(key, tx) {
-        tracing::warn!("point and ask is off: {e}");
-        return;
-    }
-    tracing::info!("point and ask: hold {} to talk about the screen", conf.key);
     overlay::keep_running("--overlay");
-    tokio::spawn(run(runtime, rx, conf.max_shots));
+    tokio::spawn(async move {
+        let mut problem = String::new();
+        loop {
+            x11::wait_for_display(None).await;
+            let (tx, rx) = mpsc::unbounded_channel();
+            match x11::listen(None, key, tx) {
+                Ok(()) => {
+                    problem.clear();
+                    tracing::info!("point and ask: hold {} to talk about the screen", conf.key);
+                    run(runtime.clone(), rx, conf.max_shots).await;
+                }
+                // Said once, not at every try.
+                Err(e) if e.to_string() != problem => {
+                    problem = e.to_string();
+                    tracing::warn!("point and ask is off: {problem}");
+                }
+                Err(_) => {}
+            }
+            tokio::time::sleep(LISTEN_AGAIN).await;
+        }
+    });
 }
 
 fn publish(runtime: &Runtime, phase: &str, mut fields: Value) {

@@ -17,7 +17,7 @@ fn desktop_app() -> Option<PathBuf> {
     which("jarvis-desktop")
 }
 
-/// Start `jarvis-desktop <flag>` (`--overlay`, `--island`), and start it again if it ends
+/// Start `jarvis-desktop <flag>` (`--overlay`, `--island`) once the desktop is up, and start it again if it ends
 /// (at most once every 30 s).
 pub fn keep_running(flag: &'static str) {
     let Some(app) = desktop_app() else {
@@ -26,6 +26,7 @@ pub fn keep_running(flag: &'static str) {
     };
     tokio::spawn(async move {
         loop {
+            super::x11::wait_for_display(None).await;
             let started = Instant::now();
             let child = tokio::process::Command::new(&app)
                 .arg(flag)
