@@ -1,20 +1,5 @@
 [
   {
-    "id": "flux2-klein-4b",
-    "name": "FLUX.2 klein 4B",
-    "files": {
-      "diffusion-model": "flux-2-klein-4b-Q4_0.gguf",
-      "vae": "flux2-vae.safetensors",
-      "llm": "Qwen3-4B-Q4_K_M.gguf"
-    },
-    "steps": 4,
-    "cfg": 1.0,
-    "size": 512,
-    "max_size": 1024,
-    "edits": true,
-    "memory_gb": 4.0
-  },
-  {
     "id": "z-image-turbo",
     "name": "Z-Image Turbo",
     "files": {
@@ -28,5 +13,20 @@
     "max_size": 1024,
     "edits": false,
     "memory_gb": 5.0
+  },
+  {
+    "id": "flux2-klein-4b",
+    "name": "FLUX.2 klein 4B",
+    "files": {
+      "diffusion-model": "flux-2-klein-4b-Q4_0.gguf",
+      "vae": "flux2-vae.safetensors",
+      "llm": "Qwen3-4B-Q4_K_M.gguf"
+    },
+    "steps": 4,
+    "cfg": 1.0,
+    "size": 512,
+    "max_size": 1024,
+    "edits": true,
+    "memory_gb": 4.0
   }
 ]

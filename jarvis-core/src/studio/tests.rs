@@ -233,3 +233,12 @@ async fn an_engine_a_dead_jarvis_left_is_ended_and_another_program_is_not() {
     assert!(engine.try_wait().unwrap().is_some());
     studio.close();
 }
+
+#[test]
+fn every_style_and_shape_has_a_name_on_the_page() {
+    let page = include_str!("../../../ui/studio.js");
+    let names = STYLES.iter().map(|s| format!("stS_{}:", s.0)).chain(SHAPES.iter().map(|s| format!("stH_{}:", s.0)));
+    for name in names {
+        assert!(page.contains(&name), "{name}");
+    }
+}

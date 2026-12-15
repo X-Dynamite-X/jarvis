@@ -45,7 +45,13 @@ pub const STYLES: &[(&str, &str)] = &[
     ("portrait", "professional portrait photograph, soft studio lighting, 85mm lens, blurred background"),
     ("product", "commercial product photography, clean seamless background, softbox lighting, crisp reflections"),
     ("anime", "anime illustration, clean line art, vivid colors, detailed background"),
+    ("cartoon", "cartoon illustration, bold outlines, flat bright colors, exaggerated friendly shapes"),
+    ("comic", "comic book panel, inked lines, halftone shading, dynamic composition"),
+    ("pixel", "pixel art, 16-bit video game sprite style, large visible square pixels, limited color palette, no anti-aliasing"),
     ("3d", "polished 3D render, soft global illumination, smooth materials"),
+    ("watercolor", "watercolor painting, soft washes, visible paper texture, bleeding edges"),
+    ("oil", "oil painting on canvas, visible thick brush strokes, rich colors"),
+    ("sketch", "pencil sketch on white paper, hand-drawn lines, cross-hatching, black and white"),
     ("game", "video game asset, clear silhouette, plain background, stylized"),
     ("logo", "minimal flat vector logo, simple shapes, plain background, high contrast"),
 ];

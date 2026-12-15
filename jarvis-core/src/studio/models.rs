@@ -236,7 +236,9 @@ mod tests {
         for card in models.all() {
             card.check().unwrap();
         }
-        assert!(models.for_work(Work::Edit).unwrap().edits);
+        // Z-Image drew bodies right where klein lost limbs (compared 2026-12-15); klein edits.
+        assert_eq!(models.for_work(Work::Create).unwrap().id, "z-image-turbo");
+        assert_eq!(models.for_work(Work::Edit).unwrap().id, "flux2-klein-4b");
     }
 
     #[test]
