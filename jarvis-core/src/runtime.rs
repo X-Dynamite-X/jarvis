@@ -16,7 +16,7 @@ use crate::config::Settings;
 use crate::events::EventBus;
 use crate::knowledge::KnowledgeIndex;
 use crate::life::digest::Renderer;
-use crate::life::{Life, Needs};
+use crate::life::{breaks::Breaks, meetings::Meetings, Life, Needs};
 use crate::mcp::{manager::McpManager, server::JarvisMcp};
 use crate::memory::MemoryStore;
 use crate::permissions::{mode_label, PermissionManager};
@@ -143,6 +143,10 @@ pub struct Runtime {
     pub gestures: Arc<crate::gestures::Gestures>,
     /// ElevenLabs credits, kept a minute.
     pub voice_credits: crate::voice::credits::CreditsCache,
+    /// Watches the desk while you are away, while it is on.
+    pub guard: Arc<tools::guard::Guard>,
+    pub meetings: Arc<Meetings>,
+    pub breaks: Arc<Breaks>,
     pub life: Life,
     pub quick: Arc<QuickModel>,
     pub chat_lock: Mutex<()>,
@@ -229,6 +233,12 @@ impl Runtime {
             incognito: registry.incognito.clone(),
             render: Some(speech_renderer(&settings)),
         });
+        let camera = tools::camera::device(&settings);
+        let face = Arc::new(tools::face::FaceId::new(&data));
+        let guard = tools::guard::Guard::new(&data, camera.clone(), bus.clone(), face.clone(), gestures.clone(), telegram.clone());
+        let meetings = Meetings::new(&data, crate::voice::listen::ears(&settings, &data), life.notes.clone(), bus.clone(), quick.clone());
+        let breaks = Breaks::new(&data, &settings);
+        tools::power_profile::FOR_GAMES.store(desktop_option(&settings, "game_performance", true), std::sync::atomic::Ordering::Relaxed);
         if settings.tools.enabled {
             tools::utility::register(&mut registry);
             life.register(&mut registry);
@@ -263,6 +273,7 @@ impl Runtime {
             } else {
                 Arc::new(move || Box::pin(std::future::ready(vision.clone())))
             };
+            tools::camera::register(&mut registry, &settings, catalog.clone(), current_model_fn.clone());
             tools::screen::register(&mut registry, catalog.clone(), current_model_fn, data.clone());
             tools::ui::register(&mut registry, catalog.clone(), ui_model);
             crate::gestures::register(&gestures, &mut registry);
@@ -277,6 +288,18 @@ impl Runtime {
             tools::voice_profile::register(&mut registry, &settings, &data);
             crate::connectors::telegram::register(&mut registry, telegram.clone());
             crate::connectors::twring::register(&mut registry, twring.clone());
+            tools::face::register(&mut registry, face, camera);
+            tools::guard::register(&mut registry, guard.clone());
+            crate::life::meetings::register(&meetings, &mut registry);
+            crate::life::breaks::register(&breaks, &mut registry);
+            tools::youtube::register(&mut registry, quick.clone());
+            for register in [
+                tools::android::register, tools::cleanup::register, tools::git::register, tools::hardware::register,
+                tools::lan::register, tools::market::register, tools::messages::register, tools::power_profile::register,
+                tools::settings_undo::register, tools::smart_home::register,
+            ] {
+                register(&mut registry);
+            }
         }
         let hermes = HermesRuns::new(HermesService::new(settings.hermes.clone(), &data, Some(bus.clone())), &registry, memory.clone());
         if settings.tools.enabled {
@@ -355,6 +378,9 @@ impl Runtime {
             profile,
             gestures,
             voice_credits: Default::default(),
+            guard,
+            meetings,
+            breaks,
             life,
             quick,
             chat_lock: Mutex::new(()),
@@ -366,6 +392,8 @@ impl Runtime {
     /// Before the program ends: work cut short now can be continued after the restart.
     pub async fn close(&self) {
         self.gestures.stop();
+        self.guard.stop();
+        self.meetings.close().await;
         self.scheduler.close();
         self.research.close();
         self.monitor.close();
@@ -422,9 +450,11 @@ impl Runtime {
         self.knowledge.start_watch(every);
         self.start_memory_graph();
         // The island: a small bar at the top of the screen with Jarvis's state and buttons.
-        if self.settings.raw.get("desktop").and_then(|d| d.get("island")).and_then(|i| i.as_bool()).unwrap_or(false) {
+        if desktop_option(&self.settings, "island", false) {
             crate::point::keep_running("--island");
         }
+        tools::hardware::start(&self.settings, self.bus.clone());
+        self.breaks.start(self.life.proactive.clone(), self.bus.clone());
         self.start_telegram();
         if let Some(link) = self.twring.clone().filter(|link| link.ready()) {
             let notifier = crate::connectors::twring::TwringNotifier::new(link, self.bus.clone(), &self.settings.twring);
@@ -472,6 +502,11 @@ impl Runtime {
         let Some(bot) = TelegramBot::from_env(chat.clone(), permissions, self.bus.clone(), &config.notify) else {
             return;
         };
+        bot.attach(crate::connectors::telegram::Desk {
+            registry: self.tools.clone(),
+            ears: crate::voice::listen::ears(&self.settings, &self.settings.app.data_path()),
+            camera: tools::camera::device(&self.settings),
+        });
         let (model, main, bus, slot) =
             (config.model.clone(), self.assistant.clone(), self.bus.clone(), self.telegram.clone());
         tokio::spawn(async move {
@@ -504,6 +539,8 @@ impl Runtime {
                         let spoken = match event["type"].as_str() {
                             Some("timer") => event["message"].as_str().map(str::to_string),
                             Some("reminder") => event["text"].as_str().map(|text| format!("تذكير: {text}")),
+                            Some("meeting_done") if event["state"] == "done" => event["title"].as_str().map(|title| format!("ملخص {title} جاهز في ملاحظاتك")),
+                            Some("hardware_hot" | "break_reminder") => event["text"].as_str().map(str::to_string),
                             Some("digest_speak") => event["text"].as_str().map(str::to_string),
                             _ => None,
                         };
@@ -641,14 +678,17 @@ impl Runtime {
     }
 }
 
-/// The digest's audio, in the voice the user chose.
-/// One or two sentences on what changed in a watched page, by the active model.
+fn desktop_option(settings: &Settings, key: &str, default: bool) -> bool {
+    settings.raw.get("desktop").and_then(|d| d.get(key)).and_then(|v| v.as_bool()).unwrap_or(default)
+}
+
 /// What the assistant is called (the app's name and the one the user gave it).
 pub fn assistant_names(settings: &Settings) -> Vec<String> {
     let identity = crate::voice::identity::resolve(settings, &crate::assistant::load_profile(settings));
     vec![settings.app.name.clone(), identity.assistant_name]
 }
 
+/// One or two sentences on what changed in a watched page, by the active model.
 fn change_describer(model: Arc<QuickModel>) -> Describe {
     Arc::new(move |label, before, after| {
         let model = model.clone();
@@ -663,6 +703,7 @@ fn change_describer(model: Arc<QuickModel>) -> Describe {
     })
 }
 
+/// The digest's audio, in the voice the user chose.
 fn speech_renderer(settings: &Settings) -> Renderer {
     let settings = settings.clone();
     Arc::new(move |text| {

@@ -439,7 +439,7 @@ pub struct TelegramConfig {
     pub enabled: bool,
     /// Empty = the dashboard's active model.
     pub model: String,
-    /// Sent to the phone unasked: reminder, monitor, schedule, schedule_stopped, digest, research.
+    /// Sent to the phone unasked: reminder, monitor, schedule, schedule_stopped, digest, research, meeting, heat.
     pub notify: Vec<String>,
 }
 

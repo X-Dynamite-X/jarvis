@@ -24,12 +24,12 @@
 //! saved or sent anywhere. The overlay shows a ring where the hand is.
 
 mod arms;
-mod body;
-mod camera;
-mod crop;
+pub mod body;
+pub mod camera;
+pub mod crop;
 mod desktop;
 mod filter;
-mod hands;
+pub mod hands;
 mod pose;
 mod recognize;
 #[cfg(test)]

@@ -7,3 +7,4 @@ pub mod pool;
 pub mod research;
 pub mod runs;
 pub mod scheduler;
+pub mod watches;

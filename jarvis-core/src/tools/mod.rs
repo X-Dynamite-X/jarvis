@@ -4,28 +4,42 @@
 //! arguments), a short human summary for the confirmation, and an async handler. Output
 //! written by someone else (web pages, files, programs) is fenced as untrusted text.
 
+pub mod android;
 pub mod apps;
 pub mod bridge;
 pub mod browser;
 pub mod calc;
+pub mod camera;
+pub mod cleanup;
 pub mod documents;
 pub mod exec;
+pub mod face;
 pub mod files;
+pub mod git;
+pub mod guard;
+pub mod hardware;
 pub mod hints;
+pub mod lan;
+pub mod market;
 pub mod media;
+pub mod messages;
 pub mod office;
 pub mod meta;
 pub mod memory_tools;
 pub mod paths;
+pub mod power_profile;
 pub mod screen;
 pub mod security;
+pub mod settings_undo;
 pub mod shell;
 pub mod shell_policy;
+pub mod smart_home;
 pub mod ui;
 pub mod system;
 pub mod utility;
 pub mod voice_profile;
 pub mod web;
+pub mod youtube;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

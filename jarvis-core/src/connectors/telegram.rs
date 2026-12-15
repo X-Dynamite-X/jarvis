@@ -13,6 +13,11 @@
 //! the dashboard as usual and in Telegram with two buttons. Dangerous actions are approved
 //! on the dashboard only: a phone in someone else's hand must not be able to wipe a disk.
 //!
+//! Pictures are looked at and voice notes are transcribed (by `[voice] stt_engine`) and
+//! answered like text. `/status`, `/screen`, `/camera` and `/lock` act at once, without a
+//! model; a picture of the screen or from the camera asks for approval like any other
+//! action that shares something.
+//!
 //! Jarvis can also write first: reminders, page/release alerts, scheduled jobs and the
 //! morning briefing are sent to you (`notify` in `[telegram]`), and the `telegram_send`
 //! tool lets any conversation send you a report or a file. It only ever writes to the
@@ -21,7 +26,8 @@
 //! It uses long polling (no open port, no webhook) and never writes the token to a log.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -29,10 +35,12 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::task::JoinHandle;
 
-use crate::assistant::Assistant;
+use crate::assistant::{Assistant, UserTurn};
 use crate::events::{now, EventBus};
 use crate::permissions::{PermissionManager, Risk, REMOTE};
+use crate::tools::screen::{capture_to_file, picture_for_vision, CaptureTarget};
 use crate::tools::{arg_str, schema, Assessment, Registry, Tool};
+use crate::voice::listen::{transcribe, Ears};
 
 pub const API: &str = "https://api.telegram.org";
 /// Telegram's limit is 4096 characters.
@@ -42,6 +50,8 @@ const APPROVE: &str = "ok";
 const DENY: &str = "no";
 /// Bots may upload up to 50 MB.
 const MAX_FILE: u64 = 49 * 1024 * 1024;
+/// Bots may download up to 20 MB.
+const MAX_DOWNLOAD: i64 = 20 * 1024 * 1024;
 /// Which events reach the phone without being asked (names as in `[telegram] notify`).
 pub const NOTICES: &[(&str, &str)] = &[
     ("reminder", "reminder"),
@@ -50,8 +60,10 @@ pub const NOTICES: &[(&str, &str)] = &[
     ("schedule_stopped", "schedule_stopped"),
     ("digest", "digest_ready"),
     ("research", "research_done"),
+    ("meeting", "meeting_done"),
+    ("heat", "hardware_hot"),
 ];
-const HELP: &str = "أنا Jarvis. اكتب لي ما تريد.\n/new — محادثة جديدة\n/help — هذه الرسالة";
+const HELP: &str = "أنا Jarvis. اكتب لي ما تريد.\nأفهم الصور والرسائل الصوتية أيضًا.\n\n/status — حالة الجهاز\n/screen — صورة الشاشة\n/camera — صورة من الكاميرا\n/lock — قفل الشاشة\n/new — محادثة جديدة\n/help — هذه الرسالة";
 
 /// The owner ids in `TELEGRAM_ALLOWED_USERS`; anything that is not a number is ignored.
 pub fn allowed_users(raw: &str) -> BTreeSet<i64> {
@@ -89,6 +101,9 @@ pub fn notice_text(event: &Value) -> String {
             "failed" => format!("⚠ تعذّر البحث: {}\n{}", field("question"), field("error")),
             _ => String::new(),
         },
+        "meeting_done" if field("state") == "done" => format!("📝 {}\n{}", field("title"), field("summary")),
+        "meeting_done" => format!("⚠ تعذّرت كتابة الاجتماع: {}\n{}", field("title"), field("error")),
+        "hardware_hot" => format!("🌡 {}", field("text")),
         _ => String::new(),
     };
     text.trim().to_string()
@@ -113,14 +128,16 @@ pub fn split_message(text: &str, limit: usize) -> Vec<String> {
 /// The conversation the bot talks to.
 #[async_trait]
 pub trait Chat: Send + Sync {
-    async fn ask(&self, text: &str) -> Result<String, String>;
+    /// `pictures`: base64, sent with the text.
+    async fn ask(&self, text: &str, pictures: Vec<String>) -> Result<String, String>;
     async fn new_conversation(&self);
 }
 
 #[async_trait]
 impl Chat for Assistant {
-    async fn ask(&self, text: &str) -> Result<String, String> {
-        Assistant::ask(self, text).await.map_err(|e| e.to_string())
+    async fn ask(&self, text: &str, pictures: Vec<String>) -> Result<String, String> {
+        let turn = UserTurn { text: text.into(), images: pictures, ..UserTurn::default() };
+        self.ask_turn(turn, None, false).await.map_err(|e| e.to_string())
     }
 
     async fn new_conversation(&self) {
@@ -128,11 +145,30 @@ impl Chat for Assistant {
     }
 }
 
+/// How a file is shown in the chat.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Media {
+    Document,
+    Photo,
+}
+
+impl Media {
+    /// The method that sends it, and the field it goes in.
+    fn method(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Document => ("sendDocument", "document"),
+            Self::Photo => ("sendPhoto", "photo"),
+        }
+    }
+}
+
 /// The Bot API. Every error it returns has the token hidden.
 #[async_trait]
 pub trait Api: Send + Sync {
     async fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String>;
-    async fn send_document(&self, chat: i64, name: &str, data: Vec<u8>, caption: &str) -> Result<(), String>;
+    async fn send_media(&self, chat: i64, media: Media, name: &str, data: Vec<u8>, caption: &str) -> Result<(), String>;
+    /// The content of a file someone sent.
+    async fn download(&self, file_id: &str) -> Result<Vec<u8>, String>;
     /// `text` with the token taken out.
     fn hide(&self, text: &str) -> String;
 }
@@ -171,19 +207,90 @@ impl Api for HttpApi {
         self.result(method, response).await
     }
 
-    async fn send_document(&self, chat: i64, name: &str, data: Vec<u8>, caption: &str) -> Result<(), String> {
+    async fn send_media(&self, chat: i64, media: Media, name: &str, data: Vec<u8>, caption: &str) -> Result<(), String> {
+        let (method, field) = media.method();
         let form = reqwest::multipart::Form::new()
             .text("chat_id", chat.to_string())
             .text("caption", caption.chars().take(1000).collect::<String>())
-            .part("document", reqwest::multipart::Part::bytes(data).file_name(name.to_string()));
+            .part(field, reqwest::multipart::Part::bytes(data).file_name(name.to_string()));
         let response =
-            self.client.post(self.url("sendDocument")).multipart(form).timeout(Duration::from_secs(120)).send().await;
-        self.result("sendDocument", response).await.map(drop)
+            self.client.post(self.url(method)).multipart(form).timeout(Duration::from_secs(120)).send().await;
+        self.result(method, response).await.map(drop)
+    }
+
+    async fn download(&self, file_id: &str) -> Result<Vec<u8>, String> {
+        let file = self.call("getFile", json!({"file_id": file_id}), Duration::from_secs(30)).await?;
+        let path = file["file_path"].as_str().ok_or("getFile: no path")?;
+        let failed = |e: reqwest::Error| self.hide(&format!("download: {e}"));
+        let url = format!("{}/file/bot{}/{path}", self.base, self.token);
+        let response = self.client.get(url).timeout(Duration::from_secs(120)).send().await.map_err(failed)?;
+        Ok(response.error_for_status().map_err(failed)?.bytes().await.map_err(failed)?.to_vec())
     }
 
     fn hide(&self, text: &str) -> String {
         if self.token.is_empty() { text.into() } else { text.replace(&self.token, "<token>") }
     }
+}
+
+/// What the bot does at the computer itself, without a model.
+pub struct Desk {
+    pub registry: Arc<Registry>,
+    pub ears: Ears,
+    /// The webcam's device.
+    pub camera: String,
+}
+
+/// What the owner wants, from one message.
+#[derive(Debug, PartialEq)]
+enum Order {
+    Ask(String),
+    /// file id, caption
+    Picture(String, String),
+    /// file id
+    Voice(String),
+    Status,
+    Screen,
+    Camera,
+    Lock,
+}
+
+/// A file in a message: its id, unless it is too large for a bot.
+fn file_id(file: &Value) -> Result<String, &'static str> {
+    if file["file_size"].as_i64().unwrap_or(0) > MAX_DOWNLOAD {
+        return Err("الملف أكبر من 20 ميغابايت، ولا يسمح تيليجرام للبوتات بتنزيله.");
+    }
+    Ok(arg_str(file, "file_id"))
+}
+
+fn order(message: &Value) -> Result<Order, &'static str> {
+    let caption = arg_str(message, "caption").trim().to_string();
+    // The last size is the largest.
+    if let Some(photo) = message["photo"].as_array().and_then(|sizes| sizes.last()) {
+        return Ok(Order::Picture(file_id(photo)?, caption));
+    }
+    let document = &message["document"];
+    if document["mime_type"].as_str().is_some_and(|kind| kind.starts_with("image/")) {
+        return Ok(Order::Picture(file_id(document)?, caption));
+    }
+    if let Some(sound) = ["voice", "audio"].iter().map(|kind| &message[*kind]).find(|sound| sound.is_object()) {
+        return Ok(Order::Voice(file_id(sound)?));
+    }
+    let text = arg_str(message, "text").trim().to_string();
+    if text.is_empty() {
+        return Err("أفهم النص والصور والرسائل الصوتية فقط.");
+    }
+    Ok(match command(&text).as_str() {
+        "/status" => Order::Status,
+        "/screen" => Order::Screen,
+        "/camera" => Order::Camera,
+        "/lock" => Order::Lock,
+        _ => Order::Ask(text),
+    })
+}
+
+/// "/Help@my_bot now" → "/help".
+fn command(text: &str) -> String {
+    text.split_whitespace().next().unwrap_or("").split('@').next().unwrap_or("").to_lowercase()
 }
 
 #[derive(Default)]
@@ -206,6 +313,7 @@ pub struct TelegramBot {
     permissions: Option<PermissionManager>,
     bus: EventBus,
     notify_events: BTreeSet<&'static str>,
+    desk: OnceLock<Desk>,
     state: Mutex<State>,
 }
 
@@ -223,7 +331,7 @@ impl TelegramBot {
             .filter(|(name, _)| notify.iter().any(|n| n == name))
             .map(|&(_, event)| event)
             .collect();
-        Arc::new(Self { api, allowed, chat, permissions, bus, notify_events, state: Mutex::default() })
+        Arc::new(Self { api, allowed, chat, permissions, bus, notify_events, desk: OnceLock::new(), state: Mutex::default() })
     }
 
     /// The bot, when both the token and the owner ids are in the environment.
@@ -240,6 +348,11 @@ impl TelegramBot {
             return None;
         }
         Some(Self::new(Arc::new(HttpApi::new(API, token)), allowed, chat, permissions, bus, notify))
+    }
+
+    /// Give the bot its desk; without one it only talks.
+    pub fn attach(&self, desk: Desk) {
+        let _ = self.desk.set(desk);
     }
 
     pub fn username(&self) -> String {
@@ -352,13 +465,7 @@ impl TelegramBot {
             return Ok(());
         }
         let Some(chat) = message["chat"]["id"].as_i64() else { return Ok(()) };
-        let text = arg_str(message, "text").trim().to_string();
-        if text.is_empty() {
-            return self.send(chat, "أفهم النص فقط حاليًا.", json!({})).await.map(drop);
-        }
-        let first = text.split_whitespace().next().unwrap_or("");
-        let command = first.split('@').next().unwrap_or("").to_lowercase();
-        match command.as_str() {
+        match command(&arg_str(message, "text")).as_str() {
             "/start" | "/help" => return self.send(chat, HELP, json!({})).await.map(drop),
             "/new" => {
                 self.chat.new_conversation().await;
@@ -366,29 +473,109 @@ impl TelegramBot {
             }
             _ => {}
         }
+        let order = match order(message) {
+            Ok(order) => order,
+            Err(reason) => return self.send(chat, reason, json!({})).await.map(drop),
+        };
         let busy = self.state.lock().unwrap().turn.as_ref().is_some_and(|turn| !turn.is_finished());
         if busy {
             return self.send(chat, "لحظة، ما زلت أعمل على رسالتك السابقة.", json!({})).await.map(drop);
         }
-        let turn = tokio::spawn(self.clone().answer(chat, text));
+        let turn = tokio::spawn(self.clone().answer(chat, order));
         self.state.lock().unwrap().turn = Some(turn);
         Ok(())
     }
 
-    async fn answer(self: Arc<Self>, chat: i64, text: String) {
+    async fn answer(self: Arc<Self>, chat: i64, order: Order) {
         self.state.lock().unwrap().chat = Some(chat);
         let typing = tokio::spawn(self.clone().typing(chat));
         // This turn only: dangerous actions wait for the screen.
-        let reply = REMOTE.scope((), self.chat.ask(&text)).await;
+        let reply = REMOTE.scope((), self.carry_out(chat, order)).await;
         typing.abort();
         self.state.lock().unwrap().chat = None;
         let reply = reply.unwrap_or_else(|e| {
             // Tell the owner instead of going quiet.
             format!("تعذّر الرد: {}", self.api.hide(&e).chars().take(500).collect::<String>())
         });
+        if reply.is_empty() {
+            return; // a picture was the answer
+        }
         if let Err(e) = self.send(chat, &reply, json!({})).await {
             tracing::warn!("telegram reply: {e}");
         }
+    }
+
+    async fn carry_out(&self, chat: i64, order: Order) -> Result<String, String> {
+        let desk = || self.desk.get().ok_or("هذا الأمر غير متاح الآن");
+        match order {
+            Order::Ask(text) => self.chat.ask(&text, vec![]).await,
+            Order::Picture(file, caption) => {
+                let (_folder, path) = self.fetch(&file).await?;
+                let picture = picture_for_vision(&path).await?;
+                self.chat.ask(if caption.is_empty() { "ما في هذه الصورة؟" } else { &caption }, vec![picture]).await
+            }
+            Order::Voice(file) => {
+                let hear = (desk()?.ears)()?;
+                let (_folder, path) = self.fetch(&file).await?;
+                let said = transcribe(&path, &hear).await?.into_iter().map(|(_, text)| text).collect::<Vec<_>>().join(" ");
+                if said.is_empty() {
+                    return Ok("لم أسمع كلامًا في الرسالة.".into());
+                }
+                // Shown first: a misheard order should be seen.
+                self.send(chat, &format!("🎙 {said}"), json!({})).await?;
+                self.chat.ask(&said, vec![]).await
+            }
+            Order::Status => {
+                let registry = &desk()?.registry;
+                let mut parts = vec![];
+                for tool in ["system_info", "battery_status", "hardware_status"] {
+                    let result = registry.execute(tool, json!({})).await;
+                    if result.ok {
+                        parts.push(result.output);
+                    }
+                }
+                Ok(parts.join("\n\n"))
+            }
+            Order::Lock => {
+                let result = desk()?.registry.execute("lock_screen", json!({})).await;
+                if result.ok { Ok("🔒 قُفلت الشاشة.".into()) } else { Err(result.output) }
+            }
+            Order::Screen => {
+                desk()?;
+                self.allow("telegram_screen", "إرسال صورة الشاشة إلى تيليجرام").await?;
+                let folder = tempfile::tempdir().map_err(|e| e.to_string())?;
+                let path = folder.path().join("screen.png");
+                capture_to_file(&path, &CaptureTarget::Full).await?;
+                self.show(chat, &path).await
+            }
+            Order::Camera => {
+                let camera = &desk()?.camera;
+                self.allow("telegram_camera", "التقاط صورة من الكاميرا وإرسالها إلى تيليجرام").await?;
+                let (_folder, path) = crate::tools::camera::snapshot(camera).await?;
+                self.show(chat, &path).await
+            }
+        }
+    }
+
+    /// Ask as a tool that shares something would.
+    async fn allow(&self, what: &str, summary: &str) -> Result<(), String> {
+        let permissions = self.permissions.as_ref().ok_or("لا يمكن طلب الموافقة الآن")?;
+        if permissions.require(what, &json!({}), Risk::Write, summary).await { Ok(()) } else { Err("لم تتم الموافقة".into()) }
+    }
+
+    async fn show(&self, chat: i64, picture: &Path) -> Result<String, String> {
+        let data = tokio::fs::read(picture).await.map_err(|e| e.to_string())?;
+        let name = picture.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.api.send_media(chat, Media::Photo, &name, data, "").await.map(|()| String::new())
+    }
+
+    /// A file the owner sent, in a folder of its own (gone when the handle is dropped).
+    async fn fetch(&self, file_id: &str) -> Result<(tempfile::TempDir, PathBuf), String> {
+        let data = self.api.download(file_id).await?;
+        let folder = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let path = folder.path().join("received");
+        tokio::fs::write(&path, data).await.map_err(|e| e.to_string())?;
+        Ok((folder, path))
     }
 
     async fn typing(self: Arc<Self>, chat: i64) {
@@ -410,12 +597,22 @@ impl TelegramBot {
         sent
     }
 
-    pub async fn send_file(&self, path: &std::path::Path, caption: &str) -> usize {
+    /// Send a file to every owner; how many got it.
+    pub async fn send_file(&self, path: &Path, caption: &str) -> usize {
+        self.share(Media::Document, path, caption).await
+    }
+
+    /// The same, shown as a picture.
+    pub async fn send_photo(&self, path: &Path, caption: &str) -> usize {
+        self.share(Media::Photo, path, caption).await
+    }
+
+    async fn share(&self, media: Media, path: &Path, caption: &str) -> usize {
         let Ok(data) = tokio::fs::read(path).await else { return 0 };
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let mut sent = 0;
         for &owner in &self.allowed {
-            match self.api.send_document(owner, &name, data.clone(), caption).await {
+            match self.api.send_media(owner, media, &name, data.clone(), caption).await {
                 Ok(()) => sent += 1,
                 Err(e) => tracing::warn!("telegram file: {e}"),
             }
@@ -608,10 +805,22 @@ mod tests {
             })
         }
 
-        async fn send_document(&self, chat: i64, name: &str, _: Vec<u8>, caption: &str) -> Result<(), String> {
+        async fn send_media(&self, chat: i64, media: Media, name: &str, _: Vec<u8>, caption: &str) -> Result<(), String> {
             let call = json!({"chat_id": chat, "name": name, "caption": caption});
-            self.calls.lock().unwrap().push(("sendDocument".into(), call));
+            self.calls.lock().unwrap().push((media.method().0.into(), call));
             Ok(())
+        }
+
+        async fn download(&self, file_id: &str) -> Result<Vec<u8>, String> {
+            match file_id {
+                "picture" => {
+                    let mut png = std::io::Cursor::new(vec![]);
+                    image::RgbImage::new(4, 4).write_to(&mut png, image::ImageFormat::Png).unwrap();
+                    Ok(png.into_inner())
+                }
+                "voice" => Ok(crate::voice::stt::wav_bytes(&(0..16_000).map(|i| if i / 20 % 2 == 0 { 3000 } else { -3000 }).collect::<Vec<i16>>())),
+                _ => Err("getFile: no such file".into()),
+            }
         }
 
         fn hide(&self, text: &str) -> String {
@@ -624,12 +833,13 @@ mod tests {
     struct FakeChat {
         reply: Reply,
         asked: Mutex<Vec<String>>,
+        pictures: AtomicUsize,
         new: AtomicUsize,
     }
 
     impl FakeChat {
         fn replying(reply: Reply) -> Arc<Self> {
-            Arc::new(Self { reply, asked: Mutex::default(), new: AtomicUsize::new(0) })
+            Arc::new(Self { reply, asked: Mutex::default(), pictures: AtomicUsize::new(0), new: AtomicUsize::new(0) })
         }
 
         fn saying(text: &'static str) -> Arc<Self> {
@@ -639,7 +849,8 @@ mod tests {
 
     #[async_trait]
     impl Chat for FakeChat {
-        async fn ask(&self, text: &str) -> Result<String, String> {
+        async fn ask(&self, text: &str, pictures: Vec<String>) -> Result<String, String> {
+            self.pictures.fetch_add(pictures.len(), Ordering::SeqCst);
             self.asked.lock().unwrap().push(text.into());
             (self.reply)(text.into()).await
         }
@@ -736,6 +947,72 @@ mod tests {
         assert!(chat.asked.lock().unwrap().is_empty());
         let sent = api.sent();
         assert!(sent[0].contains("محادثة جديدة") && sent[1].contains("/new"));
+    }
+
+    fn owner_sends(what: Value) -> Value {
+        let mut update = from_owner("");
+        update["message"].as_object_mut().unwrap().extend(what.as_object().unwrap().clone());
+        update
+    }
+
+    fn desk() -> Desk {
+        let mut registry = Registry::new(PermissionManager::new("balanced", None, 5.0).unwrap(), None);
+        registry.add(Tool::new("battery_status", "", schema(json!({}), &[]), Risk::Read, |_| async { Ok("battery 80%".into()) }));
+        registry.add(Tool::new("lock_screen", "", schema(json!({}), &[]), Risk::Safe, |_| async { Err("no locker".into()) }));
+        Desk {
+            registry: registry.share(),
+            ears: Arc::new(|| Ok(Arc::new(|_| Box::pin(async { Ok("كم الساعة".into()) })))),
+            camera: "/dev/no-camera".into(),
+        }
+    }
+
+    #[test]
+    fn orders_are_read_from_messages() {
+        let photo = json!({"photo": [{"file_id": "small"}, {"file_id": "large"}], "caption": " شو هاد؟ "});
+        assert_eq!(order(&photo), Ok(Order::Picture("large".into(), "شو هاد؟".into())));
+        assert_eq!(order(&json!({"document": {"file_id": "d", "mime_type": "image/png"}})), Ok(Order::Picture("d".into(), String::new())));
+        assert_eq!(order(&json!({"voice": {"file_id": "v", "file_size": 900}})), Ok(Order::Voice("v".into())));
+        assert!(order(&json!({"audio": {"file_id": "v", "file_size": MAX_DOWNLOAD + 1}})).is_err());
+        assert!(order(&json!({"sticker": {}})).is_err());
+        assert_eq!(order(&json!({"text": "/Lock@my_bot"})), Ok(Order::Lock));
+        assert_eq!(order(&json!({"text": "lock it"})), Ok(Order::Ask("lock it".into())));
+    }
+
+    #[tokio::test]
+    async fn pictures_and_voice_notes_are_answered() {
+        let chat = FakeChat::saying("تم");
+        let (bot, api) = make_bot(chat.clone(), None);
+        bot.attach(desk());
+        bot.handle(&owner_sends(json!({"photo": [{"file_id": "picture"}]}))).await.unwrap();
+        finish_turn(&bot).await;
+        assert_eq!(chat.pictures.load(Ordering::SeqCst), 1);
+        if crate::tools::exec::which("ffmpeg").is_some() {
+            bot.handle(&owner_sends(json!({"voice": {"file_id": "voice"}}))).await.unwrap();
+            finish_turn(&bot).await;
+            assert_eq!(chat.asked.lock().unwrap().last().unwrap(), "كم الساعة");
+            assert_eq!(api.sent(), ["تم", "🎙 كم الساعة", "تم"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn desk_commands_need_no_model_and_pictures_need_approval() {
+        let chat = FakeChat::saying("x");
+        let permissions = PermissionManager::new("balanced", Some(EventBus::new()), 5.0).unwrap();
+        let (bot, api) = make_bot(chat.clone(), Some(permissions.clone()));
+        bot.attach(desk());
+        bot.handle(&from_owner("/status")).await.unwrap();
+        finish_turn(&bot).await;
+        bot.handle(&from_owner("/lock")).await.unwrap();
+        finish_turn(&bot).await;
+        assert_eq!(api.sent()[0], "battery 80%");
+        assert!(api.sent()[1].contains("no locker"), "a lock that failed is not called a lock");
+
+        bot.handle(&from_owner("/screen")).await.unwrap();
+        until(|| !permissions.pending().is_empty()).await;
+        permissions.resolve(&permissions.pending()[0].id, false);
+        finish_turn(&bot).await;
+        assert!(api.calls.lock().unwrap().iter().all(|(method, _)| method != "sendPhoto"));
+        assert!(chat.asked.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -246,6 +246,25 @@ Turn it on by voice ("شغّل الإيماءات"), with the island's hand butt
   the action of each gesture marked * (see the list in `config/jarvis.toml`).
 - **Limits:** X11 only.
 
+## Meetings, guard, phone and home
+
+| Say | Tools | Notes |
+|---|---|---|
+| "record this meeting" / «سجل الاجتماع» | `meeting_start`, `meeting_stop`, `meeting_list`, `meeting_transcribe` | microphone and computer sound → transcript → summary, decisions and tasks as a note. `meeting_transcribe` does the same for any audio or video file. Tell the others they are recorded. |
+| "guard my desk" / «احرس الجهاز» | `guard`, `face_id` | locks the screen; a picture of whoever comes goes to your Telegram. Enrol your face so that you raise no alarm. Unlocking ends it. |
+| "look at me" / «شو بإيدي؟» | `camera_look` | one picture, not kept |
+| "summarise this video" | `video_summary` | YouTube captions, through `yt-dlp` |
+| "what fills the disk?" | `disk_report`, `disk_clean` | cleaning always asks, and only empties a fixed list of caches and the trash |
+| "my phone's battery" | `android_status`, `android_files`, `android_screen`, `android_install` | a phone with USB debugging, through `adb` and `scrcpy` |
+| "turn the lamp off" | `home_devices`, `home_control` | Home Assistant: `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN` in `.env` |
+| "who is on my Wi-Fi?" | `lan_devices`, `speed_test`, `site_certificate`, `bluetooth_scan` | |
+| "tell me if bitcoin moves 5%" | `watch_add`, `market_price` | watches: page, site, price, news, coin, stock, ci, release, advisory |
+| "write to Ahmad on WhatsApp" | `message_person` | a draft only: you press send |
+| "what did I change?" | `git_look`, `git_commit` | never pushes |
+| "how hot is the processor?" | `hardware_status`, `power_profile`, `undo_setting`, `break_reminder` | `[hardware]`, `[breaks]` and `[desktop] game_performance` in the config |
+
+Telegram also takes pictures and voice notes, and `/status`, `/screen`, `/camera`, `/lock`.
+
 ## Memory graph and Obsidian
 
 Memory works like a knowledge graph. When nothing has been said for a while

@@ -182,6 +182,16 @@ speaker_unsure = 0.45
 # The island: a small bar at the top of the screen (needs jarvis-desktop) with Jarvis's
 # state, what he is saying, and buttons to listen, stop him talking, and focus.
 island = true
+# Full performance while a game is played, then back as it was (needs power-profiles-daemon).
+game_performance = true
+
+[hardware]
+# Tell me when the processor stays this hot (°C); 0 = never.
+alert_celsius = 92
+
+[breaks]
+# A reminder to rest after this many minutes at the keyboard without a pause; 0 = never.
+after_minutes = 120
 
 [point]
 # Point and ask: hold the key, talk, and circle things on the screen with the mouse (no
@@ -377,8 +387,9 @@ model = ""                   # empty = the active model
 enabled = true
 model = ""                   # empty = the active model
 # What Jarvis sends you first: reminder, monitor (page/release alerts), schedule (job
-# results), schedule_stopped, digest (morning briefing). [] = only replies.
-notify = ["reminder", "monitor", "schedule", "schedule_stopped", "digest", "research"]
+# results), schedule_stopped, digest (morning briefing), research, meeting (a meeting's
+# write-up), heat (the processor is too hot). [] = only replies. The guard's alarms always come.
+notify = ["reminder", "monitor", "schedule", "schedule_stopped", "digest", "research", "meeting", "heat"]
 
 [twring]
 # Phone calls through the Twring app: call Jarvis from your phone, and let Jarvis ring you

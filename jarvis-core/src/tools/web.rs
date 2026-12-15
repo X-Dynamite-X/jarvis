@@ -140,26 +140,37 @@ pub fn assess_fetch(args: &Value) -> Assessment {
     Assessment::of(Risk::Read)
 }
 
-pub async fn web_fetch(args: Value) -> Result<String, String> {
-    let mut url = arg_str(&args, "url").trim().to_string();
+/// A page as the server sent it.
+pub struct Page {
+    /// After the redirects.
+    pub url: String,
+    /// The content type, in lower case.
+    pub kind: String,
+    pub body: String,
+}
+
+/// Get a page. Every hop's address is checked, and a public page cannot lead inside this
+/// machine or network. An error starts with "error".
+pub async fn get_page(url: &str) -> Result<Page, String> {
+    let mut url = url.trim().to_string();
     if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Ok("error: only http(s) URLs are allowed".into());
+        return Err("error: only http(s) URLs are allowed".into());
     }
     let mut public: Option<bool> = None;
     for _hop in 0..6 {
         let (host, port) = host_port(&url).ok_or("error: not a valid URL")?;
         let found = addresses(&host, port).await;
         if found.is_empty() {
-            return Ok(format!("error fetching {url}: the name {host} does not resolve"));
+            return Err(format!("error fetching {url}: the name {host} does not resolve"));
         }
         if let Some(reason) = refusal(port, &found) {
-            return Ok(format!("error: refused ({reason})"));
+            return Err(format!("error: refused ({reason})"));
         }
         let here_public = found.iter().all(|a| !is_private(&a.ip()));
         match public {
             None => public = Some(here_public),
             // A public page must not bounce the request into this machine or network.
-            Some(true) if !here_public => return Ok("error: redirect to a private address was refused".into()),
+            Some(true) if !here_public => return Err("error: redirect to a private address was refused".into()),
             _ => {}
         }
         // Pin the connection to the address just checked.
@@ -169,34 +180,43 @@ pub async fn web_fetch(args: Value) -> Result<String, String> {
             .user_agent(USER_AGENT)
             .resolve(&host, found[0])
             .build()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("error: {e}"))?;
         let resp = match client.get(&url).send().await {
             Ok(r) => r,
-            Err(e) => return Ok(format!("error fetching {url}: {e}")),
+            Err(e) => return Err(format!("error fetching {url}: {e}")),
         };
         if resp.status().is_redirection() {
             let Some(next) = resp.headers().get("location").and_then(|l| l.to_str().ok()) else {
-                return Ok(format!("error fetching {url}: redirect without a location"));
+                return Err(format!("error fetching {url}: redirect without a location"));
             };
-            url = reqwest::Url::parse(&url).and_then(|base| base.join(next)).map_err(|e| e.to_string())?.to_string();
+            url = reqwest::Url::parse(&url).and_then(|base| base.join(next)).map_err(|e| format!("error: {e}"))?.to_string();
             if !(url.starts_with("http://") || url.starts_with("https://")) {
-                return Ok("error: redirect to a non-http address was refused".into());
+                return Err("error: redirect to a non-http address was refused".into());
             }
             continue;
         }
         if !resp.status().is_success() {
-            return Ok(format!("error fetching {url}: HTTP {}", resp.status().as_u16()));
+            return Err(format!("error fetching {url}: HTTP {}", resp.status().as_u16()));
         }
-        let ctype = resp.headers().get("content-type").and_then(|c| c.to_str().ok()).unwrap_or("").to_lowercase();
-        let body = resp.text().await.map_err(|e| e.to_string())?;
-        let head: String = body.chars().take(500).collect::<String>().to_lowercase();
-        let mut text = if ctype.contains("html") || head.contains("<html") { html_to_text(&body) } else { body.trim().to_string() };
-        if text.chars().count() > MAX_WEB_CHARS {
-            text = text.chars().take(MAX_WEB_CHARS).collect::<String>() + "\n… truncated";
-        }
-        return Ok(if text.is_empty() { "(empty response)".into() } else { text });
+        let kind = resp.headers().get("content-type").and_then(|c| c.to_str().ok()).unwrap_or("").to_lowercase();
+        let body = resp.text().await.map_err(|e| format!("error: {e}"))?;
+        return Ok(Page { url, kind, body });
     }
-    Ok("error: too many redirects".into())
+    Err("error: too many redirects".into())
+}
+
+pub async fn web_fetch(args: Value) -> Result<String, String> {
+    let page = match get_page(&arg_str(&args, "url")).await {
+        Ok(page) => page,
+        Err(problem) => return Ok(problem),
+    };
+    let head: String = page.body.chars().take(500).collect::<String>().to_lowercase();
+    let html = page.kind.contains("html") || head.contains("<html");
+    let mut text = if html { html_to_text(&page.body) } else { page.body.trim().to_string() };
+    if text.chars().count() > MAX_WEB_CHARS {
+        text = text.chars().take(MAX_WEB_CHARS).collect::<String>() + "\n… truncated";
+    }
+    Ok(if text.is_empty() { "(empty response)".into() } else { text })
 }
 
 fn http() -> reqwest::Client {
