@@ -8,6 +8,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use crate::runtime::Runtime;
+use crate::studio::models::Work;
+use crate::studio::Studio;
 use crate::tools::exec::which;
 
 /// The programs the system tools use, and what for.
@@ -84,7 +86,19 @@ fn here(runtime: &Runtime) -> Vec<Check> {
     });
     let service = crate::service::state();
     checks.push(check("Start at login", service != "failed", format!("{} ({})", service, crate::service::UNIT)));
+    checks.push(studio(&runtime.studio));
     checks
+}
+
+/// The picture studio: optional, so a missing engine is told but is no fault.
+fn studio(studio: &Studio) -> Check {
+    if !studio.engine.installed() {
+        return check("Studio", true, "no engine ([studio] engine)");
+    }
+    match (studio.models.for_work(Work::Create), studio.models.for_work(Work::Edit)) {
+        (Ok(create), Ok(edit)) => check("Studio", true, format!("creates with {} · changes with {}", create.name, edit.name)),
+        (Err(problem), _) | (_, Err(problem)) => check("Studio", false, problem),
+    }
 }
 
 fn connectors(runtime: &Runtime) -> Vec<Check> {

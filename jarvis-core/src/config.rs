@@ -245,6 +245,40 @@ impl ObsidianConfig {
     }
 }
 
+/// The picture studio (`crate::studio`). Which models there are and what each does is not
+/// here but in the dashboard.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StudioConfig {
+    /// stable-diffusion.cpp's `sd-server`.
+    pub engine: String,
+    /// The folder of the model files.
+    pub models_dir: String,
+    /// The engine is stopped after this long without work.
+    pub idle_minutes: u64,
+    /// Put an Arabic description into English (with the conversation's model) first.
+    pub translate: bool,
+}
+
+impl Default for StudioConfig {
+    fn default() -> Self {
+        Self {
+            engine: "~/my-ai/studio/build/bin/sd-server".into(), models_dir: "~/my-ai/studio/models".into(),
+            idle_minutes: 10, translate: true,
+        }
+    }
+}
+
+impl StudioConfig {
+    pub fn engine_path(&self) -> PathBuf {
+        expand(self.engine.trim())
+    }
+
+    pub fn models_path(&self) -> PathBuf {
+        expand(self.models_dir.trim())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerConfig {
@@ -607,6 +641,7 @@ pub struct Settings {
     pub mcp: McpConfig,
     pub knowledge: KnowledgeConfig,
     pub obsidian: ObsidianConfig,
+    pub studio: StudioConfig,
     pub budget: BudgetConfig,
     pub telegram: TelegramConfig,
     pub twring: TwringConfig,
@@ -640,6 +675,7 @@ impl Default for Settings {
             mcp: McpConfig::default(),
             knowledge: KnowledgeConfig::default(),
             obsidian: ObsidianConfig::default(),
+            studio: StudioConfig::default(),
             budget: BudgetConfig::default(),
             telegram: TelegramConfig::default(),
             twring: TwringConfig::default(),

@@ -393,6 +393,14 @@ model = ""                   # empty = the active model
 # write-up), heat (the processor is too hot). [] = only replies. The guard's alarms always come.
 notify = ["reminder", "monitor", "schedule", "schedule_stopped", "digest", "research", "meeting", "heat"]
 
+[studio]
+# Pictures made on this computer (the dashboard's Studio page). The models themselves are
+# chosen and added on that page, not here; scripts/studio_models.py downloads them.
+engine = "~/my-ai/studio/build/bin/sd-server"   # stable-diffusion.cpp's server
+models_dir = "~/my-ai/studio/models"
+idle_minutes = 10            # without work for this long: the engine stops and frees its memory
+translate = true             # put an Arabic description into English first (the conversation's model)
+
 [twring]
 # Phone calls through the Twring app: call Jarvis from your phone, and let Jarvis ring you
 # (tools twring_ring, twring_message). Link it once with: scripts/twring_setup.sh <code>

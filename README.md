@@ -89,9 +89,10 @@ start.
 | `tools/documents.rs` | `file_ask` (PDF through `pdftotext`; Word, Excel and PowerPoint read directly) and `fact_check` |
 | `life/` | notes, reminders (`when.rs` reads the time in a sentence), tasks, modes, calendar, Gmail inbox, morning digest, proactive offers |
 | `google/` | Google sign-in (PKCE, loopback), the refresh token in the keyring (shared with Jarvis) |
+| `studio/` | the picture studio: model cards (`models.rs`), the engine (`engine.rs`), changing one place (`area.rs`), the pictures (`library.rs`), tools |
 | `quick.rs` | the small model for short jobs (sorting mail, the digest) |
 | `tools/hints.rs` | the lean, request-filtered tool list for local models |
-| `server/` | the dashboard API (token, host and origin checks); `life_routes.rs`, `desktop_routes.rs`, `desk_routes.rs`, `google_routes.rs`, `day_routes.rs` (digest, proactive, quick ask) |
+| `server/` | the dashboard API (token, host and origin checks); `life_routes.rs`, `desktop_routes.rs`, `desk_routes.rs`, `studio_routes.rs`, `google_routes.rs`, `day_routes.rs` (digest, proactive, quick ask) |
 | `import.rs` | the one-time copy from Jarvis |
 | `jarvis-desktop/` | the Tauri window and tray |
 | `ui/` | Jarvis's dashboard, built into the program |
@@ -311,11 +312,29 @@ with `image_look`, which also works for any picture on disk. Deleting or clearin
 conversation deletes them. In incognito mode, files are kept in a temporary folder and
 pictures are not kept at all.
 
-## Local studio (in progress)
+## Local studio (pictures done, video in progress)
 
-Pictures and short videos made on this computer with the open-source
-[stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT). The
-models are too big for git, so they are downloaded apart (about 16 GB in all):
+Pictures made and changed on this computer with the open-source
+[stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT), on the
+dashboard's Studio page or by asking Jarvis (tools `image_generate`, `image_change`,
+`studio`). Build its `sd-server` with `-DSD_VULKAN=ON` and set its path in `[studio]`.
+
+- **New picture:** a description, a style, a shape, a size and a model.
+- **Change one thing:** paint the place, or let Jarvis find it. Only that place is pasted
+  on the original; every pixel outside it stays as it was. Changing the background, the
+  style or the light redraws the whole picture.
+- **One at a time:** pictures wait their turn. The engine starts when needed and stops
+  after `idle_minutes`, which frees its memory.
+
+**Another model:** put its files in `models_dir`, then Studio → Models → Add a model:
+choose its files, steps, guidance and sizes, and tick "It can change pictures" if it does.
+One choice says which model creates and another which one changes pictures. Both count at
+once, with no restart and no change in the code. The built-in models are in
+`models/studio/cards.json`; yours and your choices in `<data>/studio/models.json`. Any
+model stable-diffusion.cpp runs can be added.
+
+The models are too big for git, so they are downloaded apart (about 16 GB in all; the
+video ones are not used yet):
 
 | File | For | Size |
 |---|---|---|

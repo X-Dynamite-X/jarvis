@@ -149,6 +149,8 @@ pub struct Runtime {
     pub breaks: Arc<Breaks>,
     /// Settings of the dashboard's "Devices & guard" page.
     pub desk: Arc<crate::desk::DeskPrefs>,
+    /// Pictures made and changed on this computer.
+    pub studio: Arc<crate::studio::Studio>,
     pub life: Life,
     pub quick: Arc<QuickModel>,
     pub chat_lock: Mutex<()>,
@@ -241,6 +243,7 @@ impl Runtime {
         let meetings = Meetings::new(&data, crate::voice::listen::ears(&settings, &data), life.notes.clone(), bus.clone(), quick.clone());
         let breaks = Breaks::new(&data, &settings);
         let desk = crate::desk::DeskPrefs::new(&data, &settings);
+        let studio = crate::studio::Studio::new(&settings, quick.clone(), bus.clone());
         if settings.tools.enabled {
             tools::utility::register(&mut registry);
             life.register(&mut registry);
@@ -294,6 +297,7 @@ impl Runtime {
             tools::guard::register(&mut registry, guard.clone());
             crate::life::meetings::register(&meetings, &mut registry);
             crate::life::breaks::register(&breaks, &mut registry);
+            crate::studio::tools::register(&studio, &mut registry);
             tools::youtube::register(&mut registry, quick.clone());
             for register in [
                 tools::android::register, tools::cleanup::register, tools::git::register, tools::hardware::register,
@@ -384,6 +388,7 @@ impl Runtime {
             meetings,
             breaks,
             desk,
+            studio,
             life,
             quick,
             chat_lock: Mutex::new(()),
@@ -396,6 +401,7 @@ impl Runtime {
     pub async fn close(&self) {
         self.gestures.stop();
         self.guard.stop();
+        self.studio.close();
         self.meetings.close().await;
         self.scheduler.close();
         self.research.close();

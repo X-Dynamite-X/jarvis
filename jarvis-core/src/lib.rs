@@ -21,6 +21,7 @@ pub mod quick;
 pub mod pyjson;
 pub mod redact;
 pub mod skills;
+pub mod studio;
 pub mod textsim;
 pub mod usage;
 pub mod tools;

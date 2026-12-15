@@ -124,6 +124,7 @@
     $("sidebar")?.classList.remove("open");
     window.JarvisExtras?.onViewChange(viewName);
     window.JarvisDesk?.onViewChange(viewName);
+    window.JarvisStudio?.onViewChange(viewName);
     loadViewData(viewName);
   }
 
@@ -273,6 +274,8 @@
         window.JarvisSections?.loadProactiveApps();
       } else if (viewName === "desk") {
         await window.JarvisDesk?.open();
+      } else if (viewName === "studio") {
+        await window.JarvisStudio?.open();
       } else {
         await window.JarvisExtras?.loadView(viewName);
       }
@@ -998,6 +1001,14 @@
     window.JarvisVoiceModel?.handleEvent(msg);
     window.JarvisExtras?.handleEvent(msg);
     window.JarvisDesk?.handleEvent(msg);
+    window.JarvisStudio?.handleEvent(msg);
+    if (type === "studio_open") switchView("studio");
+    if (type === "studio_done") {
+      const { id, prompt } = msg.picture;
+      const url = `/api/studio/pictures/${encodeURIComponent(id)}`;
+      state.messages.push({ role: "assistant", content: prompt, attachments: [{ url, name: prompt, image: true }] });
+      V.renderChat(state.messages, state.streaming, chatHandlers());
+    }
     if (String(type || "").startsWith("council")) {
       window.JarvisSections?.handleCouncilEvent(msg);
     }

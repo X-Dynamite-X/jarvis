@@ -1,0 +1,213 @@
+//! The dashboard's studio: make and change pictures, see them, and choose or add models.
+
+use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use base64::Engine as _;
+use image::GrayImage;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::{error, AppState, Shared};
+use crate::studio::models::{Card, Work};
+use crate::studio::{library, Order, Place, Source};
+
+/// A picture of yours, or a mask, in base64.
+const PICTURE_LIMIT: usize = 48 * 1024 * 1024;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/studio", get(overview))
+        .route("/api/studio/make", post(make).layer(DefaultBodyLimit::max(PICTURE_LIMIT)))
+        .route("/api/studio/cancel/{id}", post(cancel))
+        .route("/api/studio/bring", post(bring).layer(DefaultBodyLimit::max(PICTURE_LIMIT)))
+        .route("/api/studio/pictures/{id}", get(picture).delete(delete_picture))
+        .route("/api/studio/choose", post(choose))
+        .route("/api/studio/models", post(save_model))
+        .route("/api/studio/models/{id}", delete(remove_model))
+}
+
+async fn overview(State(s): Shared) -> Json<Value> {
+    Json(s.runtime.studio.overview())
+}
+
+fn decode(data: &str) -> Result<Vec<u8>, String> {
+    let b64 = data.split_once("base64,").map_or(data, |(_, rest)| rest).trim();
+    base64::engine::general_purpose::STANDARD.decode(b64).map_err(|_| "the picture did not arrive whole".to_string())
+}
+
+fn bad(problem: String) -> Response {
+    error(StatusCode::BAD_REQUEST, problem)
+}
+
+fn done(result: Result<(), String>) -> Response {
+    result.map_or_else(bad, |()| Json(json!({"ok": true})).into_response())
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct MakeRequest {
+    prompt: String,
+    model: String,
+    size: Option<u32>,
+    shape: String,
+    style: String,
+    seed: Option<u64>,
+    /// The picture to change.
+    picture: String,
+    whole: bool,
+    /// A PNG, white where the picture may change.
+    mask: String,
+}
+
+fn read_mask(data: &str) -> Result<GrayImage, String> {
+    let picture = library::read_picture(&decode(data)?)?;
+    Ok(image::DynamicImage::ImageRgb8(picture).to_luma8())
+}
+
+async fn make(State(s): Shared, Json(request): Json<MakeRequest>) -> Response {
+    let source = if request.picture.is_empty() {
+        None
+    } else {
+        let place = if request.whole {
+            Place::Whole
+        } else if request.mask.is_empty() {
+            Place::Found
+        } else {
+            match read_mask(&request.mask) {
+                Ok(mask) => Place::Marked(mask),
+                Err(problem) => return bad(problem),
+            }
+        };
+        Some(Source { picture: request.picture, place })
+    };
+    let order = Order {
+        prompt: request.prompt, model: request.model, size: request.size, shape: request.shape,
+        style: request.style, seed: request.seed, source,
+    };
+    s.runtime.studio.start(order).map_or_else(bad, |job| Json(json!(job)).into_response())
+}
+
+async fn cancel(State(s): Shared, Path(id): Path<String>) -> Json<Value> {
+    Json(json!({"stopped": s.runtime.studio.cancel(Some(&id))}))
+}
+
+#[derive(Deserialize)]
+struct BringRequest {
+    data: String,
+}
+
+async fn bring(State(s): Shared, Json(request): Json<BringRequest>) -> Response {
+    let bytes = match decode(&request.data) {
+        Ok(bytes) => bytes,
+        Err(problem) => return bad(problem),
+    };
+    s.runtime.studio.bring(bytes).await.map_or_else(bad, |picture| Json(json!(picture)).into_response())
+}
+
+async fn picture(State(s): Shared, Path(id): Path<String>) -> Response {
+    let Some(file) = s.runtime.studio.library.file(&id) else { return error(StatusCode::NOT_FOUND, "no such picture") };
+    match tokio::fs::read(file).await {
+        Ok(bytes) => ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=3600")], bytes).into_response(),
+        Err(_) => error(StatusCode::NOT_FOUND, "no such picture"),
+    }
+}
+
+async fn delete_picture(State(s): Shared, Path(id): Path<String>) -> Response {
+    done(s.runtime.studio.library.remove(&id))
+}
+
+#[derive(Deserialize)]
+struct ChooseRequest {
+    work: Work,
+    model: String,
+}
+
+async fn choose(State(s): Shared, Json(request): Json<ChooseRequest>) -> Response {
+    done(s.runtime.studio.models.choose(request.work, &request.model).map(|_| ()))
+}
+
+async fn save_model(State(s): Shared, Json(card): Json<Card>) -> Response {
+    done(s.runtime.studio.models.save(card))
+}
+
+async fn remove_model(State(s): Shared, Path(id): Path<String>) -> Response {
+    done(s.runtime.studio.models.remove(&id))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use image::{Rgb, RgbImage};
+
+    use super::*;
+    use crate::runtime::Runtime;
+
+    #[tokio::test]
+    async fn a_picture_is_made_changed_and_deleted_and_the_model_swapped() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(crate::studio::tests::settings(folder.path())).await.unwrap();
+        let state = AppState {
+            runtime: runtime.clone(),
+            token: "key".into(),
+            devices: Arc::new(crate::devices::DeviceKeys::new(folder.path())),
+            allowed_hosts: vec!["127.0.0.1".into()],
+            local: true,
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/api/studio", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, super::super::router(state)).await });
+        let client = reqwest::Client::new();
+        let send = async |request: reqwest::RequestBuilder| {
+            let answer = request.bearer_auth("key").send().await.unwrap();
+            (answer.status().as_u16(), answer.json::<Value>().await.unwrap_or_default())
+        };
+        let newest = async |count: usize| {
+            for _ in 0..200 {
+                let pictures = runtime.studio.library.all();
+                if pictures.len() == count {
+                    return pictures[0].clone();
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("no picture: {:?}", runtime.studio.jobs());
+        };
+
+        assert_eq!(client.get(&base).send().await.unwrap().status().as_u16(), 401);
+        assert_eq!(send(client.get(&base)).await.1["chosen"]["create"], "one");
+        let make = || client.post(format!("{base}/make"));
+
+        // A model that is swapped is the one that draws.
+        let choice = json!({"work": "create", "model": "two"});
+        assert_eq!(send(client.post(format!("{base}/choose")).json(&choice)).await.0, 200);
+        assert_eq!(send(client.post(format!("{base}/choose")).json(&json!({"work": "edit", "model": "two"}))).await.0, 400);
+        assert_eq!(send(make().json(&json!({"prompt": ""}))).await.0, 400);
+        assert_eq!(send(make().json(&json!({"prompt": "a sea"}))).await.0, 200);
+        let sea = newest(1).await;
+        assert_eq!(sea.model, "two");
+
+        // A painted change.
+        let mask = RgbImage::from_fn(sea.width, sea.height, |x, y| Rgb([if x < 100 && y < 100 { 255 } else { 0 }; 3]));
+        let mask = base64::engine::general_purpose::STANDARD.encode(library::png(&mask).unwrap());
+        let change = json!({"prompt": "a boat", "picture": sea.id, "mask": format!("data:image/png;base64,{mask}")});
+        assert_eq!(send(make().json(&change)).await.0, 200);
+        let boat = newest(2).await;
+        assert_eq!(boat.parent, Some(sea.id));
+
+        let file = client.get(format!("{base}/pictures/{}", boat.id)).bearer_auth("key").send().await.unwrap();
+        assert_eq!(file.headers()["content-type"], "image/png");
+        assert_eq!(send(make().json(&json!({"prompt": "x", "picture": boat.id, "mask": "?"}))).await.0, 400);
+        assert_eq!(send(client.delete(format!("{base}/pictures/{}", boat.id))).await.0, 200);
+        assert_eq!(send(client.get(format!("{base}/pictures/{}", boat.id))).await.0, 404);
+
+        // A model of yours comes and goes.
+        let card = json!({"id": "three", "name": "Three", "files": {"model": "two.gguf"}, "steps": 4, "cfg": 1.0, "size": 512});
+        assert_eq!(send(client.post(format!("{base}/models")).json(&card)).await.0, 200);
+        assert_eq!(send(client.delete(format!("{base}/models/three"))).await.0, 200);
+        runtime.studio.close();
+    }
+}

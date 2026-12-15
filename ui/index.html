@@ -89,6 +89,10 @@
           <svg class="nav-ico" viewBox="0 0 20 20"><circle cx="10" cy="5.5" r="2.3"/><circle cx="4.8" cy="14" r="2.3"/><circle cx="15.2" cy="14" r="2.3"/><path d="M8.5 7.5L6.2 12M11.5 7.5l2.3 4.5M7.1 14h5.8"/></svg>
           <span data-i18n="navCouncil">Council</span>
         </button>
+        <button class="nav-item" type="button" data-view="studio">
+          <svg class="nav-ico" viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="13" rx="1.6"/><circle cx="7" cy="8" r="1.6"/><path d="M3 14.5l4.2-3.6 2.8 2.3 3.6-4 3.8 4"/></svg>
+          <span data-i18n="navStudio">Studio</span>
+        </button>
         <div class="nav-group" data-i18n="navGroupSystem">System</div>
         <button class="nav-item" type="button" data-view="proactive">
           <svg class="nav-ico" viewBox="0 0 20 20"><path d="M10 2.8l2 4.2 4.6.6-3.3 3.2.8 4.6-4.1-2.2-4.1 2.2.8-4.6L3.4 7.6 8 7l2-4.2z"/></svg>
@@ -786,6 +790,15 @@
         </section>
 
         <!-- ========== VIEW 16: SECURITY ========== -->
+        <section class="view" id="view-studio" data-view-panel="studio">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navStudio">Studio</h1>
+              <p class="subview-sub" data-i18n="stSub">Make and change pictures on this computer, with the model you choose</p>
+            </div>
+          </div>
+          <div class="section-mount" id="studioSectionRoot"></div>
+        </section>
         <section class="view" id="view-desk" data-view-panel="desk">
           <div class="subview-header">
             <div>
@@ -1086,6 +1099,7 @@
   <script src="/static/calendar.js" defer></script>
   <script src="/static/research.js" defer></script>
   <script src="/static/desk.js" defer></script>
+  <script src="/static/studio.js" defer></script>
   <script src="/static/voice-web.js" defer></script>
   <script src="/static/app.js" defer></script>
 </body>
