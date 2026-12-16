@@ -18,6 +18,8 @@ use crate::tools::exec::{kill_group, run, safe_env};
 const GENTLE: &[(&str, &str)] = &[("GGML_VK_MAX_NODES_PER_SUBMIT", "4"), ("GGML_VK_SERIALIZE_SUBMISSIONS", "1")];
 const START_LIMIT: Duration = Duration::from_secs(90);
 const JOB_LIMIT: Duration = Duration::from_secs(2 * 3600);
+/// A clip is many pictures.
+const CLIP_LIMIT: Duration = Duration::from_secs(8 * 3600);
 const LOOK_EVERY: Duration = Duration::from_millis(700);
 /// How often the kernel's log is read for a graphics chip that is stuck.
 const CHIP_EVERY: Duration = Duration::from_secs(5);
@@ -120,15 +122,27 @@ impl Engine {
 
     /// The engine with this card's model: its address and key.
     async fn ready(&self, models: &Models, card: &Card) -> Result<(String, String), String> {
-        let arguments: Vec<String> = card.files.iter()
+        let mut arguments: Vec<String> = card.files.iter()
             .flat_map(|(part, file)| [format!("--{part}"), models.path_of(file).to_string_lossy().into_owned()])
             .collect();
+        if card.video.is_some() {
+            // The usual attention wants a buffer that grows with the square of a clip's length.
+            arguments.extend(["--attn-type", "auto,diffusion=flash"].map(String::from));
+        }
         if self.is_running() {
             if let Some(running) = self.running.lock().unwrap().as_ref().filter(|r| r.arguments == arguments) {
                 return Ok((running.base.clone(), running.key.clone()));
             }
         }
         self.stop();
+        // Another program may take the port in the moment before the engine does: once more then.
+        match self.started(arguments.clone()).await {
+            Err(_) if !self.is_running() => self.started(arguments).await,
+            result => result,
+        }
+    }
+
+    async fn started(&self, arguments: Vec<String>) -> Result<(String, String), String> {
         let (base, key) = self.start(arguments).await.map_err(|e| e.to_string())?;
         let from = Instant::now();
         loop {
@@ -204,20 +218,25 @@ impl Engine {
         last.map_or("it said nothing".into(), |l| l.chars().take(300).collect())
     }
 
-    /// Draw one picture: the bytes of a PNG. Ends early when `stop` turns true.
+    /// Draw one picture (the bytes of a PNG) or one clip (of a WebM). Ends early when `stop`
+    /// turns true.
     pub async fn draw(
         &self, models: &Models, card: &Card, order: &Value, mut stop: watch::Receiver<bool>, mut tell: impl FnMut(Progress) + Send,
     ) -> Result<Vec<u8>, String> {
         let side = |name: &str| order[name].as_u64().unwrap_or(512) as u32;
         let work = async {
-            self.make_room(card.memory_for(side("width"), side("height"))).await?;
+            // A clip longer than usual weighs like a larger picture.
+            let longer = card.video.as_ref().map_or(1, |clips| order["video_frames"].as_u64().unwrap_or(0).div_ceil(u64::from(clips.frames)).max(1) as u32);
+            self.make_room(card.memory_for(side("width"), side("height") * longer)).await?;
             let (base, key) = self.ready(models, card).await?;
-            self.follow(&base, &key, order, &mut tell).await
+            let way = if card.video.is_some() { "vid_gen" } else { "img_gen" };
+            self.follow(&base, &key, way, order, &mut tell).await
         };
+        let limit = if card.video.is_some() { CLIP_LIMIT } else { JOB_LIMIT };
         let result = tokio::select! {
             biased;
             _ = stop.wait_for(|stop| *stop) => Err(CANCELLED.to_string()),
-            result = tokio::time::timeout(JOB_LIMIT, work) => result.unwrap_or_else(|_| Err("it took too long and was stopped".into())),
+            result = tokio::time::timeout(limit, work) => result.unwrap_or_else(|_| Err("it took too long and was stopped".into())),
         };
         // Its work is cut short only with the program itself.
         if result.is_err() {
@@ -226,9 +245,9 @@ impl Engine {
         result
     }
 
-    async fn follow(&self, base: &str, key: &str, order: &Value, tell: &mut (impl FnMut(Progress) + Send)) -> Result<Vec<u8>, String> {
+    async fn follow(&self, base: &str, key: &str, way: &str, order: &Value, tell: &mut (impl FnMut(Progress) + Send)) -> Result<Vec<u8>, String> {
         let lost = |e: reqwest::Error| format!("the drawing program stopped: {} ({})", self.last_words(), e.without_url());
-        let sent = self.client.post(format!("{base}/sdcpp/v1/img_gen")).bearer_auth(key).json(order).send().await.map_err(lost)?;
+        let sent = self.client.post(format!("{base}/sdcpp/v1/{way}")).bearer_auth(key).json(order).send().await.map_err(lost)?;
         let accepted = sent.status().is_success();
         let answer: Value = sent.json().await.map_err(lost)?;
         let Some(id) = answer["id"].as_str().filter(|_| accepted) else {
@@ -242,7 +261,8 @@ impl Engine {
             match job["status"].as_str().unwrap_or("") {
                 "completed" => {
                     use base64::Engine as _;
-                    let b64 = job["result"]["images"][0]["b64_json"].as_str().ok_or("no picture came back")?;
+                    let result = &job["result"];
+                    let b64 = result["b64_json"].as_str().or(result["images"][0]["b64_json"].as_str()).ok_or("no picture came back")?;
                     return base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| e.to_string());
                 }
                 "failed" | "cancelled" => return Err(format!("the model failed: {}", job["error"]["message"].as_str().unwrap_or("no reason given"))),

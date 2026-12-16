@@ -17,6 +17,7 @@ const BUILT_IN: &str = include_str!("../../../models/studio/cards.json");
 /// card cannot set any other option of the engine.
 pub const PARTS: &[&str] = &[
     "diffusion-model", "model", "vae", "llm", "llm_vision", "t5xxl", "clip_l", "clip_g", "taesd",
+    "high-noise-diffusion-model", "clip_vision",
 ];
 const ENDINGS: &[&str] = &["gguf", "safetensors", "sft", "ckpt", "pth", "pt"];
 pub const SMALLEST: u32 = 256;
@@ -28,6 +29,37 @@ pub const LARGEST: u32 = 2048;
 pub enum Work {
     Create,
     Edit,
+    /// A clip drawn by a model.
+    Video,
+    /// Pictures and clips joined; needs no model.
+    Film,
+}
+
+/// What a card of a video model says besides.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Clips {
+    pub fps: u32,
+    /// The usual length and the longest, in frames.
+    pub frames: u32,
+    pub max_frames: u32,
+    /// Width and height are multiples of this.
+    #[serde(default = "usual_grid")]
+    pub grid: u32,
+    /// Can a clip begin with a picture it is given?
+    #[serde(default)]
+    pub from_picture: bool,
+    /// The model's noise schedule shift; None = the engine's choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow_shift: Option<f64>,
+}
+
+impl Clips {
+    /// The frames of a clip this long: these models draw one and then groups of four.
+    pub fn frames_for(&self, seconds: Option<f64>) -> u32 {
+        let wanted = seconds.map_or(f64::from(self.frames), |s| s * f64::from(self.fps));
+        let groups = (wanted.clamp(5.0, f64::from(self.max_frames)) - 1.0) / 4.0;
+        groups.round().max(1.0) as u32 * 4 + 1
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,8 +84,21 @@ pub struct Card {
     /// Empty = the engine's choice.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sampler: String,
+    /// The exact noise levels of a quick ("distilled") model, from 1 down to 0: one more than
+    /// its steps. Empty = the engine's own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sigmas: Vec<f64>,
+    /// What the model is told to keep out.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub negative: String,
+    /// Set for a model that makes videos (and then no pictures).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<Clips>,
 }
 
+fn usual_grid() -> u32 {
+    16
+}
 fn usual_size() -> u32 {
     512
 }
@@ -65,6 +110,15 @@ fn usual_memory() -> f64 {
 }
 
 impl Card {
+    pub fn can(&self, work: Work) -> bool {
+        match work {
+            Work::Create => self.video.is_none(),
+            Work::Edit => self.video.is_none() && self.edits,
+            Work::Video => self.video.is_some(),
+            Work::Film => false,
+        }
+    }
+
     fn check(&self) -> Result<(), String> {
         let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.');
         if self.id.is_empty() || self.id.len() > 60 || !self.id.chars().all(plain) {
@@ -91,7 +145,35 @@ impl Card {
         if !(0.5..=512.0).contains(&self.memory_gb) {
             return Err("the memory it needs must be 0.5 to 512 GB".into());
         }
+        let falling = self.sigmas.windows(2).all(|pair| pair[0] > pair[1]) && self.sigmas.iter().all(|s| (0.0..=1000.0).contains(s));
+        if !self.sigmas.is_empty() && (self.sigmas.len() != self.steps as usize + 1 || !falling) {
+            return Err("the noise levels must fall, one more of them than steps".into());
+        }
+        if let Some(clips) = &self.video {
+            if !(1..=60).contains(&clips.fps) || !(5..=1000).contains(&clips.frames) || !(clips.frames..=1000).contains(&clips.max_frames) {
+                return Err("a video model needs 1 to 60 frames a second and 5 to 1000 frames, the usual not above the longest".into());
+            }
+            if ![16, 32, 64].contains(&clips.grid) {
+                return Err("the size step must be 16, 32 or 64".into());
+            }
+            if clips.flow_shift.is_some_and(|shift| !(0.0..=30.0).contains(&shift)) {
+                return Err("the flow shift must be 0 to 30".into());
+            }
+        }
         Ok(())
+    }
+
+    /// Refuse work this model does not do.
+    pub fn must(&self, work: Work) -> Result<(), String> {
+        if self.can(work) {
+            return Ok(());
+        }
+        let what = match work {
+            Work::Create => "create pictures",
+            Work::Edit => "change pictures",
+            Work::Video | Work::Film => "make videos",
+        };
+        Err(format!("{} cannot {what}; choose another model for it", self.name))
     }
 
     /// Free memory for a picture of this size. Measured here: about 3 GB more at 1024 than at 512.
@@ -162,7 +244,7 @@ impl Models {
     /// The model that does this work: the chosen one, else the first that can and is here.
     pub fn for_work(&self, work: Work) -> Result<Card, String> {
         let all = self.all();
-        let can = |card: &&Card| work == Work::Create || card.edits;
+        let can = |card: &&Card| card.can(work);
         if let Some(card) = self.file.read::<Saved>().chosen.get(&work).and_then(|id| all.iter().find(|c| &c.id == id)).filter(can) {
             return Ok(card.clone());
         }
@@ -173,9 +255,7 @@ impl Models {
 
     pub fn choose(&self, work: Work, wanted: &str) -> Result<Card, String> {
         let card = self.find(wanted)?;
-        if work == Work::Edit && !card.edits {
-            return Err(format!("{} cannot change pictures", card.name));
-        }
+        card.must(work)?;
         self.file.update(|saved: &mut Saved| saved.chosen.insert(work, card.id.clone())).map_err(|e| e.to_string())?;
         Ok(card)
     }
@@ -239,6 +319,19 @@ mod tests {
         // Z-Image drew bodies right where klein lost limbs (compared 2026-12-15); klein edits.
         assert_eq!(models.for_work(Work::Create).unwrap().id, "z-image-turbo");
         assert_eq!(models.for_work(Work::Edit).unwrap().id, "flux2-klein-4b");
+        // Nine times as fast as Wan 2.1 for its size, and moves better (measured 2026-12-16).
+        assert_eq!(models.for_work(Work::Video).unwrap().id, "fastwan2.2-5b");
+    }
+
+    #[test]
+    fn the_noise_levels_of_a_quick_model_fit_its_steps() {
+        let (_dir, models) = studio();
+        let mut card = models.find("wan2.1-1.3b").unwrap();
+        card.steps = 3;
+        for (sigmas, good) in [(vec![1.0, 0.757, 0.522, 0.0], true), (vec![1.0, 0.0], false), (vec![1.0, 0.5, 0.7, 0.0], false), (vec![], true)] {
+            card.sigmas = sigmas;
+            assert_eq!(card.check().is_ok(), good, "{:?}", card.sigmas);
+        }
     }
 
     #[test]

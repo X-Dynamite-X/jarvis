@@ -1,4 +1,4 @@
-/* JARVIS — the studio: make pictures on this computer, change one thing in them, and choose
+/* JARVIS — the studio: make pictures and videos (studio_video.js) on this computer, change one thing in them, and choose
  * or add the models that do it. */
 (function () {
   "use strict";
@@ -13,7 +13,7 @@
 
   I18N?.add({
     navStudio: ["الاستوديو", "Studio"],
-    stSub: ["إنشاء الصور وتعديلها على هذا الجهاز، بالنموذج الذي تختاره", "Make and change pictures on this computer, with the model you choose"],
+    stSub: ["إنشاء الصور والفيديو على هذا الجهاز، بالنموذج الذي تختاره", "Make pictures and videos on this computer, with the model you choose"],
     stMissingEngine: ["برنامج الرسم غير موجود في {p}. عدّل [studio] engine في jarvis.toml.", "The drawing program is not at {p}. Set [studio] engine in jarvis.toml."],
     stNew: ["صورة جديدة", "NEW PICTURE"],
     stPrompt: ["صِف الصورة…", "Describe the picture…"],
@@ -53,10 +53,13 @@
     stHandling: ["يعالج الصورة", "Processing the picture"],
     stUsual: ["استغرقت المرة السابقة {m}", "Last time it took {m}"],
     stFailed: ["لم تنجح", "Failed"],
+    stJoining: ["يركّب الفيديو", "Putting the video together"],
+    stVideoReady: ["الفيديو جاهز", "The video is ready"],
     stReady: ["الصورة جاهزة", "The picture is ready"],
     // viewer
     stPicture: ["الصورة", "PICTURE"],
-    stPictures: ["صورك", "YOUR PICTURES"],
+    stVideo: ["الفيديو", "VIDEO"],
+    stPictures: ["صورك ومقاطعك", "YOUR PICTURES AND VIDEOS"],
     stNone: ["لا صور بعد. صِف أول صورة لك في الأعلى.", "No pictures yet. Describe your first one above."],
     stMine: ["صورة من جهازك", "A picture of yours"],
     stSent: ["ما وصل إلى النموذج: {s}", "What the model was told: {s}"],
@@ -65,6 +68,7 @@
     stSave: ["تنزيل", "Download"],
     stDelete: ["حذف", "Delete"],
     stDeleteQ: ["تُحذف هذه الصورة نهائيًا.", "This picture is deleted for good."],
+    stDeleteVideoQ: ["يُحذف هذا الفيديو نهائيًا.", "This video is deleted for good."],
     stAgain: ["الوصف نفسه من جديد", "Same description again"],
     // change
     stChange: ["التعديل", "Change"],
@@ -83,6 +87,7 @@
     stModelsHint: ["لكل عمل نموذجه، ويعمل الاختيار فورًا. ضع ملفات النموذج الجديد في {p} ثم أضفه هنا.", "Each job has its model; a choice counts at once. Put a new model's files in {p}, then add it here."],
     stCreates: ["ينشئ الصور", "Creates pictures"],
     stEdits: ["يعدّل الصور", "Changes pictures"],
+    stVideos: ["يولّد الفيديو", "Makes videos"],
     stAdd: ["أضف نموذجًا", "Add a model"],
     stEditCard: ["الإعدادات", "Settings"],
     stFilesMissing: ["ملفات ناقصة: {f}", "Missing files: {f}"],
@@ -97,7 +102,7 @@
     stP_clip_l: ["قارئ الوصف: CLIP-L", "Prompt reader: CLIP-L"],
     stP_clip_g: ["قارئ الوصف: CLIP-G", "Prompt reader: CLIP-G"],
     stP_llm_vision: ["عين قارئ الوصف", "The reader's vision part"],
-    stP_taesd: ["معاينة TAESD", "TAESD"],
+    stP_taesd: ["المحوّل الخفيف: TAE (أسرع من VAE)", "Light decoder: TAE (faster than the VAE)"],
     stNoFile: ["لا يحتاجه", "Not needed"],
     stSteps: ["الخطوات", "Steps"],
     stCfg: ["التقيد بالوصف (CFG)", "Guidance (CFG)"],
@@ -105,6 +110,18 @@
     stMaxSize: ["أكبر حجم", "Largest size"],
     stMemory: ["ذاكرة يحتاجها (GB)", "Memory it needs (GB)"],
     stCanEdit: ["يستطيع تعديل الصور", "It can change pictures"],
+    stIsVideo: ["نموذج فيديو", "It makes videos"],
+    stFromPicture: ["يستطيع أن يبدأ بصورة", "It can begin with a picture"],
+    stFps: ["إطارات في الثانية", "Frames a second"],
+    stFrames: ["الإطارات المعتادة", "Usual frames"],
+    stMaxFrames: ["أكثر الإطارات", "Most frames"],
+    stGrid: ["مضاعفات الحجم", "Size step"],
+    stFlowShift: ["Flow shift (فارغ: التلقائي)", "Flow shift (empty: automatic)"],
+    stSampler: ["طريقة الرسم (فارغ: التلقائية)", "Sampler (empty: automatic)"],
+    stSigmas: ["مستويات الضجيج للنماذج السريعة (فارغ: التلقائية)", "Noise levels of a quick model (empty: automatic)"],
+    stNegative: ["ما يتجنبه النموذج (بالإنجليزية)", "What the model keeps out"],
+    "stP_high-noise-diffusion-model": ["النموذج الثاني (high noise، لـWan 2.2)", "Second model (high noise, for Wan 2.2)"],
+    stP_clip_vision: ["قارئ الصورة: CLIP vision", "Picture reader: CLIP vision"],
     stKeep: ["حفظ", "Save"],
     stClose: ["إغلاق", "Close"],
     stKept: ["حُفظ النموذج", "Model saved"],
@@ -116,7 +133,22 @@
     [/^say what to draw or what to change$/, "اكتب ما تريد رسمه أو تغييره"],
     [/^the description is longer than (\d+) characters$/, "الوصف أطول من $1 حرف"],
     [/^the drawing program is not at (.+) \(\[studio\] engine in jarvis\.toml\)$/, "برنامج الرسم غير موجود في $1. عدّل [studio] engine في jarvis.toml"],
-    [/^(.+) cannot change pictures(?:; choose another model for it)?$/, "$1 لا يستطيع تعديل الصور. اختر نموذجًا آخر للتعديل"],
+    [/^(.+) cannot change pictures; choose another model for it$/, "$1 لا يستطيع تعديل الصور. اختر نموذجًا آخر للتعديل"],
+    [/^(.+) cannot create pictures; choose another model for it$/, "$1 لا ينشئ الصور. اختر نموذجًا آخر"],
+    [/^(.+) cannot make videos; choose another model for it$/, "$1 لا يولّد الفيديو. اختر نموذجًا آخر"],
+    [/^(.+) cannot begin a video with a picture; choose another model for it$/, "$1 لا يستطيع أن يبدأ الفيديو بصورة. اختر نموذجًا آخر"],
+    [/^that is a video: choose a picture$/, "هذا فيديو. اختر صورة"],
+    [/^choose the pictures and clips of the film$/, "اختر صور الفيلم ومقاطعه"],
+    [/^a film has at most (\d+) parts$/, "الفيلم يتسع لـ$1 جزءًا على الأكثر"],
+    [/^a picture is shown for 1 to 30 seconds$/, "تُعرض الصورة من 1 إلى 30 ثانية"],
+    [/^unknown movement (.+)$/, "حركة غير معروفة: $1"],
+    [/^the sound did not arrive whole$/, "لم يصل ملف الصوت كاملًا"],
+    [/^ffmpeg is not installed: (.+)$/, "برنامج ffmpeg غير مثبت: $1"],
+    [/^ffmpeg failed: (.*)$/s, "فشل ffmpeg: $1"],
+    [/^a video model needs 1 to 60 frames a second and 5 to 1000 frames, the usual not above the longest$/, "نموذج الفيديو: من 1 إلى 60 إطارًا في الثانية، ومن 5 إلى 1000 إطار، والمعتاد لا يزيد على الأكثر"],
+    [/^the noise levels must fall, one more of them than steps$/, "مستويات الضجيج يجب أن تتناقص، وعددها أكثر من الخطوات بواحد"],
+    [/^the size step must be 16, 32 or 64$/, "مضاعفات الحجم: 16 أو 32 أو 64"],
+    [/^the flow shift must be 0 to 30$/, "قيمة flow shift من 0 إلى 30"],
     [/^(.+) needs files that are not in (.+?): (.+)$/, "ملفات ناقصة للنموذج $1 في $2: $3"],
     [/^unknown style (.+)$/, "أسلوب غير معروف: $1"],
     [/^unknown shape (.+)$/, "شكل غير معروف: $1"],
@@ -158,7 +190,7 @@
     return known ? text.replace(known[0], known[1]) : text;
   }
 
-  const STAGES = { reading: "stReading", starting: "stStarting", sampling: "stSampling", vae_decode: "stHandling", encoding: "stHandling", tiling: "stHandling" };
+  const STAGES = { reading: "stReading", starting: "stStarting", sampling: "stSampling", vae_decode: "stHandling", encoding: "stHandling", tiling: "stHandling", joining: "stJoining" };
   const SIZES = [512, 768, 1024, 1280, 1536, 2048];
   /** What each kind of change says to the model, and whether the whole picture may change. */
   const CHANGES = {
@@ -168,7 +200,7 @@
     whole: { wish: (w) => w, whole: true, mark: false },
   };
 
-  const state = { data: null, mounted: false, open: false, timer: 0, picture: "", painted: false };
+  const state = { data: null, mounted: false, open: false, timer: 0, picture: "", painted: false, tab: "pictures" };
   const url = (id) => `/api/studio/pictures/${encodeURIComponent(id)}`;
 
   async function api(path, opts = {}) {
@@ -194,8 +226,14 @@
   const options = (list, label, chosen) => list.map((v) => `<option value="${esc(v)}" ${v === chosen ? "selected" : ""}>${esc(label(v))}</option>`).join("");
   const panel = (title, tag, body, extra = "") => `
     <article class="hud-panel ${extra}"><header class="panel-head"><h2 class="panel-title">${esc(t(title))}</h2>${tag}</header>${body}</article>`;
-  const modelsFor = (work) => state.data.models.filter((m) => !m.missing.length && (work === "create" || m.edits));
+  const CAN = { create: (m) => !m.video, edit: (m) => !m.video && m.edits, video: (m) => !!m.video };
+  const modelsFor = (work) => state.data.models.filter((m) => !m.missing.length && CAN[work](m));
   const picked = () => state.data.pictures.find((p) => p.id === state.picture);
+
+  const video = window.JarvisStudioVideo({
+    $, t, tr, esc, toast, confirm, post, doing, options, panel, modelsFor, picked, url, state,
+    sizesOf: (card, select) => sizesOf(card, select), load: () => load(),
+  });
 
   // ------------------------------------------------------------------ the frame
   function mount() {
@@ -203,7 +241,9 @@
     if (!root || state.mounted) return !!root;
     root.innerHTML = `<div id="stEngine"></div><div class="studio-grid">
       <div class="studio-side">
-        ${panel("stNew", "", `<form class="stack-form" id="stNewForm">
+        <div class="studio-tabs" role="group">${["pictures", "video"].map((tab) => `<button class="hud-btn" type="button" data-tab="${tab}">${esc(t(tab === "video" ? "stTabVideo" : "stTabPictures"))}</button>`).join("")}</div>
+        <div class="studio-side" id="stVideoTab">${video.html()}</div>
+        <div id="stPicturesTab">${panel("stNew", "", `<form class="stack-form" id="stNewForm">
           <textarea class="hud-input" id="stPromptInput" rows="4" dir="auto" required maxlength="4000" placeholder="${esc(t("stPrompt"))}" aria-label="${esc(t("stPrompt"))}"></textarea>
           <div class="studio-fields">
             <label class="field">${esc(t("stStyle"))}<select class="hud-select" id="stStyleInput"><option value="">${esc(t("stFree"))}</option>${options(state.data.styles, (s) => t(`stS_${s}`))}</select></label>
@@ -212,7 +252,7 @@
             <label class="field">${esc(t("stSize"))}<select class="hud-select" id="stSizeInput"></select></label>
           </div>
           <div class="form-row-end"><label class="hud-btn studio-file">${esc(t("stBring"))}<input type="file" id="stBringInput" accept="image/png,image/jpeg,image/webp,image/bmp"></label>
-            <button class="hud-btn primary" type="submit">${esc(t("stDraw"))}</button></div></form>`)}
+            <button class="hud-btn primary" type="submit">${esc(t("stDraw"))}</button></div></form>`)}</div>
         <div id="stJobs"></div>
         ${panel("stModels", `<button class="hud-btn sm" type="button" id="stAddBtn">${esc(t("stAdd"))}</button>`, `<div id="stModels"></div><form class="stack-form hidden studio-card-form" id="stCardForm"></form>`)}
       </div>
@@ -221,6 +261,9 @@
         ${panel("stPictures", "", `<div class="studio-shots" id="stPictures"></div>`)}
       </div></div>`;
     state.mounted = true;
+    video.wire();
+    root.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { state.tab = b.dataset.tab; showTab(); video.render(); }));
+    showTab();
     $("stModelInput").addEventListener("change", fillSizes);
     $("stNewForm").addEventListener("submit", (e) => {
       e.preventDefault();
@@ -239,6 +282,12 @@
     });
     $("stAddBtn").addEventListener("click", () => cardForm(null));
     return true;
+  }
+
+  function showTab() {
+    document.querySelectorAll("#studioSectionRoot [data-tab]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tab === state.tab)));
+    $("stVideoTab").hidden = state.tab !== "video";
+    $("stPicturesTab").hidden = state.tab === "video";
   }
 
   function bring(file) {
@@ -282,7 +331,7 @@
       } else if (j.state === "failed") {
         text = `${t("stFailed")}: ${problem(j.error)}`;
       }
-      return `<div class="row-card"><div class="row-main"><div class="row-title" dir="auto">${esc(j.prompt)}</div>
+      return `<div class="row-card"><div class="row-main"><div class="row-title" dir="auto">${esc(j.prompt || t("stFilm"))}</div>
           <div class="row-sub ${j.state === "failed" ? "err" : ""}" dir="auto">${esc(text)}</div>${bar}</div>
           ${j.state === "failed" ? "" : `<button class="hud-btn sm danger" type="button" data-stop="${esc(j.id)}">${esc(t("stStop"))}</button>`}</div>`;
     }).join("");
@@ -291,12 +340,13 @@
   }
 
   // ------------------------------------------------------------------ pictures
-  const nameOf = (p) => p.prompt || t("stMine");
+  const nameOf = (p) => p.prompt || t(p.video ? "stFilm" : "stMine");
+  const videoUrl = (id) => `/api/studio/videos/${encodeURIComponent(id)}`;
 
   function renderPictures() {
     const box = $("stPictures");
-    box.innerHTML = state.data.pictures.map((p) => `<button class="studio-shot" type="button" data-picture="${esc(p.id)}" aria-pressed="${p.id === state.picture}" title="${esc(nameOf(p))}">
-      <img src="${esc(url(p.id))}" alt="${esc(nameOf(p))}" loading="lazy"></button>`).join("") || `<div class="muted">${esc(t("stNone"))}</div>`;
+    box.innerHTML = state.data.pictures.map((p) => `<div class="studio-cell ${p.video ? "is-video" : ""}"><button class="studio-shot" type="button" data-picture="${esc(p.id)}" aria-pressed="${p.id === state.picture}" title="${esc(nameOf(p))}">
+      <img src="${esc(url(p.id))}" alt="${esc(nameOf(p))}" loading="lazy"></button><button class="studio-add" type="button" data-add="${esc(p.id)}" hidden>+</button></div>`).join("") || `<div class="muted">${esc(t("stNone"))}</div>`;
     box.querySelectorAll("[data-picture]").forEach((b) => b.addEventListener("click", () => {
       show(b.dataset.picture);
       $("stViewer").scrollIntoView({ block: "nearest" });
@@ -306,6 +356,7 @@
   function show(id) {
     state.picture = id;
     renderViewer();
+    video.render();
     document.querySelectorAll("#stPictures [data-picture]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.picture === id)));
   }
 
@@ -318,16 +369,16 @@
     box.dataset.id = p.id;
     state.painted = false;
     const parent = state.data.pictures.find((o) => o.id === p.parent);
-    const editors = modelsFor("edit");
-    const about = [`${p.width}×${p.height}`, p.model, p.seconds ? clock(p.seconds) : ""].filter(Boolean).join(" · ");
-    box.innerHTML = panel("stPicture", `<span class="feed-tag" dir="ltr">${esc(about)}</span>`, `
-      <div class="studio-stage" id="stStage"><img id="stImage" src="${esc(url(p.id))}" alt="${esc(nameOf(p))}" draggable="false"><canvas id="stPaint" width="${p.width}" height="${p.height}"></canvas></div>
+    const editors = p.video ? [] : modelsFor("edit");
+    const about = [`${p.width}×${p.height}`, p.video ? `${p.video.length.toFixed(1)} s` : "", p.model, p.seconds ? clock(p.seconds) : ""].filter(Boolean).join(" · ");
+    box.innerHTML = panel(p.video ? "stVideo" : "stPicture", `<span class="feed-tag" dir="ltr">${esc(about)}</span>`, `
+      <div class="studio-stage" id="stStage">${p.video ? `<video src="${esc(videoUrl(p.id))}" poster="${esc(url(p.id))}" controls loop playsinline preload="metadata"></video>` : ""}<img id="stImage" ${p.video ? "hidden" : ""} src="${esc(url(p.id))}" alt="${esc(nameOf(p))}" draggable="false"><canvas id="stPaint" ${p.video ? "hidden" : ""} width="${p.width}" height="${p.height}"></canvas></div>
       <p class="row-sub" dir="auto">${esc(nameOf(p))}</p>
       ${p.sent && p.sent !== p.prompt ? `<p class="row-sub studio-sent" dir="auto">${esc(tr("stSent", { s: p.sent }))}</p>` : ""}
       <div class="inline-form">
-        ${parent ? `<button class="hud-btn sm" type="button" id="stBeforeBtn">${esc(t("stBefore"))}</button><button class="hud-btn sm" type="button" id="stBackBtn">${esc(t("stBack"))}</button>` : ""}
-        ${p.prompt && !p.parent ? `<button class="hud-btn sm" type="button" id="stAgainBtn">${esc(t("stAgain"))}</button>` : ""}
-        <a class="hud-btn sm" href="${esc(url(p.id))}" download="jarvis-${esc(p.id)}.png">${esc(t("stSave"))}</a>
+        ${parent && !p.video ? `<button class="hud-btn sm" type="button" id="stBeforeBtn">${esc(t("stBefore"))}</button><button class="hud-btn sm" type="button" id="stBackBtn">${esc(t("stBack"))}</button>` : ""}
+        ${p.prompt && !p.parent && !(p.video && !p.model) ? `<button class="hud-btn sm" type="button" id="stAgainBtn">${esc(t("stAgain"))}</button>` : ""}
+        <a class="hud-btn sm" href="${esc(p.video ? videoUrl(p.id) : url(p.id))}" download="jarvis-${esc(p.id)}.${p.video ? "mp4" : "png"}">${esc(t("stSave"))}</a>
         <button class="hud-btn sm danger" type="button" id="stDeleteBtn">${esc(t("stDelete"))}</button>
       </div>
       ${editors.length ? `<form class="stack-form studio-change" id="stChangeForm">
@@ -354,10 +405,17 @@
       before.addEventListener("keydown", (e) => { if (e.key === " " || e.key === "Enter") swap(parent.id)(); });
       $("stBackBtn").addEventListener("click", () => show(parent.id));
     }
-    $("stAgainBtn")?.addEventListener("click", () => { $("stPromptInput").value = p.prompt; $("stPromptInput").focus(); });
+    $("stAgainBtn")?.addEventListener("click", () => {
+      state.tab = p.video ? "video" : "pictures";
+      showTab();
+      video.render();
+      const input = $(p.video ? "stClipPrompt" : "stPromptInput");
+      input.value = p.prompt;
+      input.focus();
+    });
     $("stDeleteBtn").addEventListener("click", async (e) => {
       const button = e.currentTarget;
-      if (!await confirm({ title: t("stDelete"), body: t("stDeleteQ"), danger: true, confirmLabel: t("stDelete") })) return;
+      if (!await confirm({ title: t("stDelete"), body: t(p.video ? "stDeleteVideoQ" : "stDeleteQ"), danger: true, confirmLabel: t("stDelete") })) return;
       doing(button, async () => {
         await api(url(p.id), { method: "DELETE" });
         state.picture = p.parent || "";
@@ -453,7 +511,7 @@
     const { models, chosen, folder } = state.data;
     const choice = (work, label) => `<label class="field">${esc(t(label))}<select class="hud-select" data-work="${work}">${options(modelsFor(work).map((m) => m.id), (id) => models.find((m) => m.id === id).name, chosen[work])}</select></label>`;
     box.innerHTML = `<p class="row-sub desk-hint" dir="auto">${esc(tr("stModelsHint", { p: folder }))}</p>
-      <div class="studio-fields">${choice("create", "stCreates")}${choice("edit", "stEdits")}</div>
+      <div class="studio-fields">${choice("create", "stCreates")}${choice("edit", "stEdits")}${choice("video", "stVideos")}</div>
       <div class="list-stack desk-gap">${models.map((m) => `<div class="row-card"><div class="row-main">
           <div class="row-title" dir="auto">${esc(m.name)}</div>
           ${m.missing.length ? `<div class="row-sub err" dir="auto">${esc(tr("stFilesMissing", { f: m.missing.join(t("stComma")) }))}</div>` : ""}</div>
@@ -482,6 +540,7 @@
   function cardForm(card) {
     const form = $("stCardForm");
     const c = card || { id: "", name: "", files: {}, steps: 20, cfg: 1, size: 512, max_size: 1024, edits: false, memory_gb: 4 };
+    const clips = c.video || { fps: 16, frames: 17, max_frames: 81, from_picture: false };
     const whole = "model" in c.files;
     const parts = state.data.parts.filter((p) => p !== "model" && p !== "diffusion-model");
     // A file that is missing or lies elsewhere stays in its list.
@@ -496,9 +555,19 @@
       <div class="studio-fields">${number("steps", "stSteps", c.steps, 1, 100, 1)}${number("cfg", "stCfg", c.cfg, 0, 30, 0.1)}
         ${number("size", "stUsualSize", c.size, 256, 2048, 16)}${number("max_size", "stMaxSize", c.max_size, 256, 2048, 16)}${number("memory_gb", "stMemory", c.memory_gb, 0.5, 512, 0.5)}</div>
       <label class="checkbox-field"><input type="checkbox" name="edits" ${c.edits ? "checked" : ""}> ${esc(t("stCanEdit"))}</label>
+      <label class="field">${esc(t("stSampler"))}<input class="hud-input" name="sampler" dir="ltr" maxlength="40" placeholder="euler" value="${esc(c.sampler || "")}"></label>
+      <label class="field">${esc(t("stSigmas"))}<input class="hud-input" name="sigmas" dir="ltr" maxlength="400" placeholder="1.0, 0.757, 0.522, 0.0" value="${esc((c.sigmas || []).join(", "))}"></label>
+      <label class="field">${esc(t("stNegative"))}<input class="hud-input" name="negative" dir="ltr" maxlength="1000" value="${esc(c.negative || "")}"></label>
+      <label class="checkbox-field"><input type="checkbox" name="video" ${c.video ? "checked" : ""}> ${esc(t("stIsVideo"))}</label>
+      <fieldset class="studio-clips" id="stCardClips"><div class="studio-fields">${number("fps", "stFps", clips.fps, 1, 60, 1)}${number("frames", "stFrames", clips.frames, 5, 1000, 1)}${number("max_frames", "stMaxFrames", clips.max_frames, 5, 1000, 1)}${number("grid", "stGrid", clips.grid || 16, 16, 64, 16)}
+        <label class="field">${esc(t("stFlowShift"))}<input class="hud-input" name="flow_shift" type="number" min="0" max="30" step="0.1" value="${esc(clips.flow_shift ?? "")}"></label></div>
+        <label class="checkbox-field"><input type="checkbox" name="from_picture" ${clips.from_picture ? "checked" : ""}> ${esc(t("stFromPicture"))}</label></fieldset>
       <div class="form-row-end"><button class="hud-btn" type="button" id="stCardClose">${esc(t("stClose"))}</button><button class="hud-btn primary" type="submit">${esc(t("stKeep"))}</button></div>`;
     form.classList.remove("hidden");
     form.elements.name.focus();
+    const fitClips = () => { $("stCardClips").hidden = $("stCardClips").disabled = !form.elements.video.checked; };
+    form.elements.video.addEventListener("change", fitClips);
+    fitClips();
     $("stCardClose").addEventListener("click", () => form.classList.add("hidden"));
     form.onsubmit = (e) => {
       e.preventDefault();
@@ -510,7 +579,12 @@
       const id = c.id || value("name").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || `model-${Date.now()}`;
       doing(e.submitter, async () => {
         await post("/api/studio/models", {
-          ...(c.sampler ? { sampler: c.sampler } : {}), id, name: value("name").trim(), files: chosen, edits: form.elements.edits.checked,
+          sampler: value("sampler").trim(), sigmas: value("sigmas").split(/[\s,،]+/).filter(Boolean).map(Number), id, name: value("name").trim(), files: chosen, edits: form.elements.edits.checked,
+          negative: value("negative").trim(),
+          video: form.elements.video.checked ? {
+            fps: Number(value("fps")), frames: Number(value("frames")), max_frames: Number(value("max_frames")), grid: Number(value("grid")),
+            from_picture: form.elements.from_picture.checked, flow_shift: value("flow_shift") === "" ? null : Number(value("flow_shift")),
+          } : null,
           steps: Number(value("steps")), cfg: Number(value("cfg")), size: Number(value("size")), max_size: Number(value("max_size")), memory_gb: Number(value("memory_gb")),
         });
         form.classList.add("hidden");
@@ -534,6 +608,7 @@
     renderJobs();
     renderViewer();
     renderPictures();
+    video.render();
     renderModels();
   }
 
@@ -551,7 +626,7 @@
       if (at < 0) jobs.unshift(m.job); else jobs[at] = m.job;
       if (state.open && state.mounted) renderJobs();
     } else if (m?.type === "studio_done") {
-      toast(t("stReady"));
+      toast(t(m.picture.video ? "stVideoReady" : "stReady"));
       if (!state.open) return;
       // The new picture is shown, unless you are at work on another.
       if (!state.painted && !($("stWishInput")?.value.trim() && m.picture.parent !== state.picture)) state.picture = m.picture.id;

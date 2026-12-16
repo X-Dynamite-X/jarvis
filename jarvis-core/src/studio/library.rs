@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
 use serde::{Deserialize, Serialize};
 
+use super::video::Footage;
 use crate::life::store::JsonFile;
 
 /// A picture larger than this on a side is made smaller when it comes in.
@@ -29,6 +30,9 @@ pub struct Picture {
     pub created: f64,
     /// The picture this one was changed from.
     pub parent: Option<String>,
+    /// Set for a video; its PNG is then the picture it is shown by.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video: Option<Footage>,
 }
 
 pub struct Library {
@@ -57,6 +61,24 @@ impl Library {
         self.get(id).map(|p| self.folder.join(format!("{}.png", p.id)))
     }
 
+    /// The MP4 of a video in the list.
+    pub fn video_file(&self, id: &str) -> Option<PathBuf> {
+        self.get(id).filter(|p| p.video.is_some()).map(|p| self.folder.join(format!("{}.mp4", p.id)))
+    }
+
+    /// Keep a video (its file is moved here) with the picture it is shown by.
+    pub fn add_video(&self, file: &Path, poster: &RgbImage, about: Picture) -> Result<Picture, String> {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+        let kept = self.add(poster, about)?;
+        let to = self.folder.join(format!("{}.mp4", kept.id));
+        if let Err(e) = std::fs::rename(file, to) {
+            let _ = self.remove(&kept.id);
+            return Err(e.to_string());
+        }
+        Ok(kept)
+    }
+
     /// Keep a picture; its id, size and time are filled in.
     pub fn add(&self, image: &RgbImage, mut about: Picture) -> Result<Picture, String> {
         use std::os::unix::fs::PermissionsExt;
@@ -74,11 +96,15 @@ impl Library {
 
     pub fn remove(&self, id: &str) -> Result<(), String> {
         let file = self.file(id).ok_or("no such picture")?;
+        let video = self.video_file(id);
         self.list.update(|all: &mut Vec<Picture>| all.retain(|p| p.id != id)).map_err(|e| e.to_string())?;
-        match std::fs::remove_file(file) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-            _ => Ok(()),
+        for file in [Some(file), video].into_iter().flatten() {
+            match std::fs::remove_file(file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+                _ => {}
+            }
         }
+        Ok(())
     }
 }
 

@@ -1,6 +1,6 @@
-//! The dashboard's studio: make and change pictures, see them, and choose or add models.
+//! The dashboard's studio: make and change pictures and videos, see them, and choose or add models.
 
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -9,10 +9,11 @@ use base64::Engine as _;
 use image::GrayImage;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tower_http::services::ServeFile;
 
 use super::{error, AppState, Shared};
 use crate::studio::models::{Card, Work};
-use crate::studio::{library, Order, Place, Source};
+use crate::studio::{library, FilmOrder, Order, Place, Source};
 
 /// A picture of yours, or a mask, in base64.
 const PICTURE_LIMIT: usize = 48 * 1024 * 1024;
@@ -21,6 +22,9 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/studio", get(overview))
         .route("/api/studio/make", post(make).layer(DefaultBodyLimit::max(PICTURE_LIMIT)))
+        .route("/api/studio/estimate", post(estimate).layer(DefaultBodyLimit::max(PICTURE_LIMIT)))
+        .route("/api/studio/film", post(film).layer(DefaultBodyLimit::max(PICTURE_LIMIT)))
+        .route("/api/studio/videos/{id}", get(video))
         .route("/api/studio/cancel/{id}", post(cancel))
         .route("/api/studio/bring", post(bring).layer(DefaultBodyLimit::max(PICTURE_LIMIT)))
         .route("/api/studio/pictures/{id}", get(picture).delete(delete_picture))
@@ -60,6 +64,9 @@ struct MakeRequest {
     whole: bool,
     /// A PNG, white where the picture may change.
     mask: String,
+    /// A clip of this many seconds instead of a picture; `picture` is what it begins with.
+    video: bool,
+    seconds: Option<f64>,
 }
 
 fn read_mask(data: &str) -> Result<GrayImage, String> {
@@ -67,27 +74,70 @@ fn read_mask(data: &str) -> Result<GrayImage, String> {
     Ok(image::DynamicImage::ImageRgb8(picture).to_luma8())
 }
 
-async fn make(State(s): Shared, Json(request): Json<MakeRequest>) -> Response {
+fn order_of(request: MakeRequest) -> Result<Order, String> {
     let source = if request.picture.is_empty() {
         None
     } else {
-        let place = if request.whole {
+        let place = if request.whole || request.video {
             Place::Whole
         } else if request.mask.is_empty() {
             Place::Found
         } else {
-            match read_mask(&request.mask) {
-                Ok(mask) => Place::Marked(mask),
-                Err(problem) => return bad(problem),
-            }
+            Place::Marked(read_mask(&request.mask)?)
         };
         Some(Source { picture: request.picture, place })
     };
-    let order = Order {
+    Ok(Order {
         prompt: request.prompt, model: request.model, size: request.size, shape: request.shape,
-        style: request.style, seed: request.seed, source,
+        style: request.style, seed: request.seed, source, video: request.video, seconds: request.seconds,
+    })
+}
+
+async fn make(State(s): Shared, Json(request): Json<MakeRequest>) -> Response {
+    order_of(request).and_then(|order| s.runtime.studio.start(order)).map_or_else(bad, |job| Json(json!(job)).into_response())
+}
+
+/// How many seconds that order would take; null when nothing like it was made yet.
+async fn estimate(State(s): Shared, Json(request): Json<MakeRequest>) -> Response {
+    order_of(request).and_then(|order| s.runtime.studio.estimate(order)).map_or_else(bad, |time| Json(json!({"seconds": time})).into_response())
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct FilmRequest {
+    title: String,
+    parts: Vec<String>,
+    seconds: Option<f64>,
+    movement: String,
+    fade: bool,
+    shape: String,
+    size: Option<u32>,
+    /// An audio file in base64.
+    sound: String,
+}
+
+async fn film(State(s): Shared, Json(request): Json<FilmRequest>) -> Response {
+    let sound = match request.sound.as_str() {
+        "" => None,
+        data => match decode(data) {
+            Ok(bytes) => Some(bytes),
+            Err(_) => return bad("the sound did not arrive whole".into()),
+        },
     };
-    s.runtime.studio.start(order).map_or_else(bad, |job| Json(json!(job)).into_response())
+    let order = FilmOrder {
+        title: request.title, parts: request.parts, seconds: request.seconds, movement: request.movement,
+        fade: request.fade, shape: request.shape, size: request.size, sound,
+    };
+    s.runtime.studio.start_film(order).map_or_else(bad, |job| Json(json!(job)).into_response())
+}
+
+/// The MP4, in parts when the player asks for one (to jump inside it).
+async fn video(State(s): Shared, Path(id): Path<String>, request: Request) -> Response {
+    let Some(file) = s.runtime.studio.library.video_file(&id) else { return error(StatusCode::NOT_FOUND, "no such picture") };
+    match ServeFile::new(file).try_call(request).await {
+        Ok(answer) => answer.into_response(),
+        Err(_) => error(StatusCode::NOT_FOUND, "no such picture"),
+    }
 }
 
 async fn cancel(State(s): Shared, Path(id): Path<String>) -> Json<Value> {
@@ -196,13 +246,28 @@ mod tests {
         let change = json!({"prompt": "a boat", "picture": sea.id, "mask": format!("data:image/png;base64,{mask}")});
         assert_eq!(send(make().json(&change)).await.0, 200);
         let boat = newest(2).await;
-        assert_eq!(boat.parent, Some(sea.id));
+        assert_eq!(boat.parent.as_ref(), Some(&sea.id));
 
         let file = client.get(format!("{base}/pictures/{}", boat.id)).bearer_auth("key").send().await.unwrap();
         assert_eq!(file.headers()["content-type"], "image/png");
         assert_eq!(send(make().json(&json!({"prompt": "x", "picture": boat.id, "mask": "?"}))).await.0, 400);
         assert_eq!(send(client.delete(format!("{base}/pictures/{}", boat.id))).await.0, 200);
         assert_eq!(send(client.get(format!("{base}/pictures/{}", boat.id))).await.0, 404);
+
+        // A film of the picture, played from its middle.
+        if crate::tools::exec::which("ffmpeg").is_some() {
+            let film = json!({"parts": [sea.id], "seconds": 1, "movement": "in"});
+            assert_eq!(send(client.post(format!("{base}/film")).json(&film)).await.0, 200);
+            let film = newest(2).await;
+            let part = client.get(format!("{base}/videos/{}", film.id)).bearer_auth("key").header("range", "bytes=4-7").send().await.unwrap();
+            assert_eq!((part.status().as_u16(), part.headers()["content-type"].to_str().unwrap()), (206, "video/mp4"));
+            assert_eq!(part.bytes().await.unwrap().as_ref(), b"ftyp");
+            assert_eq!(client.get(format!("{base}/videos/{}", film.id)).send().await.unwrap().status().as_u16(), 401);
+        }
+        assert_eq!(send(client.get(format!("{base}/videos/{}", sea.id))).await.0, 404);
+        assert_eq!(send(client.post(format!("{base}/film")).json(&json!({"parts": []}))).await.0, 400);
+        let clip = json!({"prompt": "waves", "video": true, "seconds": 1});
+        assert_eq!(send(client.post(format!("{base}/estimate")).json(&clip)).await, (200, json!({"seconds": null})));
 
         // A model of yours comes and goes.
         let card = json!({"id": "three", "name": "Three", "files": {"model": "two.gguf"}, "steps": 4, "cfg": 1.0, "size": 512});

@@ -394,7 +394,7 @@ model = ""                   # empty = the active model
 notify = ["reminder", "monitor", "schedule", "schedule_stopped", "digest", "research", "meeting", "heat"]
 
 [studio]
-# Pictures made on this computer (the dashboard's Studio page). The models themselves are
+# Pictures and videos made on this computer (the dashboard's Studio page). The models themselves are
 # chosen and added on that page, not here; scripts/studio_models.py downloads them.
 engine = "~/my-ai/studio/build/bin/sd-server"   # stable-diffusion.cpp's server
 models_dir = "~/my-ai/studio/models"

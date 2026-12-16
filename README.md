@@ -89,7 +89,7 @@ start.
 | `tools/documents.rs` | `file_ask` (PDF through `pdftotext`; Word, Excel and PowerPoint read directly) and `fact_check` |
 | `life/` | notes, reminders (`when.rs` reads the time in a sentence), tasks, modes, calendar, Gmail inbox, morning digest, proactive offers |
 | `google/` | Google sign-in (PKCE, loopback), the refresh token in the keyring (shared with Jarvis) |
-| `studio/` | the picture studio: model cards (`models.rs`), the engine (`engine.rs`), changing one place (`area.rs`), the pictures (`library.rs`), tools |
+| `studio/` | the picture studio: model cards (`models.rs`), the engine (`engine.rs`), changing one place (`area.rs`), films (`video.rs`), what was made (`library.rs`), tools |
 | `quick.rs` | the small model for short jobs (sorting mail, the digest) |
 | `tools/hints.rs` | the lean, request-filtered tool list for local models |
 | `server/` | the dashboard API (token, host and origin checks); `life_routes.rs`, `desktop_routes.rs`, `desk_routes.rs`, `studio_routes.rs`, `google_routes.rs`, `day_routes.rs` (digest, proactive, quick ask) |
@@ -312,29 +312,36 @@ with `image_look`, which also works for any picture on disk. Deleting or clearin
 conversation deletes them. In incognito mode, files are kept in a temporary folder and
 pictures are not kept at all.
 
-## Local studio (pictures done, video in progress)
+## Local studio
 
-Pictures made and changed on this computer with the open-source
+Pictures and videos made and changed on this computer with the open-source
 [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT), on the
 dashboard's Studio page or by asking Jarvis (tools `image_generate`, `image_change`,
-`studio`). Build its `sd-server` with `-DSD_VULKAN=ON` and set its path in `[studio]`.
+`video_generate`, `film_make`, `studio`). Build its `sd-server` with `-DSD_VULKAN=ON` and set its path in `[studio]`.
 
 - **New picture:** a description, a style, a shape, a size and a model.
 - **Change one thing:** paint the place, or let Jarvis find it. Only that place is pasted
   on the original; every pixel outside it stays as it was. Changing the background, the
   style or the light redraws the whole picture.
-- **One at a time:** pictures wait their turn. The engine starts when needed and stops
+- **Film (Video tab):** pictures and clips joined in the order you choose, with a moving
+  camera, soft changes and a sound of yours. ffmpeg does it in seconds, with no model; one
+  picture alone is animated. A part of another shape is shown whole, on a blurred copy.
+- **Clip (Video tab):** a short video drawn by a model from a description (and from a first
+  picture, if the model can). FastWan 2.2 does it by default. On an Iris Xe one second at
+  512 × 288 took about a minute and five seconds at 832 × 480 about half an hour, so Jarvis
+  tells the time, from the last clip, and asks first.
+- Videos are kept as H.264 MP4.
+- **One at a time:** pictures and videos wait their turn. The engine starts when needed and stops
   after `idle_minutes`, which frees its memory.
 
 **Another model:** put its files in `models_dir`, then Studio → Models → Add a model:
-choose its files, steps, guidance and sizes, and tick "It can change pictures" if it does.
-One choice says which model creates and another which one changes pictures. Both count at
-once, with no restart and no change in the code. The built-in models are in
+choose its files, steps, guidance and sizes, and tick "It can change pictures" or "It makes videos".
+One choice each says which model creates pictures, changes them and makes videos. They count
+at once, with no restart and no change in the code. The built-in models are in
 `models/studio/cards.json`; yours and your choices in `<data>/studio/models.json`. Any
 model stable-diffusion.cpp runs can be added.
 
-The models are too big for git, so they are downloaded apart (about 16 GB in all; the
-video ones are not used yet):
+The models are too big for git, so they are downloaded apart (about 22 GB in all):
 
 | File | For | Size |
 |---|---|---|
@@ -345,7 +352,10 @@ video ones are not used yet):
 | `Qwen3-4B-Q4_K_M.gguf` | pictures: reads the prompt for both models | 2.50 GB |
 | `wan2.1_t2v_1.3B_fp16.safetensors` | video: Wan 2.1 1.3B | 2.84 GB |
 | `wan_2.1_vae.safetensors` | video: VAE of Wan 2.1 | 0.25 GB |
-| `umt5-xxl-encoder-Q4_K_M.gguf` | video: reads the prompt for Wan 2.1 | 3.66 GB |
+| `umt5-xxl-encoder-Q4_K_M.gguf` | video: reads the prompt for both video models | 3.66 GB |
+| `FastWan2.2-TI2V-5B-q6_k.gguf` | video: FastWan2.2 5B, from words or a picture | 4.21 GB |
+| `wan2.2_vae.safetensors` | video: VAE of FastWan2.2 | 1.41 GB |
+| `taew2_2.safetensors` | video: light decoder of FastWan2.2, used in place of the VAE | 0.02 GB |
 
 ```bash
 python3 scripts/studio_models.py                # download what is missing, check each file
@@ -355,8 +365,8 @@ python3 scripts/studio_models.py --check        # check the files already here
 ```
 
 They go to `~/my-ai/studio/models` (`--dir` for another folder). The links, fixed
-revisions and SHA-256 sums are in `models/studio/models.json`. All eight are listed as
-Apache 2.0 on Hugging Face.
+revisions and SHA-256 sums are in `models/studio/models.json`. They are listed as Apache 2.0
+on Hugging Face, and `taew2_2.safetensors` as MIT on GitHub.
 
 ## Differences from Jarvis today
 

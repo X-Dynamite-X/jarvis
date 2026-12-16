@@ -1,20 +1,23 @@
-//! The studio: pictures made and changed on this computer, by an open-source engine and
-//! whatever model you choose.
+//! The studio: pictures and videos made and changed on this computer, by an open-source
+//! engine and whatever model you choose.
 //!
 //! - [`models`]: the models as cards, and which one does which work;
 //! - [`engine`]: the program that draws;
 //! - [`area`]: changing one thing and nothing else;
-//! - [`library`]: the pictures;
+//! - [`library`]: the pictures and videos;
+//! - [`video`]: films joined from them, and the files of videos;
 //! - [`tools`]: what Jarvis itself may do here.
 //!
-//! One picture is made at a time, in the order asked: the computer cannot bear two.
+//! One thing is made at a time, in the order asked: the computer cannot bear two.
 
 pub mod area;
 pub mod engine;
 pub mod library;
 pub mod models;
 pub mod tools;
+pub mod video;
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -31,12 +34,21 @@ use area::Rect;
 use engine::{Engine, Progress, CANCELLED};
 use library::{Library, Picture};
 use models::{Card, Models, Work, SMALLEST};
+use video::{Film, Footage, Movement, Part};
 
 /// Finished jobs remembered for the page.
 const REMEMBERED: usize = 20;
 /// Waiting jobs; more are a mistake.
 const MOST_WAITING: usize = 10;
 const LONGEST_PROMPT: usize = 4000;
+/// A film's longer side: the usual one and the longest.
+const FILM_SIZE: u32 = 1280;
+const FILM_LARGEST: u32 = 1920;
+/// How long a film shows each picture, unless asked otherwise.
+const FILM_SECONDS: f64 = 4.0;
+/// A clip's time grows faster than its pixels: 12 times the pixels took about 26 times as
+/// long with FastWan 2.2 (measured 2026-12-16).
+const CLIP_GROWTH: f64 = 1.3;
 
 /// Ready-made looks: what is added to the prompt.
 pub const STYLES: &[(&str, &str)] = &[
@@ -84,8 +96,28 @@ pub struct Order {
     pub shape: String,
     pub style: String,
     pub seed: Option<u64>,
-    /// The picture to change; None = a new one.
+    /// The picture to change; None = a new one. For a clip: the picture it begins with.
     pub source: Option<Source>,
+    /// A clip instead of a picture, and how long it plays.
+    pub video: bool,
+    pub seconds: Option<f64>,
+}
+
+/// Pictures and clips of the studio to join, in this order.
+#[derive(Default)]
+pub struct FilmOrder {
+    pub title: String,
+    pub parts: Vec<String>,
+    /// How long each picture is shown; a clip plays as long as it is.
+    pub seconds: Option<f64>,
+    pub movement: String,
+    /// One part turns softly into the next.
+    pub fade: bool,
+    /// Empty = the shape of the first part.
+    pub shape: String,
+    pub size: Option<u32>,
+    /// An audio file's bytes.
+    pub sound: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -127,9 +159,51 @@ struct Plan {
     seed: u64,
     prompt: String,
     source: Option<Source>,
+    /// Set for a clip.
+    footage: Option<Footage>,
+}
+
+impl Plan {
+    fn clip_size(&self) -> (u32, u32) {
+        on_grid(self.size, self.ratio, self.card.video.as_ref().map_or(16, |clips| clips.grid))
+    }
+}
+
+struct FilmPlan {
+    title: String,
+    film: Film,
+    sound: Option<Vec<u8>>,
+}
+
+enum Task {
+    Draw(Box<Plan>),
+    Film(FilmPlan),
+}
+
+/// A folder for half-made files, gone with the work.
+struct Workplace(PathBuf);
+
+impl Workplace {
+    fn new(studio: &Path, job: &str) -> std::io::Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        let folder = studio.join(format!("making-{job}"));
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder)?;
+        Ok(Self(folder))
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Workplace {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 pub struct Studio {
+    folder: PathBuf,
     pub models: Models,
     pub library: Library,
     pub engine: Engine,
@@ -143,14 +217,25 @@ pub struct Studio {
     bus: EventBus,
 }
 
-fn step16(length: f64) -> u32 {
-    ((length / 16.0).round() as u32 * 16).max(64)
+fn step(length: f64, grid: u32) -> u32 {
+    ((length / f64::from(grid)).round() as u32 * grid).max(64)
 }
 
 /// The size to draw at: `size` is the longer side, in steps the models can draw.
 fn dimensions(size: u32, ratio: f64) -> (u32, u32) {
+    on_grid(size, ratio, 16)
+}
+
+fn on_grid(size: u32, ratio: f64, grid: u32) -> (u32, u32) {
     let (long, short) = (f64::from(size), f64::from(size) * ratio.min(1.0 / ratio));
-    if ratio >= 1.0 { (step16(long), step16(short)) } else { (step16(short), step16(long)) }
+    if ratio >= 1.0 { (step(long, grid), step(short, grid)) } else { (step(short, grid), step(long, grid)) }
+}
+
+fn ratio_of(shape: &str, usual: f64) -> Result<f64, String> {
+    match shape.trim() {
+        "" => Ok(usual),
+        name => SHAPES.iter().find(|s| s.0 == name).map(|s| s.1).ok_or_else(|| format!("unknown shape {name:?}")),
+    }
 }
 
 fn has_arabic(text: &str) -> bool {
@@ -162,6 +247,7 @@ impl Studio {
         let folder = settings.app.data_path().join("studio");
         let config = &settings.studio;
         Arc::new(Self {
+            folder: folder.clone(),
             models: Models::new(&folder, config.models_path()),
             library: Library::new(&folder),
             engine: Engine::new(config.engine_path(), &folder, crate::knowledge::ollama_base(settings)),
@@ -193,7 +279,11 @@ impl Studio {
     }
 
     fn plan(&self, order: Order) -> Result<(Plan, Work), String> {
-        let work = if order.source.is_some() { Work::Edit } else { Work::Create };
+        let work = match (order.video, &order.source) {
+            (true, _) => Work::Video,
+            (false, Some(_)) => Work::Edit,
+            (false, None) => Work::Create,
+        };
         if order.prompt.trim().is_empty() {
             return Err("say what to draw or what to change".into());
         }
@@ -204,24 +294,27 @@ impl Studio {
             return Err(format!("the drawing program is not at {} ([studio] engine in jarvis.toml)", self.engine.binary().display()));
         }
         let card = if order.model.trim().is_empty() { self.models.for_work(work)? } else { self.models.find(&order.model)? };
-        if work == Work::Edit && !card.edits {
-            return Err(format!("{} cannot change pictures; choose another model for it", card.name));
+        card.must(work)?;
+        if order.source.is_some() && card.video.as_ref().is_some_and(|clips| !clips.from_picture) {
+            return Err(format!("{} cannot begin a video with a picture; choose another model for it", card.name));
         }
         let missing = self.models.missing(&card);
         if !missing.is_empty() {
             return Err(format!("{} needs files that are not in {}: {}", card.name, self.models.folder().display(), missing.join(", ")));
         }
-        let listed = |what: &str, name: &str| format!("unknown {what} {name:?}");
         let style = match order.style.trim() {
             "" => "",
-            name => STYLES.iter().find(|s| s.0 == name).ok_or_else(|| listed("style", name))?.1,
+            name => STYLES.iter().find(|s| s.0 == name).ok_or_else(|| format!("unknown style {name:?}"))?.1,
         };
-        let ratio = match order.shape.trim() {
-            "" => 1.0,
-            name => SHAPES.iter().find(|s| s.0 == name).ok_or_else(|| listed("shape", name))?.1,
-        };
+        let mut ratio = ratio_of(&order.shape, if order.video { 16.0 / 9.0 } else { 1.0 })?;
         if let Some(source) = &order.source {
             let picture = self.library.get(&source.picture).ok_or("no such picture in the studio")?;
+            if picture.video.is_some() {
+                return Err("that is a video: choose a picture".into());
+            }
+            if order.video {
+                ratio = f64::from(picture.width) / f64::from(picture.height);
+            }
             if let Place::Marked(mask) = &source.place {
                 if mask.dimensions() != (picture.width, picture.height) {
                     return Err("the marked place does not fit the picture".into());
@@ -234,11 +327,23 @@ impl Studio {
         let size = order.size.unwrap_or(card.size).clamp(SMALLEST, card.max_size);
         // Kept below 2^32: some engines read the seed as that.
         let seed = order.seed.unwrap_or_else(|| u64::from(rand::random::<u32>()));
-        Ok((Plan { card, size, ratio, style, seed, prompt: order.prompt.trim().into(), source: order.source }, work))
+        let footage = card.video.as_ref().map(|clips| {
+            let frames = clips.frames_for(order.seconds);
+            Footage { length: f64::from(frames) / f64::from(clips.fps), fps: clips.fps, frames, steps: card.steps }
+        });
+        Ok((Plan { card, size, ratio, style, seed, prompt: order.prompt.trim().into(), source: order.source, footage }, work))
     }
 
     /// How long the last picture by this model of about this size took.
     fn expected(&self, plan: &Plan) -> Option<f64> {
+        if let Some(footage) = &plan.footage {
+            let (width, height) = plan.clip_size();
+            let load = footage.load(width, height);
+            return self.library.all().into_iter().filter(|p| p.model == plan.card.name && p.seconds > 0.0).find_map(|p| {
+                let before = p.video?.load(p.width, p.height);
+                (before > 0.0).then(|| p.seconds * (load / before).powf(CLIP_GROWTH))
+            });
+        }
         let changed = plan.source.is_some();
         let alike = |p: &Picture| {
             let long = p.width.max(p.height);
@@ -247,21 +352,58 @@ impl Studio {
         self.library.all().into_iter().find(alike).map(|p| p.seconds)
     }
 
+    /// How long this order would take, told from the last one like it. Starts nothing.
+    pub fn estimate(&self, order: Order) -> Result<Option<f64>, String> {
+        self.plan(order).map(|(plan, _)| self.expected(&plan))
+    }
+
     /// Take an order: it is drawn in the background when its turn comes.
     pub fn start(self: &Arc<Self>, order: Order) -> Result<Job, String> {
         let (plan, work) = self.plan(order)?;
+        let (prompt, model, expected) = (plan.prompt.clone(), plan.card.name.clone(), self.expected(&plan));
+        self.queue(work, prompt, model, expected, Task::Draw(Box::new(plan)))
+    }
+
+    /// Join pictures and clips to a film, in the background when its turn comes.
+    pub fn start_film(self: &Arc<Self>, order: FilmOrder) -> Result<Job, String> {
+        if order.parts.is_empty() {
+            return Err("choose the pictures and clips of the film".into());
+        }
+        if order.parts.len() > video::MOST_PARTS {
+            return Err(format!("a film has at most {} parts", video::MOST_PARTS));
+        }
+        let seconds = order.seconds.unwrap_or(FILM_SECONDS);
+        if !video::PART_SECONDS.contains(&seconds) {
+            return Err("a picture is shown for 1 to 30 seconds".into());
+        }
+        let parts = order.parts.iter().map(|id| {
+            let picture = self.library.get(id)?;
+            Some(match (&picture.video, self.library.video_file(id)) {
+                (Some(footage), Some(file)) => Part { file, seconds: footage.length, clip: true },
+                _ => Part { file: self.library.file(id)?, seconds, clip: false },
+            })
+        }).collect::<Option<Vec<Part>>>().ok_or("no such picture in the studio")?;
+        let size = order.size.unwrap_or(FILM_SIZE).clamp(SMALLEST, FILM_LARGEST);
+        let first = order.parts.first().and_then(|id| self.library.get(id)).map_or(1.0, |p| f64::from(p.width) / f64::from(p.height));
+        let (width, height) = dimensions(size, ratio_of(&order.shape, first.clamp(0.5, 2.0))?);
+        let film = Film { parts, width, height, movement: Movement::named(&order.movement)?, fade: order.fade, sound: None };
+        let title: String = order.title.trim().chars().take(200).collect();
+        self.queue(Work::Film, title.clone(), String::new(), None, Task::Film(FilmPlan { title, film, sound: order.sound }))
+    }
+
+    fn queue(self: &Arc<Self>, work: Work, prompt: String, model: String, expected: Option<f64>, task: Task) -> Result<Job, String> {
         let (stop, stopped) = watch::channel(false);
         let job = Job {
             id: uuid::Uuid::new_v4().simple().to_string()[..8].to_string(),
             work,
-            prompt: plan.prompt.clone(),
-            model: plan.card.name.clone(),
+            prompt,
+            model,
             state: "waiting",
             stage: String::new(),
             done: None,
             total: None,
             started: None,
-            expected: self.expected(&plan),
+            expected,
             picture: None,
             error: String::new(),
         };
@@ -278,11 +420,11 @@ impl Studio {
         }
         self.bus.publish("studio", json!({"job": job}));
         let (me, id) = (self.clone(), job.id.clone());
-        tokio::spawn(async move { me.work(&id, plan, stopped).await });
+        tokio::spawn(async move { me.work(&id, task, stopped).await });
         Ok(job)
     }
 
-    async fn work(self: Arc<Self>, id: &str, plan: Plan, mut stop: watch::Receiver<bool>) {
+    async fn work(self: Arc<Self>, id: &str, task: Task, mut stop: watch::Receiver<bool>) {
         let _turn = tokio::select! {
             biased;
             _ = stop.wait_for(|stop| *stop) => return self.update(id, |job| job.state = CANCELLED),
@@ -292,7 +434,14 @@ impl Studio {
             job.state = "working";
             job.started = Some(crate::events::now());
         });
-        let result = self.make(id, plan, stop).await;
+        let result = match task {
+            Task::Draw(plan) => self.make(id, *plan, stop).await,
+            Task::Film(plan) => tokio::select! {
+                biased;
+                _ = stop.wait_for(|stop| *stop) => Err(CANCELLED.into()),
+                made = self.join(id, plan) => made,
+            },
+        };
         *self.last_work.lock().unwrap() = Instant::now();
         self.rest_later();
         match result {
@@ -301,9 +450,10 @@ impl Studio {
                     job.state = "done";
                     job.picture = Some(picture.id.clone());
                 });
+                let ready = if picture.video.is_some() { "الفيديو جاهز في الاستوديو" } else { "الصورة جاهزة في الاستوديو" };
                 self.bus.publish("studio_done", json!({"picture": picture}));
                 if !cfg!(test) {
-                    let _ = crate::tools::system::notify_send("Jarvis", "الصورة جاهزة في الاستوديو").await;
+                    let _ = crate::tools::system::notify_send("Jarvis", ready).await;
                 }
             }
             Err(error) => self.update(id, |job| {
@@ -356,6 +506,10 @@ impl Studio {
             sent = format!("{sent}, {}", plan.style);
         }
         let mut about = Picture { prompt: plan.prompt.clone(), model: plan.card.name.clone(), seed: plan.seed, ..Default::default() };
+        if let Some(footage) = plan.footage.clone() {
+            (about.sent, about.video) = (sent, Some(footage));
+            return self.clip(id, &plan, about, from, stop).await;
+        }
         let image = match &plan.source {
             None => {
                 let image = self.draw(id, &plan, dimensions(plan.size, plan.ratio), &sent, None, stop).await?;
@@ -377,6 +531,63 @@ impl Studio {
         };
         about.seconds = from.elapsed().as_secs_f64();
         self.library.add(&image, about)
+    }
+
+    /// Draw a clip and keep it as an MP4.
+    async fn clip(&self, id: &str, plan: &Plan, mut about: Picture, from: Instant, mut stop: watch::Receiver<bool>) -> Result<Picture, String> {
+        let footage = about.video.clone().unwrap_or_default();
+        let (width, height) = plan.clip_size();
+        let mut order = order_for(plan, (width, height), &about.sent);
+        order["video_frames"] = json!(footage.frames);
+        order["fps"] = json!(footage.fps);
+        order["output_format"] = json!("webm");
+        if let Some(shift) = plan.card.video.as_ref().and_then(|clips| clips.flow_shift) {
+            order["sample_params"]["flow_shift"] = json!(shift);
+        }
+        if let Some(source) = &plan.source {
+            let file = self.library.file(&source.picture).ok_or("the picture is gone")?;
+            let bytes = tokio::fs::read(file).await.map_err(|e| e.to_string())?;
+            let first = blocking(move || library::png(&area::fit(&library::read_picture(&bytes)?, width, height))).await??;
+            order["init_image"] = json!(base64::engine::general_purpose::STANDARD.encode(first));
+            about.parent = Some(source.picture.clone());
+        }
+        let bytes = self.run_engine(id, &plan.card, &order, stop.clone()).await?;
+        let place = Workplace::new(&self.folder, id).map_err(|e| e.to_string())?;
+        self.update(id, |job| (job.stage, job.done, job.total) = ("joining".into(), None, None));
+        let (raw, file) = (place.file("clip.webm"), place.file("clip.mp4"));
+        tokio::fs::write(&raw, bytes).await.map_err(|e| e.to_string())?;
+        tokio::select! {
+            biased;
+            _ = stop.wait_for(|stop| *stop) => return Err(CANCELLED.into()),
+            made = video::to_mp4(&raw, &file) => made?,
+        }
+        about.seconds = from.elapsed().as_secs_f64();
+        self.keep_video(&place, &file, about).await
+    }
+
+    /// Join a film.
+    async fn join(&self, id: &str, plan: FilmPlan) -> Result<Picture, String> {
+        let from = Instant::now();
+        self.update(id, |job| job.stage = "joining".into());
+        let place = Workplace::new(&self.folder, id).map_err(|e| e.to_string())?;
+        let FilmPlan { title, mut film, sound } = plan;
+        if let Some(sound) = sound {
+            let file = place.file("sound");
+            tokio::fs::write(&file, sound).await.map_err(|e| e.to_string())?;
+            film.sound = Some(file);
+        }
+        let file = place.file("film.mp4");
+        film.make(&file).await?;
+        let about = Picture { prompt: title, seconds: from.elapsed().as_secs_f64(), video: Some(film.footage()), ..Default::default() };
+        self.keep_video(&place, &file, about).await
+    }
+
+    async fn keep_video(&self, place: &Workplace, file: &Path, about: Picture) -> Result<Picture, String> {
+        let shown = place.file("poster.png");
+        video::poster(file, about.video.as_ref().map_or(0.0, |v| v.length), &shown).await?;
+        let bytes = tokio::fs::read(&shown).await.map_err(|e| e.to_string())?;
+        let shown = blocking(move || library::read_picture(&bytes)).await??;
+        self.library.add_video(file, &shown, about)
     }
 
     async fn change(
@@ -412,25 +623,23 @@ impl Studio {
     async fn draw(
         &self, id: &str, plan: &Plan, (width, height): (u32, u32), sent: &str, shown: Option<&[u8]>, stop: watch::Receiver<bool>,
     ) -> Result<RgbImage, String> {
-        let card = &plan.card;
-        let mut order = json!({
-            "prompt": sent, "width": width, "height": height, "seed": plan.seed, "batch_count": 1,
-            "sample_params": {"sample_steps": card.steps, "guidance": {"txt_cfg": card.cfg}},
-            "vae_tiling_params": {"enabled": true},
-            "output_format": "png", "embed_image_metadata": false,
-        });
-        if !card.sampler.is_empty() {
-            order["sample_params"]["sample_method"] = json!(card.sampler);
-        }
+        let mut order = order_for(plan, (width, height), sent);
+        order["batch_count"] = json!(1);
+        order["output_format"] = json!("png");
+        order["embed_image_metadata"] = json!(false);
         if let Some(shown) = shown {
             order["ref_images"] = json!([base64::engine::general_purpose::STANDARD.encode(shown)]);
         }
+        let bytes = self.run_engine(id, &plan.card, &order, stop).await?;
+        blocking(move || library::read_picture(&bytes)).await?
+    }
+
+    async fn run_engine(&self, id: &str, card: &Card, order: &Value, stop: watch::Receiver<bool>) -> Result<Vec<u8>, String> {
         self.update(id, |job| job.stage = "starting".into());
         let tell = |Progress { stage, done, total }| self.update(id, |job| {
             (job.stage, job.done, job.total) = (stage, done, total);
         });
-        let bytes = self.engine.draw(&self.models, card, &order, stop, tell).await?;
-        blocking(move || library::read_picture(&bytes)).await?
+        self.engine.draw(&self.models, card, order, stop, tell).await
     }
 
     /// Stop one job, or (`None`) the one that draws and all that wait. How many it were.
@@ -466,15 +675,33 @@ impl Studio {
             "folder": self.models.folder(),
             "running": self.engine.is_running(),
             "models": cards,
-            "chosen": {"create": chosen(Work::Create), "edit": chosen(Work::Edit)},
+            "chosen": {"create": chosen(Work::Create), "edit": chosen(Work::Edit), "video": chosen(Work::Video)},
             "files": self.models.files(),
             "parts": models::PARTS,
             "styles": STYLES.iter().map(|s| s.0).collect::<Vec<_>>(),
             "shapes": SHAPES.iter().map(|s| s.0).collect::<Vec<_>>(),
+            "movements": Movement::NAMES,
             "jobs": self.jobs(),
             "pictures": self.library.all(),
         })
     }
+}
+
+/// What every order to the engine says.
+fn order_for(plan: &Plan, (width, height): (u32, u32), sent: &str) -> Value {
+    let card = &plan.card;
+    let mut order = json!({
+        "prompt": sent, "negative_prompt": card.negative, "width": width, "height": height, "seed": plan.seed,
+        "sample_params": {"sample_steps": card.steps, "guidance": {"txt_cfg": card.cfg}},
+        "vae_tiling_params": {"enabled": true},
+    });
+    if !card.sampler.is_empty() {
+        order["sample_params"]["sample_method"] = json!(card.sampler);
+    }
+    if !card.sigmas.is_empty() {
+        order["sample_params"]["custom_sigmas"] = json!(card.sigmas);
+    }
+    order
 }
 
 /// Work on pixels, off the threads that answer requests.
