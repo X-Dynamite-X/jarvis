@@ -91,9 +91,12 @@ impl Movement {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
     pub file: PathBuf,
+    /// How long it is seen.
     pub seconds: f64,
     /// A clip plays; a picture is moved over.
     pub clip: bool,
+    /// A clip's last picture stands this long after it ended; part of `seconds`.
+    pub hold: f64,
 }
 
 pub struct Film {
@@ -110,6 +113,16 @@ impl Film {
         // A part is never shorter than the change into it and out of it.
         let shortest = self.parts.iter().map(|p| p.seconds).fold(f64::MAX, f64::min);
         if self.fade && self.parts.len() > 1 { FADE.min(shortest / 3.0) } else { 0.0 }
+    }
+
+    /// When each part begins.
+    pub fn starts(&self) -> Vec<f64> {
+        let fade = self.fade();
+        self.parts.iter().scan(0.0, |at, part| {
+            let start = *at;
+            *at += part.seconds - fade;
+            Some(start)
+        }).collect()
     }
 
     /// How long the film plays.
@@ -137,7 +150,8 @@ impl Film {
         };
         let end = format!("fps={FILM_FPS},settb=1/{FILM_FPS},format=yuv420p,setsar=1[p{place}];");
         if part.clip {
-            return format!("{},{end}", whole(w, h));
+            let hold = if part.hold > 0.0 { format!("tpad=stop_mode=clone:stop_duration={:.3},", part.hold) } else { String::new() };
+            return format!("{},{hold}{end}", whole(w, h));
         }
         let frames = (part.seconds * f64::from(FILM_FPS)).round() as u32;
         let (zoom, y, x) = self.movement.at(place).path(frames);
@@ -186,13 +200,13 @@ impl Film {
     }
 }
 
-fn ffmpeg() -> Vec<String> {
+pub(super) fn ffmpeg() -> Vec<String> {
     // Two threads: the film is made beside your work, not instead of it.
     ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-threads", "2", "-filter_complex_threads", "2"].map(String::from).to_vec()
 }
 
 /// A path ffmpeg takes for a file and nothing else (no "concat:", no "http:").
-fn input(path: &Path) -> String {
+pub(super) fn input(path: &Path) -> String {
     format!("file:{}", path.display())
 }
 
@@ -203,7 +217,7 @@ fn mp4(to: &Path) -> Vec<String> {
     tail
 }
 
-async fn ffmpeg_run(command: &[String]) -> Result<(), String> {
+pub(super) async fn ffmpeg_run(command: &[String]) -> Result<(), String> {
     if which("ffmpeg").is_none() {
         return Err("ffmpeg is not installed: sudo apt install ffmpeg".into());
     }
@@ -213,6 +227,15 @@ async fn ffmpeg_run(command: &[String]) -> Result<(), String> {
     }
     let last = out.stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no reason given");
     Err(format!("ffmpeg failed: {}", last.chars().take(300).collect::<String>()))
+}
+
+/// What ffprobe says of a file, one value a line; empty when it cannot be read.
+pub(super) async fn probe(file: &Path, what: &[&str]) -> String {
+    let mut command = ["ffprobe", "-v", "error"].map(String::from).to_vec();
+    command.extend(what.iter().map(|w| w.to_string()));
+    command.extend(["-of", "default=nw=1:nk=1"].map(String::from));
+    command.push(input(file));
+    run(&command, Duration::from_secs(60), None, None, None).await.stdout
 }
 
 /// A model's clip as an MP4.
@@ -231,12 +254,21 @@ pub async fn poster(video: &Path, length: f64, to: &Path) -> Result<(), String> 
     ffmpeg_run(&command).await
 }
 
+/// Three moments of a video side by side, for someone to look at.
+pub async fn moments(video: &Path, length: f64, to: &Path) -> Result<(), String> {
+    let mut command = ffmpeg();
+    command.extend(["-i".into(), input(video), "-vf".into()]);
+    command.push(format!("fps={:.4}:start_time=0:round=down,scale=480:-2,tile=3x1", 3.0 / length.max(0.1)));
+    command.extend(["-frames:v".into(), "1".into(), input(to)]);
+    ffmpeg_run(&command).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn film(seconds: &[f64], fade: bool) -> Film {
-        let parts = seconds.iter().map(|s| Part { file: "a b.png".into(), seconds: *s, clip: false }).collect();
+        let parts = seconds.iter().map(|s| Part { file: "a b.png".into(), seconds: *s, clip: false, hold: 0.0 }).collect();
         Film { parts, width: 640, height: 360, movement: Movement::Mixed, fade, sound: None }
     }
 
@@ -244,6 +276,7 @@ mod tests {
     fn a_film_is_as_long_as_its_parts_less_what_they_share() {
         assert_eq!(film(&[3.0, 3.0, 3.0], false).length(), 9.0);
         assert!((film(&[3.0, 3.0, 3.0], true).length() - 7.8).abs() < 1e-9);
+        assert!((film(&[3.0, 3.0, 3.0], true).starts()[2] - 4.8).abs() < 1e-9);
         assert_eq!(film(&[3.0], true).length(), 3.0);
         // A very short clip gives no more than a third of itself away.
         assert!((film(&[3.0, 0.9], true).length() - 3.6).abs() < 1e-9);

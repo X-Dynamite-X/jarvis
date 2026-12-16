@@ -15,7 +15,7 @@ use crate::tools::exec::{kill_group, run, safe_env};
 
 /// The desktop draws with the same graphics chip. With the engine's usual long jobs it
 /// froze until the computer was restarted; short ones, one after the other, leave it room.
-const GENTLE: &[(&str, &str)] = &[("GGML_VK_MAX_NODES_PER_SUBMIT", "4"), ("GGML_VK_SERIALIZE_SUBMISSIONS", "1")];
+pub(super) const GENTLE: &[(&str, &str)] = &[("GGML_VK_MAX_NODES_PER_SUBMIT", "4"), ("GGML_VK_SERIALIZE_SUBMISSIONS", "1")];
 const START_LIMIT: Duration = Duration::from_secs(90);
 const JOB_LIMIT: Duration = Duration::from_secs(2 * 3600);
 /// A clip is many pictures.
@@ -107,6 +107,15 @@ impl Engine {
         }
         let free = free_memory_gb().unwrap_or_default();
         Err(format!("not enough free memory: {free:.1} GB, {needed:.1} GB needed. Close some programs or ask for a smaller picture"))
+    }
+
+    /// Room for another program's work: an engine that rests here makes way first. Only for
+    /// the job whose turn it is.
+    pub(super) async fn make_way(&self, needed: f64) -> Result<(), String> {
+        if free_memory_gb().is_some_and(|free| free < needed) {
+            self.stop();
+        }
+        self.make_room(needed).await
     }
 
     /// Ask Ollama to let its loaded models go; each finishes its answer first.
@@ -254,7 +263,7 @@ impl Engine {
             return Err(format!("the drawing program refused: {answer}"));
         };
         let url = format!("{base}/sdcpp/v1/jobs/{id}");
-        let (began, mut looked) = (crate::events::now(), Instant::now());
+        let mut health = Health::new();
         loop {
             tokio::time::sleep(LOOK_EVERY).await;
             let job: Value = self.client.get(&url).bearer_auth(key).send().await.map_err(lost)?.json().await.map_err(lost)?;
@@ -274,16 +283,34 @@ impl Engine {
                 done: progress["completed"].as_u64(),
                 total: progress["total"].as_u64(),
             });
-            if free_memory_gb().is_some_and(|free| free < LOWEST_GB) {
-                return Err("stopped: the computer was running out of memory".into());
-            }
-            if looked.elapsed() > CHIP_EVERY {
-                looked = Instant::now();
-                if chip_stuck(began).await {
-                    return Err("stopped: the graphics chip was getting stuck. Try a smaller picture or another model".into());
-                }
+            health.check().await?;
+        }
+    }
+}
+
+/// Watches the computer while a model works on it.
+pub(super) struct Health {
+    began: f64,
+    looked: Instant,
+}
+
+impl Health {
+    pub(super) fn new() -> Self {
+        Self { began: crate::events::now(), looked: Instant::now() }
+    }
+
+    /// Why the work must end now, if it must.
+    pub(super) async fn check(&mut self) -> Result<(), String> {
+        if free_memory_gb().is_some_and(|free| free < LOWEST_GB) {
+            return Err("stopped: the computer was running out of memory".into());
+        }
+        if self.looked.elapsed() > CHIP_EVERY {
+            self.looked = Instant::now();
+            if chip_stuck(self.began).await {
+                return Err("stopped: the graphics chip was getting stuck. Try a smaller picture or another model".into());
             }
         }
+        Ok(())
     }
 }
 

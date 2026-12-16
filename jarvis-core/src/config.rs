@@ -252,6 +252,10 @@ impl ObsidianConfig {
 pub struct StudioConfig {
     /// stable-diffusion.cpp's `sd-server`.
     pub engine: String,
+    /// The folder of acestep.cpp's `ace-lm` and `ace-synth` (music).
+    pub acestep: String,
+    /// sa3.cpp's `sa3-generate` (sound effects).
+    pub sa3: String,
     /// The folder of the model files.
     pub models_dir: String,
     /// The engine is stopped after this long without work.
@@ -264,6 +268,7 @@ impl Default for StudioConfig {
     fn default() -> Self {
         Self {
             engine: "~/my-ai/studio/build/bin/sd-server".into(), models_dir: "~/my-ai/studio/models".into(),
+            acestep: "~/my-ai/studio/acestep.cpp/build".into(), sa3: "~/my-ai/studio/sa3.cpp/build-vulkan/bin/sa3-generate".into(),
             idle_minutes: 10, translate: true,
         }
     }
@@ -276,6 +281,10 @@ impl StudioConfig {
 
     pub fn models_path(&self) -> PathBuf {
         expand(self.models_dir.trim())
+    }
+
+    pub fn sound_programs(&self) -> crate::studio::sound::run::Programs {
+        crate::studio::sound::run::Programs { acestep: expand(self.acestep.trim()), sa3: expand(self.sa3.trim()) }
     }
 }
 

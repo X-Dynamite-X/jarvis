@@ -1,5 +1,5 @@
-/* JARVIS — the studio: make pictures and videos (studio_video.js) on this computer, change one thing in them, and choose
- * or add the models that do it. */
+/* JARVIS — the studio: make pictures, videos (studio_video.js) and sounds (studio_sound.js) on this computer, whole films by themselves (studio_director.js),
+ * change one thing in a picture, and choose or add the models that do it. */
 (function () {
   "use strict";
 
@@ -13,7 +13,7 @@
 
   I18N?.add({
     navStudio: ["الاستوديو", "Studio"],
-    stSub: ["إنشاء الصور والفيديو على هذا الجهاز، بالنموذج الذي تختاره", "Make pictures and videos on this computer, with the model you choose"],
+    stSub: ["إنشاء الصور والفيديو والصوت على هذا الجهاز، بالنموذج الذي تختاره", "Make pictures, videos and sounds on this computer, with the model you choose"],
     stMissingEngine: ["برنامج الرسم غير موجود في {p}. عدّل [studio] engine في jarvis.toml.", "The drawing program is not at {p}. Set [studio] engine in jarvis.toml."],
     stNew: ["صورة جديدة", "NEW PICTURE"],
     stPrompt: ["صِف الصورة…", "Describe the picture…"],
@@ -44,7 +44,7 @@
     stH_portrait: ["عمودي 3:4", "Portrait 3:4"],
     stH_tall: ["طولي 9:16", "Tall 9:16"],
     // jobs
-    stJobs: ["ما يُرسم الآن", "BEING DRAWN"],
+    stJobs: ["ما يُصنع الآن", "BEING MADE"],
     stStop: ["أوقف", "Stop"],
     stWaiting: ["ينتظر دوره", "Waiting its turn"],
     stReading: ["يقرأ الوصف", "Reading the description"],
@@ -54,6 +54,11 @@
     stUsual: ["استغرقت المرة السابقة {m}", "Last time it took {m}"],
     stFailed: ["لم تنجح", "Failed"],
     stJoining: ["يركّب الفيديو", "Putting the video together"],
+    stComposing: ["يكتب اللحن", "Writing the tune"],
+    stMakingSound: ["يصنع الصوت", "Making the sound"],
+    stSpeaking: ["يقرأ النص", "Reading the text"],
+    stMixing: ["يركّب الصوت على الفيديو", "Putting the sound on the video"],
+    stSoundReady: ["الصوت جاهز", "The sound is ready"],
     stVideoReady: ["الفيديو جاهز", "The video is ready"],
     stReady: ["الصورة جاهزة", "The picture is ready"],
     // viewer
@@ -138,6 +143,45 @@
     [/^(.+) cannot make videos; choose another model for it$/, "$1 لا يولّد الفيديو. اختر نموذجًا آخر"],
     [/^(.+) cannot begin a video with a picture; choose another model for it$/, "$1 لا يستطيع أن يبدأ الفيديو بصورة. اختر نموذجًا آخر"],
     [/^that is a video: choose a picture$/, "هذا فيديو. اختر صورة"],
+    [/^say what the film is about$/, "اكتب موضوع الفيلم"],
+    [/^the plan could not be written: (.*)$/s, "تعذّرت كتابة الخطة: $1"],
+    [/^no such film project$/, "مشروع الفيلم غير موجود"],
+    [/^the film was begun: ask for a change of one shot$/, "بدأ صنع الفيلم. غيّر لقطة واحدة بدل الخطة"],
+    [/^say what should change$/, "اكتب ما تريد أن يتغير"],
+    [/^the film is being made already$/, "الفيلم قيد الصنع بالفعل"],
+    [/^another film is being made: wait for it or stop it$/, "يُصنع فيلم آخر الآن. انتظره أو أوقفه"],
+    [/^the film is finished: ask for a change of one shot$/, "الفيلم مكتمل. اختر لقطة لإعادتها"],
+    [/^the film is not being made$/, "الفيلم ليس قيد الصنع"],
+    [/^the film is being made: stop it first or wait for it$/, "الفيلم قيد الصنع. أوقفه أولًا أو انتظره"],
+    [/^there is no such shot$/, "هذه اللقطة غير موجودة"],
+    [/^a shot has no picture$/, "إحدى اللقطات بلا صورة"],
+    [/^the work was lost$/, "ضاع العمل قبل أن يكتمل"],
+    [/^give a length for each part of the film$/, "حدد مدة لكل جزء من الفيلم"],
+    [/^describe the sound$/, "صِف الصوت الذي تريده"],
+    [/^(.+) cannot make music; choose another model for it$/, "$1 لا يصنع الموسيقى. اختر نموذجًا آخر"],
+    [/^(.+) cannot make sound effects; choose another model for it$/, "$1 لا يصنع المؤثرات. اختر نموذجًا آخر"],
+    [/^(.+) cannot sing; choose another model for it$/, "$1 لا يغني. اختر نموذجًا آخر أو احذف الكلمات"],
+    [/^the sound program is not at (.+) \(\[studio\] in jarvis\.toml\)$/, "برنامج الصوت غير موجود في $1. عدّل [studio] في jarvis.toml"],
+    [/^(.+) makes sounds of 0\.5 to (\d+) seconds$/, "يصنع $1 أصواتًا من نصف ثانية إلى $2 ثانية"],
+    [/^write the text to read$/, "اكتب النص الذي يُقرأ"],
+    [/^no such voice$/, "هذا الصوت القارئ غير موجود"],
+    [/^no voice could read the text$/, "لم يستطع أي محرك صوت قراءة النص"],
+    [/^that is a picture: choose a video$/, "هذه صورة. اختر فيديو"],
+    [/^choose the sounds of the video$/, "اختر أصوات الفيديو"],
+    [/^a video takes at most (\d+) sounds$/, "الفيديو يتسع لـ$1 صوتًا على الأكثر"],
+    [/^no such sound$/, "هذا الصوت غير موجود في الاستوديو"],
+    [/^a sound begins after the end of the video$/, "أحد الأصوات يبدأ بعد نهاية الفيديو"],
+    [/^the volume must be 0 to 4$/, "مستوى الصوت من 0 إلى 4"],
+    [/^the narration ends (.+) seconds after the video: shorten the text or begin it earlier$/, "ينتهي التعليق بعد الفيديو بـ$1 ثانية. اختصر النص أو ابدأه أبكر"],
+    [/^there is no sound in that file that can be read$/, "لا يوجد في الملف صوت يمكن قراءته"],
+    [/^the sound is longer than an hour$/, "الصوت أطول من ساعة"],
+    [/^the sound is silent: describe it in other words$/, "خرج الصوت صامتًا. صِفه بكلمات أخرى"],
+    [/^the sound model failed: it said nothing$/, "فشل نموذج الصوت دون ذكر السبب"],
+    [/^the sound model failed: (.*)$/s, "فشل نموذج الصوت: $1"],
+    [/^choose the file of the part (.+)$/, "اختر ملف الجزء $1"],
+    [/^say whether the model makes music or sound effects$/, "حدد هل يصنع النموذج الموسيقى أم المؤثرات"],
+    [/^steps must be 1 to 200$/, "الخطوات من 1 إلى 200"],
+    [/^the lengths must be 0\.5 to (\d+) seconds, the usual one between the shortest and the longest$/, "المدد من نصف ثانية إلى $1 ثانية، والمعتادة بين الأقصر والأطول"],
     [/^choose the pictures and clips of the film$/, "اختر صور الفيلم ومقاطعه"],
     [/^a film has at most (\d+) parts$/, "الفيلم يتسع لـ$1 جزءًا على الأكثر"],
     [/^a picture is shown for 1 to 30 seconds$/, "تُعرض الصورة من 1 إلى 30 ثانية"],
@@ -156,7 +200,7 @@
     [/^the picture is gone$/, "حُذفت الصورة قبل أن يبدأ تعديلها"],
     [/^the marked place does not fit the picture$/, "المكان الملوّن لا يطابق حجم الصورة"],
     [/^nothing is marked$/, "لم تلوّن أي مكان"],
-    [/^too many pictures are waiting already$/, "عدد الصور المنتظرة كبير. انتظر حتى تنتهي إحداها"],
+    [/^too much is waiting already$/, "قائمة الانتظار ممتلئة. انتظر حتى ينتهي أحد الأعمال"],
     [/^the model changed nothing: say it in other words, or mark the place$/, "لم يغيّر النموذج شيئًا. صِف التعديل بكلمات أخرى أو لوّن المكان"],
     [/^not enough free memory: (.+) GB, (.+) GB needed\. Close some programs or ask for a smaller picture$/, "الذاكرة لا تكفي: المتاح $1 GB والمطلوب $2 GB. أغلق بعض البرامج أو اطلب صورة أصغر"],
     [/^the model did not start: (.*)$/s, "لم يبدأ النموذج: $1"],
@@ -190,7 +234,7 @@
     return known ? text.replace(known[0], known[1]) : text;
   }
 
-  const STAGES = { reading: "stReading", starting: "stStarting", sampling: "stSampling", vae_decode: "stHandling", encoding: "stHandling", tiling: "stHandling", joining: "stJoining" };
+  const STAGES = { reading: "stReading", starting: "stStarting", sampling: "stSampling", vae_decode: "stHandling", encoding: "stHandling", tiling: "stHandling", joining: "stJoining", composing: "stComposing", speaking: "stSpeaking", mixing: "stMixing" };
   const SIZES = [512, 768, 1024, 1280, 1536, 2048];
   /** What each kind of change says to the model, and whether the whole picture may change. */
   const CHANGES = {
@@ -234,6 +278,14 @@
     $, t, tr, esc, toast, confirm, post, doing, options, panel, modelsFor, picked, url, state,
     sizesOf: (card, select) => sizesOf(card, select), load: () => load(),
   });
+  const sound = window.JarvisStudioSound({
+    $, t, tr, esc, toast, confirm, post, api, doing, options, panel, picked, state, clock,
+    number: (...field) => number(...field), idFrom: (name) => idFrom(name), modelRows: (...rows) => modelRows(...rows), load: () => load(),
+  });
+  const director = window.JarvisStudioDirector({
+    $, t, tr, esc, confirm, post, api, doing, panel, problem, url, state, show: (id) => show(id), load: () => load(),
+  });
+  const TABS = { director: "stTabDirector", pictures: "stTabPictures", video: "stTabVideo", sound: "stTabSound" };
 
   // ------------------------------------------------------------------ the frame
   function mount() {
@@ -241,9 +293,11 @@
     if (!root || state.mounted) return !!root;
     root.innerHTML = `<div id="stEngine"></div><div class="studio-grid">
       <div class="studio-side">
-        <div class="studio-tabs" role="group">${["pictures", "video"].map((tab) => `<button class="hud-btn" type="button" data-tab="${tab}">${esc(t(tab === "video" ? "stTabVideo" : "stTabPictures"))}</button>`).join("")}</div>
-        <div class="studio-side" id="stVideoTab">${video.html()}</div>
-        <div id="stPicturesTab">${panel("stNew", "", `<form class="stack-form" id="stNewForm">
+        <div class="studio-tabs" role="group">${Object.entries(TABS).map(([tab, name]) => `<button class="hud-btn" type="button" data-tab="${tab}">${esc(t(name))}</button>`).join("")}</div>
+        <div data-for="director">${director.html()}</div>
+        <div class="studio-side" data-for="video">${video.html()}</div>
+        <div class="studio-side" data-for="sound">${sound.html()}</div>
+        <div data-for="pictures">${panel("stNew", "", `<form class="stack-form" id="stNewForm">
           <textarea class="hud-input" id="stPromptInput" rows="4" dir="auto" required maxlength="4000" placeholder="${esc(t("stPrompt"))}" aria-label="${esc(t("stPrompt"))}"></textarea>
           <div class="studio-fields">
             <label class="field">${esc(t("stStyle"))}<select class="hud-select" id="stStyleInput"><option value="">${esc(t("stFree"))}</option>${options(state.data.styles, (s) => t(`stS_${s}`))}</select></label>
@@ -254,14 +308,19 @@
           <div class="form-row-end"><label class="hud-btn studio-file">${esc(t("stBring"))}<input type="file" id="stBringInput" accept="image/png,image/jpeg,image/webp,image/bmp"></label>
             <button class="hud-btn primary" type="submit">${esc(t("stDraw"))}</button></div></form>`)}</div>
         <div id="stJobs"></div>
-        ${panel("stModels", `<button class="hud-btn sm" type="button" id="stAddBtn">${esc(t("stAdd"))}</button>`, `<div id="stModels"></div><form class="stack-form hidden studio-card-form" id="stCardForm"></form>`)}
+        <div data-for="sound">${sound.modelsHtml()}</div>
+        <div data-for="pictures video">${panel("stModels", `<button class="hud-btn sm" type="button" id="stAddBtn">${esc(t("stAdd"))}</button>`, `<div id="stModels"></div><form class="stack-form hidden studio-card-form" id="stCardForm"></form>`)}</div>
       </div>
       <div class="studio-main">
+        <div data-for="director">${director.listHtml()}</div>
+        <div data-for="sound">${sound.listHtml()}</div>
         <div id="stViewer"></div>
         ${panel("stPictures", "", `<div class="studio-shots" id="stPictures"></div>`)}
       </div></div>`;
     state.mounted = true;
     video.wire();
+    sound.wire();
+    director.wire();
     root.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { state.tab = b.dataset.tab; showTab(); video.render(); }));
     showTab();
     $("stModelInput").addEventListener("change", fillSizes);
@@ -286,8 +345,7 @@
 
   function showTab() {
     document.querySelectorAll("#studioSectionRoot [data-tab]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tab === state.tab)));
-    $("stVideoTab").hidden = state.tab !== "video";
-    $("stPicturesTab").hidden = state.tab === "video";
+    document.querySelectorAll("#studioSectionRoot [data-for]").forEach((box) => { box.hidden = !box.dataset.for.split(" ").includes(state.tab); });
   }
 
   function bring(file) {
@@ -318,6 +376,8 @@
   }
 
   // ------------------------------------------------------------------ jobs
+  const stageOf = (j) => (j.stage === "sampling" && ["music", "effect"].includes(j.work) ? "stMakingSound" : STAGES[j.stage] || "stStarting");
+
   function renderJobs() {
     const jobs = state.data.jobs.filter((j) => ["waiting", "working", "failed"].includes(j.state)).slice(0, 8);
     const rows = jobs.map((j) => {
@@ -325,8 +385,8 @@
       let text = t("stWaiting");
       let bar = "";
       if (j.state === "working") {
-        const counted = j.stage === "sampling" && j.total ? ` ${j.done ?? 0}/${j.total}` : "";
-        text = `${t(STAGES[j.stage] || "stStarting")}${counted} · ${clock(seconds)}${j.expected ? ` · ${tr("stUsual", { m: clock(j.expected) })}` : ""}`;
+        const counted = ["sampling", "composing"].includes(j.stage) && j.total ? ` ${j.done ?? 0}/${j.total}` : "";
+        text = `${t(stageOf(j))}${counted} · ${clock(seconds)}${j.expected ? ` · ${tr("stUsual", { m: clock(j.expected) })}` : ""}`;
         bar = j.expected ? `<progress class="studio-bar" max="100" value="${Math.min(97, (seconds / j.expected) * 100)}"></progress>` : `<progress class="studio-bar"></progress>`;
       } else if (j.state === "failed") {
         text = `${t("stFailed")}: ${problem(j.error)}`;
@@ -357,6 +417,7 @@
     state.picture = id;
     renderViewer();
     video.render();
+    sound.render();
     document.querySelectorAll("#stPictures [data-picture]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.picture === id)));
   }
 
@@ -512,21 +573,27 @@
     const choice = (work, label) => `<label class="field">${esc(t(label))}<select class="hud-select" data-work="${work}">${options(modelsFor(work).map((m) => m.id), (id) => models.find((m) => m.id === id).name, chosen[work])}</select></label>`;
     box.innerHTML = `<p class="row-sub desk-hint" dir="auto">${esc(tr("stModelsHint", { p: folder }))}</p>
       <div class="studio-fields">${choice("create", "stCreates")}${choice("edit", "stEdits")}${choice("video", "stVideos")}</div>
-      <div class="list-stack desk-gap">${models.map((m) => `<div class="row-card"><div class="row-main">
+      <div class="list-stack desk-gap"></div>`;
+    modelRows(box, models, "/api/studio/models", cardForm);
+  }
+
+  /** The cards in the box's list, and what its choices and buttons do; for pictures' and sounds' alike. */
+  function modelRows(box, models, path, edit) {
+    box.querySelector(".list-stack").innerHTML = models.map((m) => `<div class="row-card"><div class="row-main">
           <div class="row-title" dir="auto">${esc(m.name)}</div>
           ${m.missing.length ? `<div class="row-sub err" dir="auto">${esc(tr("stFilesMissing", { f: m.missing.join(t("stComma")) }))}</div>` : ""}</div>
           <div class="row-actions"><button class="hud-btn sm" type="button" data-card="${esc(m.id)}">${esc(t("stEditCard"))}</button>
-          ${m.mine ? `<button class="hud-btn sm danger" type="button" data-forget="${esc(m.id)}" aria-label="${esc(`${t("stDelete")}: ${m.name}`)}">✕</button>` : ""}</div></div>`).join("")}</div>`;
+          ${m.mine ? `<button class="hud-btn sm danger" type="button" data-forget="${esc(m.id)}" aria-label="${esc(`${t("stDelete")}: ${m.name}`)}">✕</button>` : ""}</div></div>`).join("");
     box.querySelectorAll("[data-work]").forEach((s) => s.addEventListener("change", () => doing(s, async () => {
       await post("/api/studio/choose", { work: s.dataset.work, model: s.value });
       await load();
       refreshEditor();
     })));
-    box.querySelectorAll("[data-card]").forEach((b) => b.addEventListener("click", () => cardForm(models.find((m) => m.id === b.dataset.card))));
+    box.querySelectorAll("[data-card]").forEach((b) => b.addEventListener("click", () => edit(models.find((m) => m.id === b.dataset.card))));
     box.querySelectorAll("[data-forget]").forEach((b) => b.addEventListener("click", async () => {
       const card = models.find((m) => m.id === b.dataset.forget);
       if (!await confirm({ title: t("stDelete"), body: tr("stForgetQ", { n: card.name }), danger: true, confirmLabel: t("stDelete") })) return;
-      doing(b, async () => { await api(`/api/studio/models/${encodeURIComponent(card.id)}`, { method: "DELETE" }); await load(); });
+      doing(b, async () => { await api(`${path}/${encodeURIComponent(card.id)}`, { method: "DELETE" }); await load(); });
     }));
   }
 
@@ -537,6 +604,9 @@
     renderViewer();
   }
 
+  const number = (name, label, value, min, max, step) => `<label class="field">${esc(t(label))}<input class="hud-input" name="${name}" type="number" required min="${min}" max="${max}" step="${step}" value="${esc(value)}"></label>`;
+  const idFrom = (name) => name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || `model-${Date.now()}`;
+
   function cardForm(card) {
     const form = $("stCardForm");
     const c = card || { id: "", name: "", files: {}, steps: 20, cfg: 1, size: 512, max_size: 1024, edits: false, memory_gb: 4 };
@@ -546,7 +616,6 @@
     // A file that is missing or lies elsewhere stays in its list.
     const files = [...new Set([...state.data.files, ...Object.values(c.files)])];
     const file = (part, value) => `<select class="hud-select" data-part="${part}" dir="ltr"><option value="">${esc(t(part === "main" ? "stMain" : "stNoFile"))}</option>${options(files, String, value)}</select>`;
-    const number = (name, label, value, min, max, step) => `<label class="field">${esc(t(label))}<input class="hud-input" name="${name}" type="number" required min="${min}" max="${max}" step="${step}" value="${esc(value)}"></label>`;
     form.innerHTML = `
       <label class="field">${esc(t("stName"))}<input class="hud-input" name="name" dir="auto" required maxlength="60" value="${esc(c.name)}"></label>
       <label class="field">${esc(t("stMain"))}${file("main", c.files["diffusion-model"] || c.files.model || "")}</label>
@@ -576,7 +645,7 @@
       form.querySelectorAll("[data-part]").forEach((s) => {
         if (s.value) chosen[s.dataset.part === "main" ? (form.elements.whole.checked ? "model" : "diffusion-model") : s.dataset.part] = s.value;
       });
-      const id = c.id || value("name").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || `model-${Date.now()}`;
+      const id = c.id || idFrom(value("name"));
       doing(e.submitter, async () => {
         await post("/api/studio/models", {
           sampler: value("sampler").trim(), sigmas: value("sigmas").split(/[\s,،]+/).filter(Boolean).map(Number), id, name: value("name").trim(), files: chosen, edits: form.elements.edits.checked,
@@ -609,6 +678,8 @@
     renderViewer();
     renderPictures();
     video.render();
+    sound.render();
+    director.render();
     renderModels();
   }
 
@@ -625,9 +696,14 @@
       const at = jobs.findIndex((j) => j.id === m.job.id);
       if (at < 0) jobs.unshift(m.job); else jobs[at] = m.job;
       if (state.open && state.mounted) renderJobs();
+    } else if (m?.type === "studio_project" && state.data) {
+      director.told(m.project);
+    } else if (m?.type === "studio_part") {
+      if (state.open) load();
     } else if (m?.type === "studio_done") {
-      toast(t(m.picture.video ? "stVideoReady" : "stReady"));
+      toast(t(m.sound ? "stSoundReady" : m.picture.video ? "stVideoReady" : "stReady"));
       if (!state.open) return;
+      if (m.sound) { load(); return; }
       // The new picture is shown, unless you are at work on another.
       if (!state.painted && !($("stWishInput")?.value.trim() && m.picture.parent !== state.picture)) state.picture = m.picture.id;
       load();

@@ -151,6 +151,8 @@ pub struct Runtime {
     pub desk: Arc<crate::desk::DeskPrefs>,
     /// Pictures made and changed on this computer.
     pub studio: Arc<crate::studio::Studio>,
+    /// Makes whole films there by itself.
+    pub director: Arc<crate::studio::director::Director>,
     pub life: Life,
     pub quick: Arc<QuickModel>,
     pub chat_lock: Mutex<()>,
@@ -243,7 +245,9 @@ impl Runtime {
         let meetings = Meetings::new(&data, crate::voice::listen::ears(&settings, &data), life.notes.clone(), bus.clone(), quick.clone());
         let breaks = Breaks::new(&data, &settings);
         let desk = crate::desk::DeskPrefs::new(&data, &settings);
-        let studio = crate::studio::Studio::new(&settings, quick.clone(), bus.clone());
+        let studio = crate::studio::Studio::new(&settings, quick.clone(), bus.clone(), studio_narrator(&settings));
+        let crew = crate::studio::director::Crew::new(catalog.clone(), quick.clone(), settings.models.vision.clone());
+        let director = crate::studio::director::Director::new(studio.clone(), crew);
         if settings.tools.enabled {
             tools::utility::register(&mut registry);
             life.register(&mut registry);
@@ -298,6 +302,7 @@ impl Runtime {
             crate::life::meetings::register(&meetings, &mut registry);
             crate::life::breaks::register(&breaks, &mut registry);
             crate::studio::tools::register(&studio, &mut registry);
+            crate::studio::tools::register_director(&director, &mut registry);
             tools::youtube::register(&mut registry, quick.clone());
             for register in [
                 tools::android::register, tools::cleanup::register, tools::git::register, tools::hardware::register,
@@ -389,6 +394,7 @@ impl Runtime {
             breaks,
             desk,
             studio,
+            director,
             life,
             quick,
             chat_lock: Mutex::new(()),
@@ -707,6 +713,20 @@ fn change_describer(model: Arc<QuickModel>) -> Describe {
                 Message::user(format!("{label}\n\nBEFORE:\n{before}\n\nAFTER:\n{after}")),
             ];
             model.ask_messages(messages, 150, "").await.map(|t| t.trim().to_string()).unwrap_or_default()
+        })
+    })
+}
+
+/// Reads the studio's texts, in a voice chosen for one text or in the user's own choice.
+fn studio_narrator(settings: &Settings) -> crate::studio::sound::Narrator {
+    let settings = settings.clone();
+    Arc::new(move |text, voice| {
+        let settings = settings.clone();
+        Box::pin(async move {
+            let identity = crate::voice::identity::resolve(&settings, &crate::assistant::load_profile(&settings));
+            let identity = if voice.is_empty() { identity } else { identity.with_voice(&voice)? };
+            let clip = crate::voice::tts::TtsEngine::new(settings, None).render(&text, &identity).await;
+            clip.ok_or_else(|| "no voice could read the text".to_string())
         })
     })
 }

@@ -1004,9 +1004,10 @@
     window.JarvisStudio?.handleEvent(msg);
     if (type === "studio_open") switchView("studio");
     if (type === "studio_done") {
-      const { id, prompt, video } = msg.picture;
-      const url = `/api/studio/${video ? "videos" : "pictures"}/${encodeURIComponent(id)}`;
-      state.messages.push({ role: "assistant", content: prompt, attachments: [{ url, name: prompt, image: !video, video: !!video }] });
+      const { id, prompt, video } = msg.sound || msg.picture;
+      const kind = msg.sound ? "sounds" : video ? "videos" : "pictures";
+      const url = `/api/studio/${kind}/${encodeURIComponent(id)}`;
+      state.messages.push({ role: "assistant", content: prompt, attachments: [{ url, name: prompt, image: kind === "pictures", video: kind === "videos", audio: kind === "sounds" }] });
       V.renderChat(state.messages, state.streaming, chatHandlers());
     }
     if (String(type || "").startsWith("council")) {

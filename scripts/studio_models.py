@@ -4,7 +4,7 @@
     python3 scripts/studio_models.py                 download what is missing
     python3 scripts/studio_models.py --list          names, sizes, licences and links only
     python3 scripts/studio_models.py --check         check the files already here
-    python3 scripts/studio_models.py --only image    only the image (or video) models
+    python3 scripts/studio_models.py --only image    only the image (or video, or sound) models
     python3 scripts/studio_models.py --dir FOLDER    another folder (default: ~/my-ai/studio/models)
 
 Each file comes from a fixed revision and is kept only if its SHA-256 is right. A download
@@ -31,6 +31,7 @@ def right(path: Path, model: dict) -> bool:
 def download(model: dict, folder: Path) -> str:
     """Empty when the file is in place, else what went wrong."""
     part = folder / (model["file"] + ".part")
+    part.parent.mkdir(parents=True, exist_ok=True)
     if not part.exists() or part.stat().st_size < model["bytes"]:
         done = subprocess.run(["curl", "-fL", "--progress-bar", "--retry", "5", "-C", "-", "-o", str(part), model["url"]])
         if done.returncode != 0:
@@ -47,7 +48,7 @@ def main() -> int:
     what = parser.add_mutually_exclusive_group()
     what.add_argument("--list", action="store_true")
     what.add_argument("--check", action="store_true")
-    parser.add_argument("--only", choices=["image", "video"])
+    parser.add_argument("--only", choices=["image", "video", "sound"])
     parser.add_argument("--dir", type=Path, default=Path.home() / "my-ai" / "studio" / "models")
     args = parser.parse_args()
     models = [m for m in json.loads(MANIFEST.read_text())["models"] if args.only in (None, m["kind"])]

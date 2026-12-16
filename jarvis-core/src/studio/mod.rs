@@ -1,4 +1,4 @@
-//! The studio: pictures and videos made and changed on this computer, by an open-source
+//! The studio: pictures, videos and sounds made and changed on this computer, by an open-source
 //! engine and whatever model you choose.
 //!
 //! - [`models`]: the models as cards, and which one does which work;
@@ -6,14 +6,18 @@
 //! - [`area`]: changing one thing and nothing else;
 //! - [`library`]: the pictures and videos;
 //! - [`video`]: films joined from them, and the files of videos;
+//! - [`sound`]: music, effects, voices, and laying them under a video;
+//! - [`director`]: a whole film from one wish, planned, made and watched over by Jarvis;
 //! - [`tools`]: what Jarvis itself may do here.
 //!
 //! One thing is made at a time, in the order asked: the computer cannot bear two.
 
 pub mod area;
+pub mod director;
 pub mod engine;
 pub mod library;
 pub mod models;
+pub mod sound;
 pub mod tools;
 pub mod video;
 
@@ -33,7 +37,11 @@ use crate::quick::QuickModel;
 use area::Rect;
 use engine::{Engine, Progress, CANCELLED};
 use library::{Library, Picture};
-use models::{Card, Models, Work, SMALLEST};
+use models::{Card, ModelCard, Models, Work, SMALLEST};
+use sound::cards::SoundCard;
+use sound::library::{Sound, Sounds};
+use sound::run::Programs;
+use sound::Narrator;
 use video::{Film, Footage, Movement, Part};
 
 /// Finished jobs remembered for the page.
@@ -110,6 +118,9 @@ pub struct FilmOrder {
     pub parts: Vec<String>,
     /// How long each picture is shown; a clip plays as long as it is.
     pub seconds: Option<f64>,
+    /// Or how long each part is seen, one for each; a clip that is shorter stands still at
+    /// its end. Empty = `seconds`.
+    pub lengths: Vec<f64>,
     pub movement: String,
     /// One part turns softly into the next.
     pub fade: bool,
@@ -135,12 +146,16 @@ pub struct Job {
     pub started: Option<f64>,
     /// How long the last picture like it took.
     pub expected: Option<f64>,
+    /// What came out: a picture or a video, or a sound.
     pub picture: Option<String>,
+    pub sound: Option<String>,
+    /// The director's film it is a part of: nobody is told of each part.
+    pub project: Option<String>,
     pub error: String,
 }
 
 impl Job {
-    fn is_over(&self) -> bool {
+    pub fn is_over(&self) -> bool {
         matches!(self.state, "done" | "failed" | "cancelled")
     }
 }
@@ -178,6 +193,15 @@ struct FilmPlan {
 enum Task {
     Draw(Box<Plan>),
     Film(FilmPlan),
+    Sound(Box<sound::SoundPlan>),
+    Voice(sound::VoicePlan),
+    Mix(Box<sound::MixPlan>),
+}
+
+/// What came out of a job.
+enum Made {
+    Picture(Picture),
+    Sound(Sound),
 }
 
 /// A folder for half-made files, gone with the work.
@@ -207,6 +231,10 @@ pub struct Studio {
     pub models: Models,
     pub library: Library,
     pub engine: Engine,
+    pub sound_models: Models<SoundCard>,
+    pub sounds: Sounds,
+    pub programs: Programs,
+    narrator: Narrator,
     jobs: Mutex<Vec<Entry>>,
     /// Held by the job that draws; the others wait for it in turn.
     turn: tokio::sync::Mutex<()>,
@@ -243,7 +271,7 @@ fn has_arabic(text: &str) -> bool {
 }
 
 impl Studio {
-    pub fn new(settings: &Settings, quick: Arc<QuickModel>, bus: EventBus) -> Arc<Self> {
+    pub fn new(settings: &Settings, quick: Arc<QuickModel>, bus: EventBus, narrator: Narrator) -> Arc<Self> {
         let folder = settings.app.data_path().join("studio");
         let config = &settings.studio;
         Arc::new(Self {
@@ -251,6 +279,10 @@ impl Studio {
             models: Models::new(&folder, config.models_path()),
             library: Library::new(&folder),
             engine: Engine::new(config.engine_path(), &folder, crate::knowledge::ollama_base(settings)),
+            sound_models: sound::cards::models(&folder, config.models_path()),
+            sounds: Sounds::new(&folder),
+            programs: config.sound_programs(),
+            narrator,
             jobs: Mutex::default(),
             turn: tokio::sync::Mutex::new(()),
             last_work: Mutex::new(Instant::now()),
@@ -366,6 +398,11 @@ impl Studio {
 
     /// Join pictures and clips to a film, in the background when its turn comes.
     pub fn start_film(self: &Arc<Self>, order: FilmOrder) -> Result<Job, String> {
+        let plan = self.film_plan(order)?;
+        self.queue(Work::Film, plan.title.clone(), String::new(), None, Task::Film(plan))
+    }
+
+    fn film_plan(&self, order: FilmOrder) -> Result<FilmPlan, String> {
         if order.parts.is_empty() {
             return Err("choose the pictures and clips of the film".into());
         }
@@ -373,14 +410,21 @@ impl Studio {
             return Err(format!("a film has at most {} parts", video::MOST_PARTS));
         }
         let seconds = order.seconds.unwrap_or(FILM_SECONDS);
-        if !video::PART_SECONDS.contains(&seconds) {
+        if !order.lengths.is_empty() && order.lengths.len() != order.parts.len() {
+            return Err("give a length for each part of the film".into());
+        }
+        if order.lengths.iter().chain([&seconds]).any(|s| !video::PART_SECONDS.contains(s)) {
             return Err("a picture is shown for 1 to 30 seconds".into());
         }
-        let parts = order.parts.iter().map(|id| {
+        let parts = order.parts.iter().enumerate().map(|(i, id)| {
             let picture = self.library.get(id)?;
+            let wanted = order.lengths.get(i);
             Some(match (&picture.video, self.library.video_file(id)) {
-                (Some(footage), Some(file)) => Part { file, seconds: footage.length, clip: true },
-                _ => Part { file: self.library.file(id)?, seconds, clip: false },
+                (Some(footage), Some(file)) => {
+                    let hold = wanted.map_or(0.0, |wanted| (wanted - footage.length).max(0.0));
+                    Part { file, seconds: footage.length + hold, clip: true, hold }
+                }
+                _ => Part { file: self.library.file(id)?, seconds: *wanted.unwrap_or(&seconds), clip: false, hold: 0.0 },
             })
         }).collect::<Option<Vec<Part>>>().ok_or("no such picture in the studio")?;
         let size = order.size.unwrap_or(FILM_SIZE).clamp(SMALLEST, FILM_LARGEST);
@@ -388,7 +432,7 @@ impl Studio {
         let (width, height) = dimensions(size, ratio_of(&order.shape, first.clamp(0.5, 2.0))?);
         let film = Film { parts, width, height, movement: Movement::named(&order.movement)?, fade: order.fade, sound: None };
         let title: String = order.title.trim().chars().take(200).collect();
-        self.queue(Work::Film, title.clone(), String::new(), None, Task::Film(FilmPlan { title, film, sound: order.sound }))
+        Ok(FilmPlan { title, film, sound: order.sound })
     }
 
     fn queue(self: &Arc<Self>, work: Work, prompt: String, model: String, expected: Option<f64>, task: Task) -> Result<Job, String> {
@@ -405,12 +449,14 @@ impl Studio {
             started: None,
             expected,
             picture: None,
+            sound: None,
+            project: None,
             error: String::new(),
         };
         {
             let mut jobs = self.jobs.lock().unwrap();
             if jobs.iter().filter(|e| !e.job.is_over()).count() >= MOST_WAITING {
-                return Err("too many pictures are waiting already".into());
+                return Err("too much is waiting already".into());
             }
             while jobs.len() >= REMEMBERED {
                 let Some(old) = jobs.iter().position(|e| e.job.is_over()) else { break };
@@ -425,41 +471,63 @@ impl Studio {
     }
 
     async fn work(self: Arc<Self>, id: &str, task: Task, mut stop: watch::Receiver<bool>) {
-        let _turn = tokio::select! {
-            biased;
-            _ = stop.wait_for(|stop| *stop) => return self.update(id, |job| job.state = CANCELLED),
-            turn = self.turn.lock() => turn,
+        // A voice needs no graphics chip: it does not wait behind a clip of half an hour.
+        let _turn = match task {
+            Task::Voice(_) => None,
+            _ => tokio::select! {
+                biased;
+                _ = stop.wait_for(|stop| *stop) => return self.update(id, |job| job.state = CANCELLED),
+                turn = self.turn.lock() => Some(turn),
+            },
         };
         self.update(id, |job| {
             job.state = "working";
             job.started = Some(crate::events::now());
         });
         let result = match task {
-            Task::Draw(plan) => self.make(id, *plan, stop).await,
-            Task::Film(plan) => tokio::select! {
+            // These two end what they started themselves.
+            Task::Draw(plan) => self.make(id, *plan, stop).await.map(Made::Picture),
+            Task::Sound(plan) => self.make_sound(id, *plan, stop).await.map(Made::Sound),
+            other => tokio::select! {
                 biased;
                 _ = stop.wait_for(|stop| *stop) => Err(CANCELLED.into()),
-                made = self.join(id, plan) => made,
+                made = self.put_together(id, other) => made,
             },
         };
         *self.last_work.lock().unwrap() = Instant::now();
         self.rest_later();
-        match result {
-            Ok(picture) => {
-                self.update(id, |job| {
-                    job.state = "done";
-                    job.picture = Some(picture.id.clone());
-                });
+        let (event, ready) = match result {
+            Ok(Made::Picture(picture)) => {
+                self.update(id, |job| (job.state, job.picture) = ("done", Some(picture.id.clone())));
                 let ready = if picture.video.is_some() { "الفيديو جاهز في الاستوديو" } else { "الصورة جاهزة في الاستوديو" };
-                self.bus.publish("studio_done", json!({"picture": picture}));
-                if !cfg!(test) {
-                    let _ = crate::tools::system::notify_send("Jarvis", ready).await;
-                }
+                (json!({"picture": picture}), ready)
             }
-            Err(error) => self.update(id, |job| {
+            Ok(Made::Sound(sound)) => {
+                self.update(id, |job| (job.state, job.sound) = ("done", Some(sound.id.clone())));
+                (json!({"sound": sound}), "الصوت جاهز في الاستوديو")
+            }
+            Err(error) => return self.update(id, |job| {
                 job.state = if error == CANCELLED { CANCELLED } else { "failed" };
                 job.error = if error == CANCELLED { String::new() } else { error };
             }),
+        };
+        if self.jobs().iter().any(|job| job.id == id && job.project.is_some()) {
+            self.bus.publish("studio_part", event);
+            return;
+        }
+        self.bus.publish("studio_done", event);
+        if !cfg!(test) {
+            let _ = crate::tools::system::notify_send("Jarvis", ready).await;
+        }
+    }
+
+    /// Work without a model of the studio's.
+    async fn put_together(&self, id: &str, task: Task) -> Result<Made, String> {
+        match task {
+            Task::Film(plan) => self.join(id, plan).await.map(Made::Picture),
+            Task::Mix(plan) => self.mix(id, *plan).await.map(Made::Picture),
+            Task::Voice(plan) => self.read_aloud(id, plan).await.map(Made::Sound),
+            Task::Draw(_) | Task::Sound(_) => Err("this work needs a model".into()),
         }
     }
 
@@ -483,7 +551,7 @@ impl Studio {
             return text.to_string();
         }
         let ask = format!(
-            "Translate this request to an image model into English. Keep every detail and add nothing. \
+            "Translate this request to a model that makes pictures, videos or sounds into English. Keep every detail and add nothing. \
              Answer with the translation alone, on one line.\n\n{text}"
         );
         match self.quick.ask(&ask, 400).await {
@@ -662,19 +730,13 @@ impl Studio {
 
     /// Everything the page shows.
     pub fn overview(&self) -> Value {
-        let cards: Vec<Value> = self.models.all().iter().map(|card| {
-            let mut shown = json!(card);
-            shown["missing"] = json!(self.models.missing(card));
-            shown["mine"] = json!(self.models.is_mine(&card.id));
-            shown
-        }).collect();
         let chosen = |work| self.models.for_work(work).map(|c| c.id).unwrap_or_default();
         json!({
             "installed": self.engine.installed(),
             "engine": self.engine.binary(),
             "folder": self.models.folder(),
             "running": self.engine.is_running(),
-            "models": cards,
+            "models": shown_cards(&self.models),
             "chosen": {"create": chosen(Work::Create), "edit": chosen(Work::Edit), "video": chosen(Work::Video)},
             "files": self.models.files(),
             "parts": models::PARTS,
@@ -683,8 +745,19 @@ impl Studio {
             "movements": Movement::NAMES,
             "jobs": self.jobs(),
             "pictures": self.library.all(),
+            "sound": self.sound_overview(),
         })
     }
+}
+
+/// The cards as the page shows them: with the files each lacks, and whether it is yours.
+fn shown_cards<C: ModelCard>(models: &Models<C>) -> Vec<Value> {
+    models.all().iter().map(|card| {
+        let mut shown = json!(card);
+        shown["missing"] = json!(models.missing(card));
+        shown["mine"] = json!(models.is_mine(card.id()));
+        shown
+    }).collect()
 }
 
 /// What every order to the engine says.

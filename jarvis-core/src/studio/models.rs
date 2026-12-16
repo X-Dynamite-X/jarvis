@@ -33,6 +33,57 @@ pub enum Work {
     Video,
     /// Pictures and clips joined; needs no model.
     Film,
+    Music,
+    /// A noise: steps, rain, a door.
+    Effect,
+    /// A text read aloud by one of Jarvis's voices.
+    Voice,
+    /// Sounds laid under a video; needs no model.
+    Mix,
+}
+
+/// What every kind of card has, pictures' or sounds'.
+pub trait ModelCard: Clone + Serialize + serde::de::DeserializeOwned {
+    fn id(&self) -> &str;
+    fn name(&self) -> &str;
+    /// Part → file, in the models folder or a full path.
+    fn files(&self) -> &BTreeMap<String, String>;
+    fn can(&self, work: Work) -> bool;
+    fn check(&self) -> Result<(), String>;
+
+    /// Refuse work this model does not do.
+    fn must(&self, work: Work) -> Result<(), String> {
+        if self.can(work) {
+            return Ok(());
+        }
+        let what = match work {
+            Work::Create => "create pictures",
+            Work::Edit => "change pictures",
+            Work::Video | Work::Film | Work::Mix => "make videos",
+            Work::Music => "make music",
+            Work::Effect => "make sound effects",
+            Work::Voice => "speak",
+        };
+        Err(format!("{} cannot {what}; choose another model for it", self.name()))
+    }
+}
+
+/// What the id, the name and the files of any card must be.
+pub fn check_names(card: &impl ModelCard, parts: &[&str]) -> Result<(), String> {
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.');
+    if card.id().is_empty() || card.id().len() > 60 || !card.id().chars().all(plain) {
+        return Err("the model's id may hold small letters, digits, - _ and . only".into());
+    }
+    if card.name().trim().is_empty() {
+        return Err("give the model a name".into());
+    }
+    if let Some(part) = card.files().keys().find(|part| !parts.contains(&part.as_str())) {
+        return Err(format!("unknown part {part:?} (known: {})", parts.join(", ")));
+    }
+    if card.files().values().any(|file| file.trim().is_empty() || file.starts_with('-')) {
+        return Err("a part has no file".into());
+    }
+    Ok(())
 }
 
 /// What a card of a video model says besides.
@@ -109,32 +160,32 @@ fn usual_memory() -> f64 {
     4.0
 }
 
-impl Card {
-    pub fn can(&self, work: Work) -> bool {
+impl ModelCard for Card {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn files(&self) -> &BTreeMap<String, String> {
+        &self.files
+    }
+
+    fn can(&self, work: Work) -> bool {
         match work {
             Work::Create => self.video.is_none(),
             Work::Edit => self.video.is_none() && self.edits,
             Work::Video => self.video.is_some(),
-            Work::Film => false,
+            _ => false,
         }
     }
 
     fn check(&self) -> Result<(), String> {
-        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.');
-        if self.id.is_empty() || self.id.len() > 60 || !self.id.chars().all(plain) {
-            return Err("the model's id may hold small letters, digits, - _ and . only".into());
-        }
-        if self.name.trim().is_empty() {
-            return Err("give the model a name".into());
-        }
-        if let Some(part) = self.files.keys().find(|part| !PARTS.contains(&part.as_str())) {
-            return Err(format!("unknown part {part:?} (known: {})", PARTS.join(", ")));
-        }
+        check_names(self, PARTS)?;
         if !self.files.contains_key("diffusion-model") && !self.files.contains_key("model") {
             return Err("choose the model's main file".into());
-        }
-        if self.files.values().any(|file| file.trim().is_empty() || file.starts_with('-')) {
-            return Err("a part has no file".into());
         }
         if !(1..=100).contains(&self.steps) || !(0.0..=30.0).contains(&self.cfg) {
             return Err("steps must be 1 to 100 and cfg 0 to 30".into());
@@ -162,20 +213,9 @@ impl Card {
         }
         Ok(())
     }
+}
 
-    /// Refuse work this model does not do.
-    pub fn must(&self, work: Work) -> Result<(), String> {
-        if self.can(work) {
-            return Ok(());
-        }
-        let what = match work {
-            Work::Create => "create pictures",
-            Work::Edit => "change pictures",
-            Work::Video | Work::Film => "make videos",
-        };
-        Err(format!("{} cannot {what}; choose another model for it", self.name))
-    }
-
+impl Card {
     /// Free memory for a picture of this size. Measured here: about 3 GB more at 1024 than at 512.
     pub fn memory_for(&self, width: u32, height: u32) -> f64 {
         let megapixels = f64::from(width) * f64::from(height) / 1_048_576.0;
@@ -183,23 +223,37 @@ impl Card {
     }
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Saved {
-    models: Vec<Card>,
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(bound = "C: ModelCard", default)]
+struct Saved<C> {
+    models: Vec<C>,
     chosen: BTreeMap<Work, String>,
 }
 
-pub struct Models {
-    built_in: Vec<Card>,
+impl<C> Default for Saved<C> {
+    fn default() -> Self {
+        Self { models: vec![], chosen: BTreeMap::new() }
+    }
+}
+
+/// The cards of one kind: the built-in ones, yours, and which does what.
+pub struct Models<C = Card> {
+    built_in: Vec<C>,
     file: JsonFile,
     folder: PathBuf,
 }
 
 impl Models {
     pub fn new(studio: &Path, folder: PathBuf) -> Self {
-        let built_in = serde_json::from_str(BUILT_IN).expect("cards.json is checked by a test");
-        Self { built_in, file: JsonFile::new(studio.join("models.json")), folder }
+        Self::of(BUILT_IN, studio.join("models.json"), folder)
+    }
+}
+
+impl<C: ModelCard> Models<C> {
+    /// `built_in` is the JSON of the cards that come with Jarvis (checked by tests); `file`
+    /// keeps yours.
+    pub fn of(built_in: &str, file: PathBuf, folder: PathBuf) -> Self {
+        Self { built_in: serde_json::from_str(built_in).expect("the built-in cards are checked by a test"), file: JsonFile::new(file), folder }
     }
 
     pub fn folder(&self) -> &Path {
@@ -207,15 +261,15 @@ impl Models {
     }
 
     /// Every card; one of yours replaces a built-in one with the same id.
-    pub fn all(&self) -> Vec<Card> {
-        let mine = self.file.read::<Saved>().models;
-        let mut all: Vec<Card> = self.built_in.iter().filter(|c| mine.iter().all(|m| m.id != c.id)).cloned().collect();
+    pub fn all(&self) -> Vec<C> {
+        let mine = self.file.read::<Saved<C>>().models;
+        let mut all: Vec<C> = self.built_in.iter().filter(|c| mine.iter().all(|m| m.id() != c.id())).cloned().collect();
         all.extend(mine);
         all
     }
 
     pub fn is_mine(&self, id: &str) -> bool {
-        self.file.read::<Saved>().models.iter().any(|m| m.id == id)
+        self.file.read::<Saved<C>>().models.iter().any(|m| m.id() == id)
     }
 
     pub fn path_of(&self, file: &str) -> PathBuf {
@@ -223,57 +277,57 @@ impl Models {
     }
 
     /// The card's files that are not on this computer.
-    pub fn missing(&self, card: &Card) -> Vec<String> {
-        card.files.values().filter(|file| !self.path_of(file).is_file()).cloned().collect()
+    pub fn missing(&self, card: &C) -> Vec<String> {
+        card.files().values().filter(|file| !self.path_of(file).is_file()).cloned().collect()
     }
 
     /// By id, or by a part of its name ("klein").
-    pub fn find(&self, wanted: &str) -> Result<Card, String> {
+    pub fn find(&self, wanted: &str) -> Result<C, String> {
         let all = self.all();
         let needle = wanted.trim().to_lowercase();
-        if let Some(card) = all.iter().find(|c| c.id == needle || c.name.to_lowercase() == needle) {
+        if let Some(card) = all.iter().find(|c| c.id() == needle || c.name().to_lowercase() == needle) {
             return Ok(card.clone());
         }
-        let close: Vec<&Card> = all.iter().filter(|c| !needle.is_empty() && (c.name.to_lowercase().contains(&needle) || c.id.contains(&needle))).collect();
+        let close: Vec<&C> = all.iter().filter(|c| !needle.is_empty() && (c.name().to_lowercase().contains(&needle) || c.id().contains(&needle))).collect();
         match close.as_slice() {
             [one] => Ok((*one).clone()),
-            _ => Err(format!("which model? There are: {}", all.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", "))),
+            _ => Err(format!("which model? There are: {}", all.iter().map(|c| c.name()).collect::<Vec<_>>().join(", "))),
         }
     }
 
     /// The model that does this work: the chosen one, else the first that can and is here.
-    pub fn for_work(&self, work: Work) -> Result<Card, String> {
+    pub fn for_work(&self, work: Work) -> Result<C, String> {
         let all = self.all();
-        let can = |card: &&Card| card.can(work);
-        if let Some(card) = self.file.read::<Saved>().chosen.get(&work).and_then(|id| all.iter().find(|c| &c.id == id)).filter(can) {
+        let can = |card: &&C| card.can(work);
+        if let Some(card) = self.file.read::<Saved<C>>().chosen.get(&work).and_then(|id| all.iter().find(|c| c.id() == id)).filter(can) {
             return Ok(card.clone());
         }
-        let able: Vec<&Card> = all.iter().filter(can).collect();
+        let able: Vec<&C> = all.iter().filter(can).collect();
         able.iter().find(|c| self.missing(c).is_empty()).or(able.first()).map(|c| (*c).clone())
             .ok_or_else(|| "no model can do this: add one in the studio".into())
     }
 
-    pub fn choose(&self, work: Work, wanted: &str) -> Result<Card, String> {
+    pub fn choose(&self, work: Work, wanted: &str) -> Result<C, String> {
         let card = self.find(wanted)?;
         card.must(work)?;
-        self.file.update(|saved: &mut Saved| saved.chosen.insert(work, card.id.clone())).map_err(|e| e.to_string())?;
+        self.file.update(|saved: &mut Saved<C>| saved.chosen.insert(work, card.id().to_string())).map_err(|e| e.to_string())?;
         Ok(card)
     }
 
     /// Add a card, or replace the one with its id.
-    pub fn save(&self, card: Card) -> Result<(), String> {
+    pub fn save(&self, card: C) -> Result<(), String> {
         card.check()?;
-        self.file.update(|saved: &mut Saved| {
-            saved.models.retain(|m| m.id != card.id);
+        self.file.update(|saved: &mut Saved<C>| {
+            saved.models.retain(|m| m.id() != card.id());
             saved.models.push(card);
         }).map_err(|e| e.to_string())
     }
 
     /// Forget one of your cards (its files stay). A built-in one it replaced is back.
     pub fn remove(&self, id: &str) -> Result<(), String> {
-        let gone = self.file.update(|saved: &mut Saved| {
+        let gone = self.file.update(|saved: &mut Saved<C>| {
             let before = saved.models.len();
-            saved.models.retain(|m| m.id != id);
+            saved.models.retain(|m| m.id() != id);
             before != saved.models.len()
         }).map_err(|e| e.to_string())?;
         if gone { Ok(()) } else { Err("that is not one of your own models".into()) }

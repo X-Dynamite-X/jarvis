@@ -1,0 +1,37 @@
+[
+  {
+    "id": "ace-step-1.5-turbo",
+    "name": "ACE-Step 1.5 Turbo",
+    "engine": "acestep",
+    "makes": ["music"],
+    "files": {
+      "dit": "music/acestep-v15-turbo-Q8_0.gguf",
+      "lm": "music/acestep-5Hz-lm-1.7B-Q8_0.gguf",
+      "embedding": "music/Qwen3-Embedding-0.6B-Q8_0.gguf",
+      "vae": "music/vae-BF16.gguf"
+    },
+    "steps": 8,
+    "seconds": 30,
+    "min_seconds": 10,
+    "max_seconds": 240,
+    "memory_gb": 5.0
+  },
+  {
+    "id": "stable-audio-3-small-sfx",
+    "name": "Stable Audio 3 Small SFX",
+    "engine": "sa3",
+    "makes": ["effect"],
+    "files": {
+      "dit": "effects/stable-audio-3-small-sfx-dit-0.5B-v1.0-Q8_0.gguf",
+      "same": "effects/stable-audio-3-small-sfx-same-s-v1.0-Q8_0.gguf",
+      "cond": "effects/stable-audio-3-small-sfx-conditioner-v1.0-F32.gguf",
+      "t5": "effects/t5gemma-b-b-ul2-encoder-0.3B-v1.0-Q8_0.gguf",
+      "tok": "effects/t5gemma-b-b-ul2-v1.0-vocab.gguf"
+    },
+    "steps": 8,
+    "seconds": 5,
+    "min_seconds": 1,
+    "max_seconds": 60,
+    "memory_gb": 2.5
+  }
+]

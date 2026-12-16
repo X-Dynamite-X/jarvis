@@ -35,6 +35,12 @@ pub struct Picture {
     pub video: Option<Footage>,
 }
 
+/// A name for something new, in the order they are made.
+pub(super) fn new_id() -> String {
+    let unique = uuid::Uuid::new_v4().simple().to_string();
+    format!("{}-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"), &unique[..6])
+}
+
 pub struct Library {
     folder: PathBuf,
     list: JsonFile,
@@ -82,8 +88,7 @@ impl Library {
     /// Keep a picture; its id, size and time are filled in.
     pub fn add(&self, image: &RgbImage, mut about: Picture) -> Result<Picture, String> {
         use std::os::unix::fs::PermissionsExt;
-        let unique = uuid::Uuid::new_v4().simple().to_string();
-        about.id = format!("{}-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"), &unique[..6]);
+        about.id = new_id();
         about.created = crate::events::now();
         (about.width, about.height) = image.dimensions();
         std::fs::create_dir_all(&self.folder).map_err(|e| e.to_string())?;

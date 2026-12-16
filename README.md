@@ -314,10 +314,10 @@ pictures are not kept at all.
 
 ## Local studio
 
-Pictures and videos made and changed on this computer with the open-source
+Pictures, videos, sounds and whole films made on this computer with the open-source
 [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT), on the
 dashboard's Studio page or by asking Jarvis (tools `image_generate`, `image_change`,
-`video_generate`, `film_make`, `studio`). Build its `sd-server` with `-DSD_VULKAN=ON` and set its path in `[studio]`.
+`video_generate`, `film_make`, `sound_make`, `video_sound`, `film_direct`, `studio`). Build its `sd-server` with `-DSD_VULKAN=ON` and set its path in `[studio]`.
 
 - **New picture:** a description, a style, a shape, a size and a model.
 - **Change one thing:** paint the place, or let Jarvis find it. Only that place is pasted
@@ -331,6 +331,17 @@ dashboard's Studio page or by asking Jarvis (tools `image_generate`, `image_chan
   512 × 288 took about a minute and five seconds at 832 × 480 about half an hour, so Jarvis
   tells the time, from the last clip, and asks first.
 - Videos are kept as H.264 MP4.
+- **Sound (Sound tab):** music and songs ([acestep.cpp](https://github.com/ServeurpersoCom/acestep.cpp)
+  with ACE-Step 1.5), sound effects ([sa3.cpp](https://github.com/betweentwomidnights/sa3.cpp) with
+  Stable Audio 3 Small SFX) and texts read by Jarvis's voices. Any of them, or a file of yours, can
+  be laid under a video; music goes quiet under speech. 30 seconds of music took about a minute
+  and a half on an Iris Xe, an effect about ten seconds. Build both programs with Vulkan and set
+  `acestep` and `sa3` in `[studio]`.
+- **Director (Director tab, or just ask):** one wish becomes a film. Jarvis writes the shots down
+  and tells the time; after your yes it draws, animates and looks at each shot, makes a wrong
+  picture once more, adds narration, effects and music, and joins it all. A film that was
+  stopped goes on where it was, and one shot can be made anew. The shots are looked at by the
+  `vision` model of the config, else by the conversation's model; if neither sees, you judge.
 - **One at a time:** pictures and videos wait their turn. The engine starts when needed and stops
   after `idle_minutes`, which frees its memory.
 
@@ -341,7 +352,7 @@ at once, with no restart and no change in the code. The built-in models are in
 `models/studio/cards.json`; yours and your choices in `<data>/studio/models.json`. Any
 model stable-diffusion.cpp runs can be added.
 
-The models are too big for git, so they are downloaded apart (about 22 GB in all):
+The models are too big for git, so they are downloaded apart (about 28 GB in all):
 
 | File | For | Size |
 |---|---|---|
@@ -356,6 +367,15 @@ The models are too big for git, so they are downloaded apart (about 22 GB in all
 | `FastWan2.2-TI2V-5B-q6_k.gguf` | video: FastWan2.2 5B, from words or a picture | 4.21 GB |
 | `wan2.2_vae.safetensors` | video: VAE of FastWan2.2 | 1.41 GB |
 | `taew2_2.safetensors` | video: light decoder of FastWan2.2, used in place of the VAE | 0.02 GB |
+| `music/acestep-v15-turbo-Q8_0.gguf` | sound: ACE-Step 1.5 Turbo: makes the music | 2.55 GB |
+| `music/acestep-5Hz-lm-1.7B-Q8_0.gguf` | sound: ACE-Step 1.5: plans the song | 1.98 GB |
+| `music/Qwen3-Embedding-0.6B-Q8_0.gguf` | sound: reads the description for ACE-Step 1.5 | 0.78 GB |
+| `music/vae-BF16.gguf` | sound: VAE of ACE-Step 1.5 | 0.34 GB |
+| `effects/stable-audio-3-small-sfx-dit-0.5B-v1.0-Q8_0.gguf` | sound: Stable Audio 3 Small SFX: makes the sound | 0.49 GB |
+| `effects/stable-audio-3-small-sfx-same-s-v1.0-Q8_0.gguf` | sound: decoder of Stable Audio 3 Small SFX | 0.12 GB |
+| `effects/stable-audio-3-small-sfx-conditioner-v1.0-F32.gguf` | sound: the length of a Stable Audio 3 sound | 0.00 GB |
+| `effects/t5gemma-b-b-ul2-encoder-0.3B-v1.0-Q8_0.gguf` | sound: reads the description for Stable Audio 3 | 0.30 GB |
+| `effects/t5gemma-b-b-ul2-v1.0-vocab.gguf` | sound: vocabulary of the same reader | 0.01 GB |
 
 ```bash
 python3 scripts/studio_models.py                # download what is missing, check each file
@@ -365,8 +385,10 @@ python3 scripts/studio_models.py --check        # check the files already here
 ```
 
 They go to `~/my-ai/studio/models` (`--dir` for another folder). The links, fixed
-revisions and SHA-256 sums are in `models/studio/models.json`. They are listed as Apache 2.0
-on Hugging Face, and `taew2_2.safetensors` as MIT on GitHub.
+revisions and SHA-256 sums are in `models/studio/models.json`. The picture and video
+files are listed as Apache 2.0 on Hugging Face, and `taew2_2.safetensors` as MIT on GitHub. The
+music files are MIT. The effects files come under the Stability AI Community License (free below
+one million dollars of yearly revenue), and their T5Gemma reader under the Gemma terms.
 
 ## Differences from Jarvis today
 

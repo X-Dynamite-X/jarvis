@@ -1,6 +1,9 @@
-//! The dashboard's studio: make and change pictures and videos, see them, and choose or add models.
+//! The dashboard's studio: make and change pictures, videos and sounds, see and hear them, and choose or add models.
 
-use axum::extract::{DefaultBodyLimit, Path, Request, State};
+use std::path::PathBuf;
+
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -13,10 +16,14 @@ use tower_http::services::ServeFile;
 
 use super::{error, AppState, Shared};
 use crate::studio::models::{Card, Work};
+use crate::studio::sound::cards::SoundCard;
+use crate::studio::sound::{MixOrder, SoundOrder, TrackOrder};
 use crate::studio::{library, FilmOrder, Order, Place, Source};
 
 /// A picture of yours, or a mask, in base64.
 const PICTURE_LIMIT: usize = 48 * 1024 * 1024;
+/// A sound or a video of yours, as it is.
+const SOUND_LIMIT: usize = 200 * 1024 * 1024;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -31,10 +38,20 @@ pub fn routes() -> Router<AppState> {
         .route("/api/studio/choose", post(choose))
         .route("/api/studio/models", post(save_model))
         .route("/api/studio/models/{id}", delete(remove_model))
+        .route("/api/studio/projects", post(plan_project))
+        .route("/api/studio/projects/{id}", post(direct).delete(delete_project))
+        .route("/api/studio/sound", post(make_sound))
+        .route("/api/studio/mix", post(mix))
+        .route("/api/studio/sounds", post(bring_sound).layer(DefaultBodyLimit::max(SOUND_LIMIT)))
+        .route("/api/studio/sounds/{id}", get(sound).delete(delete_sound))
+        .route("/api/studio/sound-models", post(save_sound_model))
+        .route("/api/studio/sound-models/{id}", delete(remove_sound_model))
 }
 
 async fn overview(State(s): Shared) -> Json<Value> {
-    Json(s.runtime.studio.overview())
+    let mut shown = s.runtime.studio.overview();
+    shown["projects"] = json!(s.runtime.director.all());
+    Json(shown)
 }
 
 fn decode(data: &str) -> Result<Vec<u8>, String> {
@@ -125,7 +142,7 @@ async fn film(State(s): Shared, Json(request): Json<FilmRequest>) -> Response {
         },
     };
     let order = FilmOrder {
-        title: request.title, parts: request.parts, seconds: request.seconds, movement: request.movement,
+        title: request.title, parts: request.parts, seconds: request.seconds, lengths: vec![], movement: request.movement,
         fade: request.fade, shape: request.shape, size: request.size, sound,
     };
     s.runtime.studio.start_film(order).map_or_else(bad, |job| Json(json!(job)).into_response())
@@ -133,10 +150,14 @@ async fn film(State(s): Shared, Json(request): Json<FilmRequest>) -> Response {
 
 /// The MP4, in parts when the player asks for one (to jump inside it).
 async fn video(State(s): Shared, Path(id): Path<String>, request: Request) -> Response {
-    let Some(file) = s.runtime.studio.library.video_file(&id) else { return error(StatusCode::NOT_FOUND, "no such picture") };
+    in_parts(s.runtime.studio.library.video_file(&id), request, "no such picture").await
+}
+
+async fn in_parts(file: Option<PathBuf>, request: Request, gone: &str) -> Response {
+    let Some(file) = file else { return error(StatusCode::NOT_FOUND, gone) };
     match ServeFile::new(file).try_call(request).await {
         Ok(answer) => answer.into_response(),
-        Err(_) => error(StatusCode::NOT_FOUND, "no such picture"),
+        Err(_) => error(StatusCode::NOT_FOUND, gone),
     }
 }
 
@@ -176,7 +197,12 @@ struct ChooseRequest {
 }
 
 async fn choose(State(s): Shared, Json(request): Json<ChooseRequest>) -> Response {
-    done(s.runtime.studio.models.choose(request.work, &request.model).map(|_| ()))
+    let studio = &s.runtime.studio;
+    let model = &request.model;
+    done(match request.work {
+        Work::Music | Work::Effect => studio.sound_models.choose(request.work, model).map(|_| ()),
+        work => studio.models.choose(work, model).map(|_| ()),
+    })
 }
 
 async fn save_model(State(s): Shared, Json(card): Json<Card>) -> Response {
@@ -185,6 +211,106 @@ async fn save_model(State(s): Shared, Json(card): Json<Card>) -> Response {
 
 async fn remove_model(State(s): Shared, Path(id): Path<String>) -> Response {
     done(s.runtime.studio.models.remove(&id))
+}
+
+async fn save_sound_model(State(s): Shared, Json(card): Json<SoundCard>) -> Response {
+    done(s.runtime.studio.sound_models.save(card))
+}
+
+async fn remove_sound_model(State(s): Shared, Path(id): Path<String>) -> Response {
+    done(s.runtime.studio.sound_models.remove(&id))
+}
+
+#[derive(Deserialize)]
+struct SoundRequest {
+    work: Work,
+    prompt: String,
+    #[serde(default)]
+    lyrics: String,
+    seconds: Option<f64>,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    voice: String,
+    seed: Option<u64>,
+}
+
+async fn make_sound(State(s): Shared, Json(request): Json<SoundRequest>) -> Response {
+    let SoundRequest { work, prompt, lyrics, seconds, model, voice, seed } = request;
+    let order = SoundOrder { work, prompt, lyrics, seconds, model, voice, seed };
+    s.runtime.studio.start_sound(order).map_or_else(bad, |job| Json(json!(job)).into_response())
+}
+
+#[derive(Deserialize)]
+struct MixRequest {
+    video: String,
+    tracks: Vec<TrackOrder>,
+    #[serde(default)]
+    keep: bool,
+}
+
+async fn mix(State(s): Shared, Json(request): Json<MixRequest>) -> Response {
+    let order = MixOrder { video: request.video, tracks: request.tracks, keep: request.keep };
+    s.runtime.studio.start_mix(order).map_or_else(bad, |job| Json(json!(job)).into_response())
+}
+
+#[derive(Deserialize)]
+struct Named {
+    #[serde(default)]
+    name: String,
+}
+
+/// A sound or a video of yours: the file itself is the body.
+async fn bring_sound(State(s): Shared, Query(named): Query<Named>, body: Bytes) -> Response {
+    s.runtime.studio.bring_sound(body.to_vec(), &named.name).await.map_or_else(bad, |sound| Json(json!(sound)).into_response())
+}
+
+async fn sound(State(s): Shared, Path(id): Path<String>, request: Request) -> Response {
+    in_parts(s.runtime.studio.sounds.file(&id), request, "no such sound").await
+}
+
+async fn delete_sound(State(s): Shared, Path(id): Path<String>) -> Response {
+    done(s.runtime.studio.sounds.remove(&id))
+}
+
+#[derive(Deserialize)]
+struct PlanRequest {
+    task: String,
+    #[serde(default)]
+    quick: bool,
+}
+
+/// Plan a whole film. Nothing is made yet.
+async fn plan_project(State(s): Shared, Json(request): Json<PlanRequest>) -> Response {
+    s.runtime.director.plan(&request.task, request.quick).await.map_or_else(bad, |project| Json(json!(project)).into_response())
+}
+
+#[derive(Deserialize)]
+struct DirectRequest {
+    /// "start" | "stop" | "revise" | "redo"
+    action: String,
+    /// What should change, for the last two.
+    #[serde(default)]
+    wish: String,
+    /// The shot to make anew; the first is 1.
+    #[serde(default)]
+    shot: usize,
+}
+
+async fn direct(State(s): Shared, Path(id): Path<String>, Json(request): Json<DirectRequest>) -> Response {
+    let director = &s.runtime.director;
+    let project = match request.action.as_str() {
+        "start" => director.start(&id),
+        "stop" => director.stop(&id),
+        "revise" => director.revise(&id, &request.wish).await,
+        "redo" => director.redo(&id, request.shot, &request.wish).await,
+        other => Err(format!("unknown action {other:?}")),
+    };
+    project.map_or_else(bad, |project| Json(json!(project)).into_response())
+}
+
+async fn delete_project(State(s): Shared, Path(id): Path<String>) -> Response {
+    done(s.runtime.director.remove(&id))
 }
 
 #[cfg(test)]

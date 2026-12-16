@@ -394,9 +394,11 @@ model = ""                   # empty = the active model
 notify = ["reminder", "monitor", "schedule", "schedule_stopped", "digest", "research", "meeting", "heat"]
 
 [studio]
-# Pictures and videos made on this computer (the dashboard's Studio page). The models themselves are
+# Pictures, videos and sounds made on this computer (the dashboard's Studio page). The models themselves are
 # chosen and added on that page, not here; scripts/studio_models.py downloads them.
 engine = "~/my-ai/studio/build/bin/sd-server"   # stable-diffusion.cpp's server
+acestep = "~/my-ai/studio/acestep.cpp/build"    # music: the folder of ace-lm and ace-synth
+sa3 = "~/my-ai/studio/sa3.cpp/build-vulkan/bin/sa3-generate"  # sound effects
 models_dir = "~/my-ai/studio/models"
 idle_minutes = 10            # without work for this long: the engine stops and frees its memory
 translate = true             # put an Arabic description into English first (the conversation's model)

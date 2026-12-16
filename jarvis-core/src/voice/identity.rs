@@ -386,6 +386,16 @@ impl Identity {
         }
     }
 
+    /// The same, speaking with this voice (an id of [`find_voice`]) in its language.
+    pub fn with_voice(mut self, id: &str) -> Result<Self, String> {
+        let voice = find_voice(id).ok_or("no such voice")?;
+        let dialect = id.rsplit_once('.').map_or("", |(dialect, _)| dialect);
+        let language = get_dialect(dialect, "ar").language.as_str();
+        let place = if language == "en" { &mut self.en } else { &mut self.ar };
+        *place = speech(dialect, &voice.id, &place.persona.id, language);
+        Ok(self)
+    }
+
     pub fn grammar(&self, language: &str) -> GrammarForms {
         let s = self.speech(language);
         GrammarForms::new(s.dialect, &s.voice.gender, &self.user_gender)

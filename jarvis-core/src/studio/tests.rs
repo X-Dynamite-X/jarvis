@@ -85,17 +85,17 @@ pub fn settings(folder: &Path) -> Settings {
     settings
 }
 
-fn studio(folder: &Path) -> Arc<Studio> {
-    let (settings, bus) = (settings(folder), EventBus::new());
+pub fn studio(settings: Settings) -> Arc<Studio> {
+    let bus = EventBus::new();
     let catalog = Arc::new(crate::providers::Catalog::new(&settings));
-    Studio::new(&settings, QuickModel::new(catalog, "none/none"), bus)
+    Studio::new(&settings, QuickModel::new(catalog, "none/none"), bus, narrator())
 }
 
 fn order(prompt: &str) -> Order {
     Order { prompt: prompt.into(), ..Default::default() }
 }
 
-async fn over(studio: &Studio, id: &str) -> Job {
+pub async fn over(studio: &Studio, id: &str) -> Job {
     for _ in 0..300 {
         if let Some(job) = studio.jobs().into_iter().find(|j| j.id == id && j.is_over()) {
             return job;
@@ -108,7 +108,7 @@ async fn over(studio: &Studio, id: &str) -> Job {
 #[tokio::test]
 async fn a_picture_is_drawn_then_one_thing_in_it_is_changed() {
     let dir = tempfile::tempdir().unwrap();
-    let studio = studio(dir.path());
+    let studio = studio(settings(dir.path()));
     let first = studio.start(Order { shape: "wide".into(), style: "photo".into(), ..order("a sea") }).unwrap();
     let first = over(&studio, &first.id).await;
     assert_eq!((first.state, first.error.as_str()), ("done", ""));
@@ -141,7 +141,7 @@ async fn a_picture_is_drawn_then_one_thing_in_it_is_changed() {
 #[tokio::test]
 async fn another_model_is_another_start_and_one_job_draws_at_a_time() {
     let dir = tempfile::tempdir().unwrap();
-    let studio = studio(dir.path());
+    let studio = studio(settings(dir.path()));
     let slow = studio.start(order("slow")).unwrap();
     let waits = studio.start(Order { model: "two".into(), ..order("a hill") }).unwrap();
     let never = studio.start(order("a lake")).unwrap();
@@ -170,7 +170,7 @@ async fn another_model_is_another_start_and_one_job_draws_at_a_time() {
 #[tokio::test]
 async fn failures_are_told_and_the_next_picture_still_works() {
     let dir = tempfile::tempdir().unwrap();
-    let studio = studio(dir.path());
+    let studio = studio(settings(dir.path()));
     for (prompt, why) in [("bad", "no luck"), ("crash", "out of memory")] {
         let job = studio.start(order(prompt)).unwrap();
         let job = over(&studio, &job.id).await;
@@ -184,7 +184,7 @@ async fn failures_are_told_and_the_next_picture_still_works() {
 #[tokio::test]
 async fn wrong_orders_are_refused_at_once() {
     let dir = tempfile::tempdir().unwrap();
-    let studio = studio(dir.path());
+    let studio = studio(settings(dir.path()));
     let picture = studio.bring(library::png(&RgbImage::new(64, 64)).unwrap()).await.unwrap().id;
     let source = |place| Some(Source { picture: picture.clone(), place });
     assert!(studio.start(order(" ")).is_err());
@@ -224,7 +224,7 @@ fn the_changed_place_of_a_real_pair() {
 #[tokio::test]
 async fn an_engine_a_dead_jarvis_left_is_ended_and_another_program_is_not() {
     let folder = tempfile::tempdir().unwrap();
-    let studio = studio(folder.path());
+    let studio = studio(settings(folder.path()));
     let home = folder.path().join("studio");
     // "sleep", under the engine's name or its own; no process has the owner's number.
     let left = |name: &Path| {
@@ -268,7 +268,7 @@ fn played(file: &Path) -> (u32, u32, f64) {
 }
 
 /// A second of a tone.
-fn tone() -> Vec<u8> {
+pub fn tone() -> Vec<u8> {
     std::process::Command::new("ffmpeg").args(["-v", "error", "-f", "lavfi", "-i", "sine=d=1", "-f", "wav", "-"]).output().unwrap().stdout
 }
 
@@ -278,7 +278,7 @@ async fn clips_are_made_and_joined_with_pictures_to_a_film() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    let studio = studio(dir.path());
+    let studio = studio(settings(dir.path()));
     let picture = studio.start(order("a sea")).unwrap();
     let picture = over(&studio, &picture.id).await.picture.unwrap();
 
@@ -326,7 +326,7 @@ async fn clips_are_made_and_joined_with_pictures_to_a_film() {
 #[tokio::test]
 async fn wrong_videos_are_refused_at_once() {
     let dir = tempfile::tempdir().unwrap();
-    let studio = studio(dir.path());
+    let studio = studio(settings(dir.path()));
     let picture = studio.bring(library::png(&RgbImage::new(64, 64)).unwrap()).await.unwrap().id;
     let wrong = |model: &str, video: bool| {
         let source = video.then(|| Source { picture: picture.clone(), place: Place::Whole });
@@ -340,4 +340,15 @@ async fn wrong_videos_are_refused_at_once() {
     assert!(film(vec!["../x".into()], None).is_err());
     assert!(film(vec![picture.clone()], Some(0.0)).is_err());
     assert!(film(vec![picture.clone(); video::MOST_PARTS + 1], None).is_err());
+}
+
+/// Reads with a second of a tone; "mute" cannot be read.
+pub fn narrator() -> Narrator {
+    Arc::new(|text, voice| Box::pin(async move {
+        if text.contains("mute") {
+            return Err("no voice could read the text".into());
+        }
+        let samples = (0..24_000).map(|i| ((f64::from(i) * 0.1).sin() * 9000.0) as i16).collect();
+        Ok(crate::voice::tts::AudioClip { samples, rate: 24_000, engine: "fake".into(), voice })
+    }))
 }
