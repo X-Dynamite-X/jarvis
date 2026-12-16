@@ -193,10 +193,11 @@ pub fn split_system(messages: &[Message]) -> (String, Vec<Message>) {
     (system.join("\n\n"), rest)
 }
 
+/// Answers are streamed: the timeout is for silence, not for a long answer that is still coming.
 pub(crate) fn client(cfg: &ProviderConfig) -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs_f64(cfg.timeout.max(5.0)))
+        .read_timeout(std::time::Duration::from_secs_f64(cfg.timeout.max(5.0)))
         .build()
         .unwrap_or_default()
 }

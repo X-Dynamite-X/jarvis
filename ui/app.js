@@ -125,6 +125,7 @@
     window.JarvisExtras?.onViewChange(viewName);
     window.JarvisDesk?.onViewChange(viewName);
     window.JarvisStudio?.onViewChange(viewName);
+    window.JarvisGames?.onViewChange(viewName);
     loadViewData(viewName);
   }
 
@@ -276,6 +277,8 @@
         await window.JarvisDesk?.open();
       } else if (viewName === "studio") {
         await window.JarvisStudio?.open();
+      } else if (viewName === "games") {
+        await window.JarvisGames?.open();
       } else {
         await window.JarvisExtras?.loadView(viewName);
       }
@@ -1002,6 +1005,7 @@
     window.JarvisExtras?.handleEvent(msg);
     window.JarvisDesk?.handleEvent(msg);
     window.JarvisStudio?.handleEvent(msg);
+    window.JarvisGames?.handleEvent(msg);
     if (type === "studio_open") switchView("studio");
     if (type === "studio_done") {
       const { id, prompt, video } = msg.sound || msg.picture;

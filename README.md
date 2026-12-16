@@ -92,7 +92,8 @@ start.
 | `studio/` | the picture studio: model cards (`models.rs`), the engine (`engine.rs`), changing one place (`area.rs`), films (`video.rs`), what was made (`library.rs`), tools |
 | `quick.rs` | the small model for short jobs (sorting mail, the digest) |
 | `tools/hints.rs` | the lean, request-filtered tool list for local models |
-| `server/` | the dashboard API (token, host and origin checks); `life_routes.rs`, `desktop_routes.rs`, `desk_routes.rs`, `studio_routes.rs`, `google_routes.rs`, `day_routes.rs` (digest, proactive, quick ask) |
+| `games/` | the game studio: Godot and its box (`engine.rs`, `probe.gd`), who writes the code (`writer.rs`), the levels a game begins as (`start/`), tools |
+| `server/` | the dashboard API (token, host and origin checks); `life_routes.rs`, `desktop_routes.rs`, `desk_routes.rs`, `studio_routes.rs`, `games_routes.rs`, `google_routes.rs`, `day_routes.rs` (digest, proactive, quick ask) |
 | `import.rs` | the one-time copy from Jarvis |
 | `jarvis-desktop/` | the Tauri window and tray |
 | `ui/` | Jarvis's dashboard, built into the program |
@@ -389,6 +390,32 @@ revisions and SHA-256 sums are in `models/studio/models.json`. The picture and v
 files are listed as Apache 2.0 on Hugging Face, and `taew2_2.safetensors` as MIT on GitHub. The
 music files are MIT. The effects files come under the Stability AI Community License (free below
 one million dollars of yearly revenue), and their T5Gemma reader under the Gemma terms.
+
+## Game studio
+
+Small games made on this computer with [Godot](https://godotengine.org) 4.8 (MIT): say what
+you want on the dashboard's Games page or ask Jarvis (the tool `game`). Install the engine and the
+export templates for Linux and the web (225 MB, no root), and `bubblewrap`, `xvfb` and `git`:
+
+```sh
+python3 scripts/install_godot.py
+```
+
+A game begins as a small level that runs (2D or 3D). For each wish a writer changes its
+code, Godot reads all of it, and Jarvis plays it for six seconds on a screen nobody sees:
+presses each key, takes three pictures and collects the errors with file and line. What is
+wrong goes back to the writer, at most five tries. A model that sees then looks at the
+pictures; without one the page tells you to judge it yourself.
+
+- **The writer** is the conversation's model, or a coding agent (Claude Code, OpenCode…)
+  that you choose. An agent spends from your account, so you are asked each time; Claude Code gets
+  `[connectors] claude_budget_usd` per try, the others have no limit Jarvis can set.
+- **Every game runs in a box** (bubblewrap), also when you play it or open the editor from
+  Jarvis: no network, and no files but its own. An exported game is an ordinary program
+  without that box.
+- **Every wish is a version** in the game's own git history; Undo goes back one.
+- Games are ordinary Godot projects in `[games] folder`; pictures and sounds of the studio can
+  be added to them, and they are exported as a Linux program or a web page.
 
 ## Differences from Jarvis today
 

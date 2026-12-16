@@ -288,6 +288,34 @@ impl StudioConfig {
     }
 }
 
+/// The game studio (`crate::games`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GamesConfig {
+    /// Godot 4; the export templates are in `templates` beside it.
+    pub engine: String,
+    /// Where the games' projects are.
+    pub folder: String,
+    /// The model that writes the code (provider/model); empty = the conversation's.
+    pub model: String,
+}
+
+impl Default for GamesConfig {
+    fn default() -> Self {
+        Self { engine: "~/my-ai/studio/godot/godot".into(), folder: "~/my-ai/studio/games".into(), model: String::new() }
+    }
+}
+
+impl GamesConfig {
+    pub fn engine_path(&self) -> PathBuf {
+        expand(self.engine.trim())
+    }
+
+    pub fn folder_path(&self) -> PathBuf {
+        expand(self.folder.trim())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerConfig {
@@ -651,6 +679,7 @@ pub struct Settings {
     pub knowledge: KnowledgeConfig,
     pub obsidian: ObsidianConfig,
     pub studio: StudioConfig,
+    pub games: GamesConfig,
     pub budget: BudgetConfig,
     pub telegram: TelegramConfig,
     pub twring: TwringConfig,
@@ -685,6 +714,7 @@ impl Default for Settings {
             knowledge: KnowledgeConfig::default(),
             obsidian: ObsidianConfig::default(),
             studio: StudioConfig::default(),
+            games: GamesConfig::default(),
             budget: BudgetConfig::default(),
             telegram: TelegramConfig::default(),
             twring: TwringConfig::default(),

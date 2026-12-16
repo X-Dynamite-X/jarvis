@@ -403,6 +403,12 @@ models_dir = "~/my-ai/studio/models"
 idle_minutes = 10            # without work for this long: the engine stops and frees its memory
 translate = true             # put an Arabic description into English first (the conversation's model)
 
+[games]
+# Small games made and run on this computer (the dashboard's Games page); scripts/install_godot.py installs Godot.
+engine = "~/my-ai/studio/godot/godot"
+folder = "~/my-ai/studio/games"                 # each game is an ordinary Godot project in here
+model = ""                   # who writes the code, e.g. "ollama/qwen2.5-coder:7b"; empty = the active model
+
 [twring]
 # Phone calls through the Twring app: call Jarvis from your phone, and let Jarvis ring you
 # (tools twring_ring, twring_message). Link it once with: scripts/twring_setup.sh <code>

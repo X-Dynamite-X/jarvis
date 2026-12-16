@@ -153,6 +153,7 @@ pub struct Runtime {
     pub studio: Arc<crate::studio::Studio>,
     /// Makes whole films there by itself.
     pub director: Arc<crate::studio::director::Director>,
+    pub games: Arc<crate::games::Games>,
     pub life: Life,
     pub quick: Arc<QuickModel>,
     pub chat_lock: Mutex<()>,
@@ -247,7 +248,14 @@ impl Runtime {
         let desk = crate::desk::DeskPrefs::new(&data, &settings);
         let studio = crate::studio::Studio::new(&settings, quick.clone(), bus.clone(), studio_narrator(&settings));
         let crew = crate::studio::director::Crew::new(catalog.clone(), quick.clone(), settings.models.vision.clone());
-        let director = crate::studio::director::Director::new(studio.clone(), crew);
+        let director = crate::studio::director::Director::new(studio.clone(), crew.clone());
+        let connectors = crate::connectors::agents::Connectors::new(&settings, Some(bus.clone()));
+        let (writer, games_model) = (quick.clone(), settings.games.model.clone());
+        let mind: crate::studio::director::Mind = Arc::new(move |question, most| {
+            let (writer, model) = (writer.clone(), games_model.clone());
+            Box::pin(async move { writer.ask_messages(vec![crate::providers::Message::user(question)], most, &model).await.map_err(|e| e.to_string()) })
+        });
+        let games = crate::games::Games::new(&settings, crate::studio::director::Crew { mind, eye: crew.eye.clone() }, crate::games::writer::agent_of(&connectors), studio.clone(), bus.clone());
         if settings.tools.enabled {
             tools::utility::register(&mut registry);
             life.register(&mut registry);
@@ -288,7 +296,7 @@ impl Runtime {
             crate::gestures::register(&gestures, &mut registry);
             tools::web::register(&mut registry, settings.server.port);
             tools::security::register(&mut registry, &settings.server.host);
-            crate::connectors::agents::register(&crate::connectors::agents::Connectors::new(&settings, Some(bus.clone())), &mut registry);
+            crate::connectors::agents::register(&connectors, &mut registry);
             crate::connectors::router::register(&mut registry, settings.budget.clone());
             if let Some(memory) = &memory {
                 tools::memory_tools::register(&mut registry, memory.clone());
@@ -303,6 +311,7 @@ impl Runtime {
             crate::life::breaks::register(&breaks, &mut registry);
             crate::studio::tools::register(&studio, &mut registry);
             crate::studio::tools::register_director(&director, &mut registry);
+            crate::games::tools::register(&games, &mut registry);
             tools::youtube::register(&mut registry, quick.clone());
             for register in [
                 tools::android::register, tools::cleanup::register, tools::git::register, tools::hardware::register,
@@ -395,6 +404,7 @@ impl Runtime {
             desk,
             studio,
             director,
+            games,
             life,
             quick,
             chat_lock: Mutex::new(()),

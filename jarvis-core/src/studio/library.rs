@@ -36,7 +36,7 @@ pub struct Picture {
 }
 
 /// A name for something new, in the order they are made.
-pub(super) fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     let unique = uuid::Uuid::new_v4().simple().to_string();
     format!("{}-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"), &unique[..6])
 }

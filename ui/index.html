@@ -93,6 +93,10 @@
           <svg class="nav-ico" viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="13" rx="1.6"/><circle cx="7" cy="8" r="1.6"/><path d="M3 14.5l4.2-3.6 2.8 2.3 3.6-4 3.8 4"/></svg>
           <span data-i18n="navStudio">Studio</span>
         </button>
+        <button class="nav-item" type="button" data-view="games">
+          <svg class="nav-ico" viewBox="0 0 20 20"><path d="M6.2 5.5h7.6a4 4 0 013.9 3.2l.8 4.2a2.2 2.2 0 01-3.9 1.7L13 12.6H7l-1.6 2a2.2 2.2 0 01-3.9-1.7l.8-4.2a4 4 0 013.9-3.2z"/><path d="M6.8 7.8v2.8M5.4 9.2h2.8M13 8.2h.01M14.6 10h.01"/></svg>
+          <span data-i18n="navGames">Games</span>
+        </button>
         <div class="nav-group" data-i18n="navGroupSystem">System</div>
         <button class="nav-item" type="button" data-view="proactive">
           <svg class="nav-ico" viewBox="0 0 20 20"><path d="M10 2.8l2 4.2 4.6.6-3.3 3.2.8 4.6-4.1-2.2-4.1 2.2.8-4.6L3.4 7.6 8 7l2-4.2z"/></svg>
@@ -799,6 +803,15 @@
           </div>
           <div class="section-mount" id="studioSectionRoot"></div>
         </section>
+        <section class="view" id="view-games" data-view-panel="games">
+          <div class="subview-header">
+            <div>
+              <h1 class="subview-title" data-i18n="navGames">Games</h1>
+              <p class="subview-sub" data-i18n="gmSub">Describe a game: Jarvis writes it with Godot, tries it and mends it until it works</p>
+            </div>
+          </div>
+          <div class="section-mount" id="gamesSectionRoot"></div>
+        </section>
         <section class="view" id="view-desk" data-view-panel="desk">
           <div class="subview-header">
             <div>
@@ -1103,6 +1116,7 @@
   <script src="/static/studio_sound.js" defer></script>
   <script src="/static/studio_director.js" defer></script>
   <script src="/static/studio.js" defer></script>
+  <script src="/static/games.js" defer></script>
   <script src="/static/voice-web.js" defer></script>
   <script src="/static/app.js" defer></script>
 </body>

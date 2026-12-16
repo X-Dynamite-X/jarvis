@@ -2327,7 +2327,10 @@ html[lang="ar"] .gsearch-group { letter-spacing: 0; }
 .studio-shot[aria-pressed="true"] { border-color: var(--cyan); }
 .studio-shot:focus-visible { outline: 2px solid var(--cyan-bright); outline-offset: 2px; }
 .studio-shot img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
-#view-studio { overflow-y: auto; }
+#view-studio, #view-games { overflow-y: auto; }
+.game-shots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.game-shots img { display: block; width: 100%; height: auto; border-radius: 6px; }
+.game-faults { margin: 4px 0 0; padding-inline-start: 20px; font-size: 13px; overflow-wrap: anywhere; }
 @media (max-width: 900px) { .studio-grid { grid-template-columns: minmax(0, 1fr); } .studio-main { order: -1; } }
 .studio-shots > .muted { grid-column: 1 / -1; }
 #stViewer:empty, #stJobs:empty { display: none; }

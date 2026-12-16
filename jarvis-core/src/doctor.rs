@@ -88,6 +88,7 @@ fn here(runtime: &Runtime) -> Vec<Check> {
     checks.push(check("Start at login", service != "failed", format!("{} ({})", service, crate::service::UNIT)));
     checks.push(studio(&runtime.studio));
     checks.push(studio_sounds(&runtime.studio));
+    checks.push(check("Games", true, runtime.games.engine.missing().unwrap_or_else(|| format!("Godot at {}", runtime.games.engine.program().display()))));
     checks
 }
 

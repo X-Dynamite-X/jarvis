@@ -30,6 +30,7 @@ pub type Eye = Arc<dyn Fn(PathBuf, String) -> BoxFuture<'static, Result<String, 
 pub type Mind = Arc<dyn Fn(String, u32) -> BoxFuture<'static, Result<String, String>> + Send + Sync>;
 
 /// Who helps the director: one that writes and one that sees.
+#[derive(Clone)]
 pub struct Crew {
     pub mind: Mind,
     pub eye: Eye,
@@ -212,7 +213,7 @@ fn plan_question(task: &str, quick: bool, clip_seconds: f64, before: &str) -> St
 }
 
 /// Is the answer about a picture a yes? None when it is neither.
-fn verdict(said: &str) -> Option<Result<(), String>> {
+pub(crate) fn verdict(said: &str) -> Option<Result<(), String>> {
     let said = said.trim().trim_start_matches(['*', '"', '`', ' ']);
     let start: String = said.chars().take(3).collect::<String>().to_uppercase();
     if start.starts_with("OK") {
