@@ -568,8 +568,11 @@ impl TaskRunner {
 
     fn specs(&self, model: &str, query: &str) -> Result<Vec<ToolSpec>, String> {
         let registry = self.registry()?;
-        let local = self.catalog.resolve(model).map(|(p, _)| p.kind() == "ollama").unwrap_or(false);
-        let profile = if local { "core" } else { "full" };
+        let profile = match self.catalog.resolve(model) {
+            // A coding agent works through a task by itself: it is shown every tool.
+            Ok((provider, _)) if provider.kind() != "cli" => self.catalog.tools_profile(provider.as_ref(), "auto"),
+            _ => "full",
+        };
         Ok(registry.specs_for(profile, Some(query)).into_iter().filter(|s| !RUN_TOOLS.contains(&s.name.as_str())).collect())
     }
 

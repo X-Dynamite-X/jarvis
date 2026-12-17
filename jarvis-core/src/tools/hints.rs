@@ -148,7 +148,7 @@ pub const TOOL_HINTS: &[(&str, &[&str])] = &[
     ("set_radio", &["wifi", "wi-fi", "bluetooth", "الواي فاي", "واي فاي", "الوايفاي", "البلوتوث", "بلوتوث"]),
     ("calculate", &["calculate", "compute", "math", "plus", "minus", "times", "divided", "sqrt", "percent", "احسب", "حساب", "يساوي", "زائد", "ناقص", "ضرب", "قسمة", "تقسيم", "جذر", "بالمئة", "بالمية", "مضروب", "مجموع"]),
     ("convert_units", &["convert", "conversion", "how many", "in km", "in miles", "celsius", "fahrenheit", "حول", "حوّل", "تحويل", "كم يساوي", "بالكيلو", "بالميل", "بالمتر", "مئوية", "فهرنهايت"]),
-    ("world_time", &["time in", "timezone", "time zone", "what time is it in", "الوقت في", "الساعة في", "التوقيت", "توقيت", "فرق التوقيت"]),
+    ("world_time", &["time", "الساعة", "time in", "timezone", "time zone", "what time is it in", "الوقت في", "الساعة في", "التوقيت", "توقيت", "فرق التوقيت"]),
     ("add_task", &["todo", "to-do", "task", "add task", "مهمة", "مهام", "المهام", "أضف مهمة", "اضف مهمة", "قائمة المهام"]),
     ("list_tasks", &["todo", "to-do", "tasks", "my list", "مهامي", "المهام", "قائمة المهام", "ماذا علي"]),
     ("complete_task", &["done", "complete task", "finish task", "انهيت", "أنهيت", "خلصت", "أنجزت", "انجزت", "المهمة"]),

@@ -188,6 +188,7 @@ impl Provider for Ollama {
                             id: call["id"].as_str().map(String::from).unwrap_or_else(new_call_id),
                             name: call["function"]["name"].as_str().unwrap_or("").to_string(),
                             arguments: parse_arguments(&call["function"]["arguments"]),
+                            signature: None,
                         });
                     }
                 }

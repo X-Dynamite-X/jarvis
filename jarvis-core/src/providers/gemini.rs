@@ -42,6 +42,9 @@ impl Gemini {
     }
 }
 
+/// Stands in for the signature of a call another model made: Gemini refuses one without any.
+const FOREIGN_CALL: &str = "context_engineering_is_the_way_to_go";
+
 pub fn wire_contents(messages: &[Message]) -> Vec<Value> {
     let mut out: Vec<Value> = vec![];
     for m in messages {
@@ -51,8 +54,13 @@ pub fn wire_contents(messages: &[Message]) -> Vec<Value> {
                 if !m.content.is_empty() {
                     parts.push(json!({"text": m.content}));
                 }
-                for c in &m.tool_calls {
-                    parts.push(json!({"functionCall": {"name": c.name, "args": c.arguments}}));
+                for (i, c) in m.tool_calls.iter().enumerate() {
+                    let mut part = json!({"functionCall": {"name": c.name, "args": c.arguments}});
+                    // Of calls made together only the first is signed.
+                    if let Some(signature) = c.signature.as_deref().or((i == 0).then_some(FOREIGN_CALL)) {
+                        part["thoughtSignature"] = json!(signature);
+                    }
+                    parts.push(part);
                 }
                 ("model", parts)
             }
@@ -181,6 +189,7 @@ impl Provider for Gemini {
                             id: new_call_id(),
                             name: call["name"].as_str().unwrap_or("").to_string(),
                             arguments: if call["args"].is_object() { call["args"].clone() } else { json!({}) },
+                            signature: part["thoughtSignature"].as_str().map(str::to_string),
                         });
                     }
                 }
@@ -188,5 +197,26 @@ impl Provider for Gemini {
             if !calls.is_empty() { yield Ok(StreamEvent::ToolCalls(calls)); }
             yield Ok(StreamEvent::Done(usage));
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calls_go_back_with_their_signature() {
+        let call = |name: &str, signature: Option<&str>| ToolCall {
+            id: name.into(), name: name.into(), arguments: json!({}), signature: signature.map(String::from),
+        };
+        let mut signed = Message::assistant("");
+        signed.tool_calls = vec![call("a", Some("sealed")), call("b", None)];
+        let mut foreign = Message::assistant("");
+        foreign.tool_calls = vec![call("c", None), call("d", None)];
+        let wire = wire_contents(&[signed, Message::user("next"), foreign]);
+        assert_eq!(wire[0]["parts"][0]["thoughtSignature"], "sealed");
+        assert!(wire[0]["parts"][1]["thoughtSignature"].is_null());
+        assert_eq!(wire[2]["parts"][0]["thoughtSignature"], FOREIGN_CALL);
+        assert!(wire[2]["parts"][1]["thoughtSignature"].is_null());
     }
 }

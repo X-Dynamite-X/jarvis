@@ -592,12 +592,7 @@ impl Assistant {
             last.images = images;
         }
 
-        // Local models get a lean, request-filtered list; API models get every tool.
-        let profile = match self.settings.tools.profile.as_str() {
-            "auto" if crate::providers::writes_calls_as_text(provider.kind()) => "core",
-            "auto" => "full",
-            other => other,
-        };
+        let profile = self.catalog.tools_profile(provider.as_ref(), &self.settings.tools.profile);
         let specs = if self.settings.tools.enabled { self.tools.specs_for(profile, Some(text)) } else { vec![] };
         let max_steps = self.settings.tools.max_steps.max(1) as usize;
         let mut guard = LoopGuard::new(false);
@@ -759,7 +754,7 @@ mod tests {
         memory.add_fact("my cat is called Mish", "", "user", "core").unwrap();
         let provider = Scripted::new(vec![
             vec![StreamEvent::Delta("let me check ".into()),
-                 StreamEvent::ToolCalls(vec![ToolCall { id: "c1".into(), name: "add".into(), arguments: json!({"a": 2}) }]),
+                 StreamEvent::ToolCalls(vec![ToolCall { id: "c1".into(), name: "add".into(), arguments: json!({"a": 2}), signature: None }]),
                  StreamEvent::Done(Usage::default())],
             says("it is 4"),
         ]);

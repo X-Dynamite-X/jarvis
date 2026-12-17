@@ -64,6 +64,9 @@ pub struct ProviderConfig {
     pub default_model: String,
     pub prompt_cache: bool,
     pub think: Option<bool>,
+    /// Which tools its models are sent when `[tools] profile` is auto: core (those the request
+    /// asks for) or full. Empty: by the kind of provider.
+    pub tools_profile: String,
     pub keep_alive: Option<String>,
     pub num_thread: Option<i64>,
     pub num_ctx: Option<i64>,
@@ -90,6 +93,7 @@ impl Default for ProviderConfig {
             default_model: String::new(),
             prompt_cache: true,
             think: None,
+            tools_profile: String::new(),
             keep_alive: None,
             num_thread: None,
             num_ctx: None,

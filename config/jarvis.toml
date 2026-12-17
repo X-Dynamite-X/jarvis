@@ -43,6 +43,8 @@ api_key_env = "ANTHROPIC_API_KEY"
 type = "gemini"
 base_url = "https://generativelanguage.googleapis.com/v1beta"
 api_key_env = "GEMINI_API_KEY"
+tools_profile = "core"         # only the tools a request asks for: all of them are about 30,000 tokens
+#                              # a message, and the free tier allows 250,000 a minute
 
 [providers.groq]
 type = "openai"
