@@ -6,8 +6,8 @@
 //! desktop otherwise. Started (and restarted) by Jarvis itself; it ends with that Jarvis.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use gtk::prelude::GtkWindowExt;
@@ -29,6 +29,8 @@ struct Layer {
     places: Vec<(String, PhysicalPosition<i32>, PhysicalSize<u32>)>,
     /// Whether the windows are on screen: the hand's news comes ten times a second.
     shown: std::sync::atomic::AtomicBool,
+    /// Marks Jarvis drew stay until then, whatever else ends meanwhile (a caption, a card).
+    drawn_until: Mutex<Instant>,
 }
 
 impl Layer {
@@ -55,6 +57,13 @@ impl Layer {
         let (layer, turn) = (self.clone(), turn.clone());
         core.spawn(async move {
             tokio::time::sleep(after).await;
+            while !visible && turn.load(Ordering::SeqCst) == mine {
+                let left = layer.drawn_until.lock().unwrap().saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                tokio::time::sleep(left).await;
+            }
             if turn.load(Ordering::SeqCst) == mine {
                 layer.set_visible(visible);
             }
@@ -99,7 +108,7 @@ pub fn run() -> anyhow::Result<()> {
                 window.gtk_window()?.set_type_hint(gtk::gdk::WindowTypeHint::Dock);
                 places.push((label, at, size));
             }
-            let layer = Arc::new(Layer { app: app.handle().clone(), places, shown: false.into() });
+            let layer = Arc::new(Layer { app: app.handle().clone(), places, shown: false.into(), drawn_until: Mutex::new(Instant::now()) });
             let turn = Arc::new(AtomicU64::new(0));
             let handle = core.clone();
             core.spawn(async move {
@@ -120,6 +129,14 @@ pub fn run() -> anyhow::Result<()> {
                         layer.later(&handle, &turn, Duration::from_secs(seconds) + HIDE_AFTER, false);
                     }
                     Shown::NoCard => layer.later(&handle, &turn, HIDE_AFTER, false),
+                    Shown::Drawing { seconds } => {
+                        let until = Instant::now() + Duration::from_secs(seconds) + HIDE_AFTER;
+                        *layer.drawn_until.lock().unwrap() = until;
+                        if seconds > 0 {
+                            layer.set_visible(true);
+                            layer.later(&handle, &turn, Duration::ZERO, false);
+                        }
+                    }
                     Shown::Hand(true) => {
                         if !layer.shown.load(Ordering::SeqCst) {
                             layer.set_visible(true);

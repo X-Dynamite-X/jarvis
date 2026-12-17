@@ -1087,7 +1087,7 @@ pub async fn open_app(catalog: &AppCatalog, app: &App, new: bool) -> Result<Stri
 // -- what a permission covers --------------------------------------------------------
 static LEAVING_KEYS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)super|meta|hyper|(ctrl|control)\+alt|alt\+(tab|f[1-4])|print|xf86").unwrap());
-const CONTROL: &[&str] = &["ui_run", "ui_goal", "ui_click_at", "type_text", "press_keys"];
+use crate::takeover::CONTROL;
 
 /// What the apps list says about one tool call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

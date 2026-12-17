@@ -290,9 +290,16 @@ impl Runtime {
             } else {
                 Arc::new(move || Box::pin(std::future::ready(vision.clone())))
             };
+            let control = settings.models.control.clone();
+            let control_model: tools::screen::CurrentModelFn = if control.is_empty() {
+                ui_model.clone()
+            } else {
+                Arc::new(move || Box::pin(std::future::ready(control.clone())))
+            };
             tools::camera::register(&mut registry, &settings, catalog.clone(), current_model_fn.clone());
-            tools::screen::register(&mut registry, catalog.clone(), current_model_fn, data.clone());
-            tools::ui::register(&mut registry, catalog.clone(), ui_model);
+            tools::screen::register(&mut registry, catalog.clone(), current_model_fn.clone(), data.clone());
+            tools::draw::register(&mut registry, catalog.clone(), control_model.clone());
+            tools::ui::register(&mut registry, catalog.clone(), control_model, current_model_fn);
             crate::gestures::register(&gestures, &mut registry);
             tools::web::register(&mut registry, settings.server.port);
             tools::security::register(&mut registry, &settings.server.host);

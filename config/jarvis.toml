@@ -72,6 +72,9 @@ voice_smart = "ollama/qwen2.5:32b"
 council_worker = "ollama/qwen2.5-coder:7b"
 council_critic = "ollama/qwen3:8b"
 council_judge = "ollama/qwen3:8b"
+control = "gemini/gemini-3.5-flash-lite"   # operates apps and finds things on the screen (it gets
+#                              # the app's elements or a screenshot). About 1 s an answer; "" = the
+#                              # conversation's model, which also goes on when this one fails.
 max_output_tokens = 800      # hard cap per reply (protects latency/cost)
 
 # -------------------------------------------------------------------- voice

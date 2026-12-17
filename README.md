@@ -202,6 +202,22 @@ the turn. A short tap does nothing.
 - **In the conversation:** your words and the pictures are kept with it. Where each
   picture sits on the screen is told to the model only.
 
+## Show me where, and taking over
+
+- **Drawing on the screen:** ask "where do I click to export?" and Jarvis circles it over the
+  app (`screen_draw`: circles, boxes, arrows, lines, notes). It finds the target by its name
+  in the accessibility tree, then by OCR, then with the vision model. Clicks go through the
+  drawing, and it goes away by itself. Needs the overlay above; off in incognito mode.
+- **Taking over:** while Jarvis clicks or types, move the mouse, click, or press Esc twice
+  and it stops, until your next message. Its own clicks never count as yours, and the mouse
+  is free while a confirmation waits. X11 only.
+- **Sensitive actions:** Enter, Shift+Delete, buttons such as Send or Delete, and clicks on
+  something unnamed ask even in an app you allowed Jarvis to control. Only the `full`
+  permission mode runs them without asking.
+- **Speed:** `ui_goal` plans every step the screen allows in one model call, so the model's
+  own speed decides. Set `[models] control` to a quick one; the conversation's model goes on
+  if it fails. To skip a question per press, give the app "control" in the apps list.
+
 ## Hand gestures
 
 With gesture mode on, the webcam watches your hands and arms and you control the desktop

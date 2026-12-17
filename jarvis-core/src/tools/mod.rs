@@ -12,6 +12,7 @@ pub mod calc;
 pub mod camera;
 pub mod cleanup;
 pub mod documents;
+pub mod draw;
 pub mod exec;
 pub mod face;
 pub mod files;
@@ -426,6 +427,14 @@ impl Registry {
             (trail.decision, trail.by) = (Some("blocked"), "rule".into());
             return finish(refuse(&format!("refused: {}", assessment.reason)));
         }
+        let hands = crate::takeover::CONTROL.contains(&name).then(|| crate::takeover::current().unwrap_or_default());
+        if let Some(hands) = &hands {
+            hands.watch();
+            if let Some(how) = hands.taken() {
+                (trail.decision, trail.by) = (Some("blocked"), "takeover".into());
+                return finish(refuse(how.for_model()));
+            }
+        }
         let (verdict, app) = match &self.app_policy {
             Some(policy) => policy.judge(name, arguments, assessment.risk).await,
             None => (apps::Verdict::Usual, None),
@@ -435,6 +444,8 @@ impl Registry {
             (trail.decision, trail.by) = (Some("blocked"), "app list".into());
             return finish(refuse(&format!("blocked: {app_name} is switched off for Jarvis in the apps list")));
         }
+        // Moving the mouse to answer a question is not taking over.
+        let asking = hands.clone().or_else(crate::takeover::current).map(|h| h.asking());
         let (approved, by) = if verdict == apps::Verdict::Allow {
             if let Some(bus) = &self.bus {
                 bus.publish("log", json!({"message": format!("{name}: allowed for {app_name} in the apps list")}));
@@ -444,6 +455,7 @@ impl Registry {
             let ask = crate::permissions::Ask::default();
             self.permissions.decide(name, arguments, assessment.risk, &summary, ask).await
         };
+        drop(asking);
         (trail.decision, trail.by) = (Some(if approved { "allowed" } else { "denied" }), by);
         if !approved {
             let output = if crate::permissions::unattended().is_some() {
@@ -455,7 +467,11 @@ impl Registry {
         }
         let point = self.save_point(name, arguments, assessment.risk, &summary).await;
         let started = std::time::Instant::now();
-        let run = (tool.handler)(arguments.clone());
+        let handler = (tool.handler)(arguments.clone());
+        let run: BoxFuture<'static, Result<String, String>> = match hands {
+            Some(hands) => Box::pin(stoppable(hands, name == "ui_goal", self.bus.clone(), handler)),
+            None => handler,
+        };
         let outcome = match tool.timeout {
             Some(limit) => match tokio::time::timeout(limit, run).await {
                 Ok(r) => r,
@@ -476,6 +492,34 @@ impl Registry {
         }
         finish(result)
     }
+}
+
+/// Run a call that operates the screen until it ends or the user takes over. One that calls
+/// other tools (`stops_itself`) ends by its own hand, so that their results are recorded.
+async fn stoppable(
+    hands: Arc<crate::takeover::Hands>,
+    stops_itself: bool,
+    bus: Option<EventBus>,
+    handler: BoxFuture<'static, Result<String, String>>,
+) -> Result<String, String> {
+    let handler = crate::takeover::within(hands.clone(), handler);
+    let result = if stops_itself {
+        handler.await
+    } else {
+        tokio::select! {
+            result = handler => result,
+            how = hands.wait_taken() => {
+                crate::takeover::release_keys().await;
+                Err(how.for_model().into())
+            }
+        }
+    };
+    if let (Some(how), Some(bus)) = (hands.taken(), bus) {
+        if hands.announce() {
+            bus.publish("caption", json!({"phase": "show", "text": how.caption(), "seconds": 4}));
+        }
+    }
+    result
 }
 
 /// Argument helpers for handlers.
@@ -506,6 +550,29 @@ pub fn schema(properties: Value, required: &[&str]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_user_takes_over() {
+        let mut reg = Registry::new(PermissionManager::new("full", None, 1.0).unwrap(), None);
+        reg.add(Tool::new("type_text", "", json!({}), Risk::Write, |_| std::future::pending()));
+        reg.add(Tool::new("get_time", "", json!({}), Risk::Read, |_| async { Ok("noon".into()) }));
+        crate::takeover::turn(async {
+            let hands = crate::takeover::current().unwrap();
+            let typing = reg.execute("type_text", json!({}));
+            let hand = async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                hands.take(crate::takeover::Taken::Mouse);
+            };
+            let (typed, ()) = tokio::join!(typing, hand);
+            assert!(!typed.ok && typed.output.contains("took the mouse"), "{}", typed.output);
+            // No more pressing this turn, but the rest still works.
+            assert!(reg.execute("type_text", json!({})).await.output.starts_with("stopped"));
+            assert!(reg.execute("get_time", json!({})).await.ok);
+        })
+        .await;
+        // The next turn starts afresh.
+        crate::takeover::turn(async { assert!(crate::takeover::current().unwrap().taken().is_none()) }).await;
+    }
 
     #[tokio::test]
     async fn permission_and_timeout() {

@@ -166,6 +166,29 @@ async fn window(args: Value, flag: &'static str, verb: &'static str) -> Result<S
     Ok(if out.code != 0 { failure(&out, &format!("{verb} {title:?}")) } else { format!("{verb} {title:?}") })
 }
 
+/// A new line typed is Enter pressed: in a chat it sends.
+fn assess_typing(args: &Value) -> Assessment {
+    if arg_str(args, "text").contains(['\n', '\r']) {
+        return Assessment { risk: Risk::Dangerous, reason: "فيه ضغط Enter: قد يرسل أو يؤكد".into(), blocked: false };
+    }
+    Assessment::of(Risk::Write)
+}
+
+/// Enter may send or confirm, Shift+Delete deletes for good.
+fn assess_keys(args: &Value) -> Assessment {
+    let keys = arg_str(args, "keys").to_lowercase();
+    let pressed: Vec<&str> = keys.split(|c: char| c == '+' || c.is_whitespace()).collect();
+    let has = |names: &[&str]| pressed.iter().any(|key| names.contains(key));
+    let reason = if has(&["return", "enter", "kp_enter", "linefeed"]) {
+        "Enter قد يرسل أو يؤكد"
+    } else if has(&["shift", "shift_l", "shift_r"]) && has(&["delete", "kp_delete"]) {
+        "حذف نهائي"
+    } else {
+        return Assessment::of(Risk::Write);
+    };
+    Assessment { risk: Risk::Dangerous, reason: reason.into(), blocked: false }
+}
+
 async fn type_text(args: Value) -> Result<String, String> {
     let text = arg_str(&args, "text");
     if text.is_empty() {
@@ -544,9 +567,11 @@ pub fn register(registry: &mut Registry, bus: Option<EventBus>) {
         .with_summary(|a| format!("إغلاق نافذة «{}»", arg_str(a, "title"))));
     registry.add(Tool::new("type_text", "Type text into the focused window.",
         schema(json!({"text": {"type": "string"}}), &["text"]), Risk::Write, type_text)
+        .with_assess(assess_typing)
         .with_summary(|a| format!("كتابة نص في النافذة الحالية: {}", arg_str(a, "text").chars().take(80).collect::<String>())));
     registry.add(Tool::new("press_keys", "Press a key combination, e.g. ctrl+s or super.",
         schema(json!({"keys": {"type": "string"}}), &["keys"]), Risk::Write, press_keys)
+        .with_assess(assess_keys)
         .with_summary(|a| format!("ضغط المفاتيح {}", arg_str(a, "keys"))));
     registry.add(Tool::new("screenshot", "Save a screenshot to ~/Pictures/Jarvis.",
         schema(json!({"open_after": {"type": "boolean", "default": false}}), &[]), Risk::Safe, screenshot));
@@ -611,6 +636,20 @@ pub fn register(registry: &mut Registry, bus: Option<EventBus>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enter_and_permanent_deletion_always_count_as_dangerous() {
+        let keys = |k: &str| assess_keys(&json!({"keys": k})).risk;
+        for risky in ["Return", "ctrl+Return", "KP_Enter", "shift+Delete", "ctrl+a Return"] {
+            assert_eq!(keys(risky), Risk::Dangerous, "{risky}");
+        }
+        for usual in ["ctrl+s", "Delete", "shift+Tab", "super"] {
+            assert_eq!(keys(usual), Risk::Write, "{usual}");
+        }
+        assert_eq!(assess_typing(&json!({"text": "hello\n"})).risk, Risk::Dangerous);
+        assert_eq!(assess_typing(&json!({"text": "hello"})).risk, Risk::Write);
+    }
+
 
     #[test]
     fn clock_and_terse() {

@@ -55,6 +55,8 @@ pub enum Shown {
     Point(String),
     Card { seconds: u64 },
     NoCard,
+    /// Marks Jarvis drew, to show for some seconds (0: taken away).
+    Drawing { seconds: u64 },
     /// A hand in view in gesture mode (false: it went).
     Hand(bool),
 }
@@ -76,6 +78,9 @@ pub async fn follow(url: &str, token: &str, mut on_event: impl FnMut(Shown)) -> 
                 on_event(Shown::Card { seconds: event["seconds"].as_u64().unwrap_or(10) })
             }
             Some("card" | "caption") => on_event(Shown::NoCard),
+            Some("draw") => on_event(Shown::Drawing {
+                seconds: if event["phase"] == "show" { event["seconds"].as_u64().unwrap_or(15) } else { 0 },
+            }),
             Some("hand") => on_event(Shown::Hand(event["hidden"] != true)),
             _ => {}
         }

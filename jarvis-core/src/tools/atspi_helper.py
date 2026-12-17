@@ -35,7 +35,12 @@ def states(node):
     return node.get_state_set()
 
 
-def walk(node, path, depth, out, limit):
+def box(node):
+    area = node.get_component_iface().get_extents(Atspi.CoordType.SCREEN)
+    return [area.x, area.y, area.width, area.height]
+
+
+def walk(node, path, depth, out, limit, boxes=False):
     if len(out) >= limit or depth > MAX_DEPTH or walk.seen > MAX_NODES:
         return
     walk.seen += 1
@@ -60,6 +65,11 @@ def walk(node, path, depth, out, limit):
             item["checked"] = True
         if st.contains(Atspi.StateType.FOCUSED):
             item["focused"] = True
+        if boxes:
+            try:
+                item["box"] = box(node)
+            except Exception:
+                pass
         out.append(item)
     for index in range(count):
         try:
@@ -67,7 +77,7 @@ def walk(node, path, depth, out, limit):
         except Exception:
             continue
         if child is not None:
-            walk(child, [*path, index], depth + 1, out, limit)
+            walk(child, [*path, index], depth + 1, out, limit, boxes)
 
 
 walk.seen = 0
@@ -109,7 +119,7 @@ def do_list(request):
     if app is None:
         return {"apps": [a.get_name() for a in apps()], "error": "app not found"}
     out = []
-    walk(app, [], 0, out, int(request.get("limit", 150)))
+    walk(app, [], 0, out, int(request.get("limit", 150)), request.get("boxes", False))
     wanted = request.get("query", "").casefold()
     if wanted:
         out = [i for i in out if wanted in i["name"].casefold() or wanted in i["role"]]

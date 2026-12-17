@@ -479,6 +479,15 @@ impl Assistant {
         on_delta: Option<&(dyn Fn(&str) + Send + Sync)>,
         voice: bool,
     ) -> Result<String, ProviderError> {
+        crate::takeover::turn(Box::pin(self.run_turn(turn, on_delta, voice))).await
+    }
+
+    async fn run_turn(
+        &self,
+        turn: UserTurn,
+        on_delta: Option<&(dyn Fn(&str) + Send + Sync)>,
+        voice: bool,
+    ) -> Result<String, ProviderError> {
         let UserTurn { text, note, images, files } = turn;
         let text = text.as_str();
         let model_ref = self.model().await;

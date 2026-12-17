@@ -121,6 +121,9 @@ pub struct ModelsConfig {
     pub council_critic: String,
     pub council_judge: String,
     pub vision: String,
+    /// Operates apps (`ui_goal`): a quick one, since it is asked at each look. Empty: `vision`,
+    /// else the conversation's.
+    pub control: String,
     pub summary: String,
     pub max_output_tokens: u32,
 }
@@ -135,6 +138,7 @@ impl Default for ModelsConfig {
             council_critic: "ollama/qwen3:8b".into(),
             council_judge: "ollama/qwen3:8b".into(),
             vision: String::new(),
+            control: String::new(),
             summary: String::new(),
             max_output_tokens: 800,
         }

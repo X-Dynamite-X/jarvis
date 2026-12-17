@@ -75,7 +75,7 @@ pub fn monitors() -> anyhow::Result<Vec<Monitor>> {
 }
 
 /// The keycodes that type `sym` on this keyboard.
-fn keycodes(conn: &RustConnection, sym: u32) -> anyhow::Result<Vec<u32>> {
+pub(crate) fn keycodes(conn: &RustConnection, sym: u32) -> anyhow::Result<Vec<u32>> {
     let setup = conn.setup();
     let (first, count) = (setup.min_keycode, setup.max_keycode - setup.min_keycode + 1);
     let map = conn.get_keyboard_mapping(first, count)?.reply()?;
