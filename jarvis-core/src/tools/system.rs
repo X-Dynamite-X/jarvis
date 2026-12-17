@@ -105,13 +105,22 @@ async fn muted() -> Option<bool> {
 }
 
 async fn set_volume(args: Value) -> Result<String, String> {
-    let level = arg_i64(&args, "level", 50).clamp(0, 150);
     let before = percent(&cmd(&["pactl", "get-sink-volume", "@DEFAULT_SINK@"], 8, None).await.stdout);
+    let level = wanted_volume(&args, before.map(i64::from))?;
     let out = cmd(&["pactl", "set-sink-volume", "@DEFAULT_SINK@", &format!("{level}%")], 8, None).await;
     if let Some(before) = before.filter(|_| out.code == 0) {
         remember(Setting::Volume(before));
     }
-    Ok(if out.code != 0 { failure(&out, "setting volume") } else { format!("volume set to {level}%") })
+    if out.code != 0 { Err(failure(&out, "setting volume")) } else { Ok(format!("volume set to {level}%")) }
+}
+
+/// `level`, or `delta` from what it is now. A step up stops at 100%: only a level goes beyond.
+fn wanted_volume(args: &Value, before: Option<i64>) -> Result<i64, String> {
+    if args["level"].is_null() && !args["delta"].is_null() {
+        let before = before.ok_or("the current volume is unknown")?;
+        return Ok((before + arg_i64(args, "delta", 0)).clamp(0, before.max(100)));
+    }
+    Ok(arg_i64(args, "level", 50).clamp(0, 150))
 }
 
 async fn mute(args: Value) -> Result<String, String> {
@@ -123,7 +132,7 @@ async fn mute(args: Value) -> Result<String, String> {
     if let Some(before) = before.filter(|_| out.code == 0) {
         remember(Setting::Muted(before));
     }
-    Ok(if out.code != 0 { failure(&out, "muting") } else { "audio mute toggled".into() })
+    if out.code != 0 { Err(failure(&out, "muting")) } else { Ok("audio mute toggled".into()) }
 }
 
 async fn open_url(args: Value) -> Result<String, String> {
@@ -235,7 +244,7 @@ async fn set_brightness(args: Value) -> Result<String, String> {
     if let Some(before) = before.filter(|_| out.code == 0) {
         remember(Setting::Brightness(before));
     }
-    Ok(if out.code != 0 { failure(&out, "setting brightness") } else { format!("brightness set to {target}") })
+    if out.code != 0 { Err(failure(&out, "setting brightness")) } else { Ok(format!("brightness set to {target}")) }
 }
 
 /// Lock the screen. `loginctl` says yes even when no locker listens to it, so the
@@ -550,9 +559,13 @@ pub fn register(registry: &mut Registry, bus: Option<EventBus>) {
         |_| async { let now = chrono::Local::now(); Ok(now.format("%A %Y-%m-%d %H:%M:%S %Z (UTC%:z)").to_string()) }));
     registry.add(Tool::new("system_info", "Host, OS, kernel, uptime, CPU load, memory and disk.", empty.clone(), Risk::Read, |_| system_info()));
     registry.add(Tool::new("get_volume", "Current output volume (and whether it is muted).", empty.clone(), Risk::Read, |_| get_volume()));
-    registry.add(Tool::new("set_volume", "Set the output volume in percent (0-150).",
-        schema(json!({"level": {"type": "integer", "minimum": 0, "maximum": 150}}), &["level"]), Risk::Safe, set_volume)
-        .with_summary(|a| format!("ضبط الصوت على {}%", arg_i64(a, "level", 50))));
+    registry.add(Tool::new("set_volume", "Set the output volume in percent (0-150), or change it by `delta`.",
+        schema(json!({"level": {"type": "integer", "minimum": 0, "maximum": 150}, "delta": {"type": "integer", "minimum": -100, "maximum": 100}}), &[]), Risk::Safe, set_volume)
+        .with_summary(|a| if a["level"].is_null() && !a["delta"].is_null() {
+            format!("تغيير الصوت {:+}%", arg_i64(a, "delta", 0))
+        } else {
+            format!("ضبط الصوت على {}%", arg_i64(a, "level", 50))
+        }));
     registry.add(Tool::new("mute_audio", "Mute, unmute or toggle the output.",
         schema(json!({"toggle": {"type": "boolean", "default": true}, "mode": {"type": "string", "enum": ["1", "0", "toggle"]}}), &[]), Risk::Safe, mute));
     registry.add(Tool::new("open_url", "Open an http(s) address in the default browser.",
@@ -636,6 +649,16 @@ pub fn register(registry: &mut Registry, bus: Option<EventBus>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volume_steps() {
+        let wanted = |args: Value, before| wanted_volume(&args, before);
+        assert_eq!(wanted(json!({"level": 130}), None), Ok(130));
+        assert_eq!(wanted(json!({"delta": 10}), Some(95)), Ok(100));
+        assert_eq!(wanted(json!({"delta": 10}), Some(120)), Ok(120), "a step up never lowers it");
+        assert_eq!(wanted(json!({"delta": -25}), Some(10)), Ok(0));
+        assert!(wanted(json!({"delta": 5}), None).is_err());
+    }
 
     #[test]
     fn enter_and_permanent_deletion_always_count_as_dangerous() {

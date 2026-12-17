@@ -37,6 +37,22 @@ static RISKY_NAME: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+/// Words in a dialog that make its buttons risky, whatever they are called.
+static RISKY_TEXT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(delet|remov|eras|trash|overwrit|discard|submit|purchas|uninstall|publish|permanent)|\b(send|pay|payment|buy|order|format|post|lost|sign out|log ?out|cannot be undone|can.t be undone)\b|حذف|إزالة|ازالة|مسح|إرسال|ارسال|دفع|شراء|نشر|نهائي|التراجع|فقدان|ستفقد|استبدال",
+    )
+    .unwrap()
+});
+/// The buttons that leave a dialog without doing what it asks.
+static BACKS_OUT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^_?(cancel|no|not now|close|back|keep|help|إلغاء( الأمر)?|الغاء( الامر)?|لا|إغلاق|اغلاق|رجوع|مساعدة)$").unwrap());
+
+/// Does pressing `name` in a dialog that says `dialog` do something that cannot be undone?
+fn risky_in(dialog: &str, name: &str) -> bool {
+    RISKY_TEXT.is_match(dialog) && !BACKS_OUT.is_match(name.trim())
+}
+
 fn failure(out: &Output, action: &str) -> String {
     let detail = [out.stderr.trim(), out.stdout.trim()].into_iter().find(|d| !d.is_empty()).map(str::to_string);
     format!("{action} failed: {}", detail.unwrap_or_else(|| format!("exit code {}", out.code)))
@@ -56,6 +72,20 @@ async fn atspi(request: Value) -> Result<Value, String> {
         return Err(format!("accessibility is unavailable (sudo apt install python3-gi gir1.2-atspi-2.0): {last}"));
     }
     serde_json::from_str(&out.stdout).map_err(|e| format!("the accessibility helper answered badly: {e}"))
+}
+
+/// Tell apps that something reads their accessibility tree. VS Code builds its tree only if
+/// this was on before it started, so Jarvis turns it on when it starts itself.
+pub async fn turn_on_accessibility() {
+    if cfg!(test) {
+        return; // tests leave your desktop alone
+    }
+    let set = ["gdbus", "call", "--session", "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus", "--method",
+               "org.freedesktop.DBus.Properties.Set", "org.a11y.Status", "IsEnabled", "<true>"];
+    let out = command(&set, 10).await;
+    if out.code != 0 {
+        tracing::warn!("{}", failure(&out, "turning accessibility on"));
+    }
 }
 
 /// Where the element called `name` is in the active app: x, y, width, height on the desktop.
@@ -83,6 +113,10 @@ pub fn assess_run(arguments: &Value) -> Assessment {
     let name = arg_str(arguments, "name");
     if (action.is_empty() || action == "press") && RISKY_NAME.is_match(&name) {
         return Assessment { risk: Risk::Dangerous, reason: format!("الزر «{name}» قد يحذف أو يرسل أو يدفع"), blocked: false };
+    }
+    let dialog = arg_str(arguments, "dialog");
+    if (action.is_empty() || action == "press") && risky_in(&dialog, &name) {
+        return Assessment { risk: Risk::Dangerous, reason: format!("في نافذة تقول: «{}»", dialog.trim()), blocked: false };
     }
     Assessment::of(Risk::Write)
 }
@@ -235,7 +269,10 @@ async fn ui_list(arguments: Value) -> Result<String, String> {
         })
         .collect();
     let shown = if lines.is_empty() { "(no accessible elements)".into() } else { lines.join("\n") };
-    Ok(format!("{}:\n{shown}", arg_str(&result, "app")))
+    let dialogs: std::collections::BTreeSet<&str> =
+        result["elements"].as_array().into_iter().flatten().filter_map(|e| e["dialog"].as_str()).collect();
+    let asked: String = dialogs.iter().map(|d| format!("\nopen dialog: {d}")).collect();
+    Ok(format!("{}:\n{shown}{asked}", arg_str(&result, "app")))
 }
 
 async fn ui_run(arguments: Value) -> Result<String, String> {
@@ -245,14 +282,25 @@ async fn ui_run(arguments: Value) -> Result<String, String> {
         return Err(format!("action must be one of {}", ACTIONS.join(", ")));
     }
     let mut request = json!({"op": "run", "action": action, "id": arg_str(&arguments, "id")});
-    for key in ["app", "role", "name", "text"] {
+    for key in ["app", "role", "name", "text", "dialog"] {
         if !arguments[key].is_null() {
             request[key] = json!(arg_str(&arguments, key));
         }
     }
-    let result = atspi(request).await?;
+    let mut result = atspi(request.clone()).await?;
+    // Not pressed yet: the button is in a dialog the caller did not mention.
+    if let Some(dialog) = result["dialog"].as_str().map(String::from) {
+        if risky_in(&dialog, &arg_str(&arguments, "name")) {
+            return Err(format!("not pressed: it is in a dialog. Call again with \"dialog\": {}", json!(dialog)));
+        }
+        request["dialog"] = json!(dialog);
+        result = atspi(request).await?;
+    }
     if let Some(error) = result["error"].as_str() {
         return Err(error.into());
+    }
+    if result["dialog"].is_string() {
+        return Err("the dialog changed; list again".into());
     }
     let text = arg_str(&result, "text");
     if !text.is_empty() {
@@ -462,7 +510,8 @@ impl Goal {
 /// One step on a listed element. The helper acts only if it still has that name and role.
 async fn run_on(registry: &Registry, app: &str, element: &Value, step: &Value) -> (String, super::ToolResult) {
     let (action, role, name) = (arg_str(step, "action"), arg_str(element, "role"), arg_str(element, "name"));
-    let call = json!({"app": app, "id": element["id"], "role": role, "name": name, "action": action, "text": arg_str(step, "text")});
+    let call = json!({"app": app, "id": element["id"], "role": role, "name": name, "action": action, "text": arg_str(step, "text"),
+                      "dialog": arg_str(element, "dialog")});
     (format!("{action} {role} {}", crate::pyjson::repr(&name)), registry.execute("ui_run", call).await)
 }
 
@@ -496,7 +545,8 @@ pub fn register(registry: &mut Registry, catalog: Arc<Catalog>, model: CurrentMo
     registry.add(
         Tool::new("ui_run", "Press, focus, type into or read one element listed by ui_list.",
             schema(json!({"app": text, "id": text, "role": text, "name": text,
-                          "action": {"type": "string", "enum": ACTIONS}, "text": text}), &["id", "role", "name", "action"]),
+                          "action": {"type": "string", "enum": ACTIONS}, "text": text,
+                          "dialog": {"type": "string", "description": "what the dialog around it says, when asked for"}}), &["id", "role", "name", "action"]),
             Risk::Write, ui_run)
         .with_assess(assess_run)
         .with_summary(|a| {
@@ -604,6 +654,12 @@ mod tests {
         assert_eq!(assess_run(&json!({"action": "press", "name": "Send"})).risk, Risk::Dangerous);
         assert_eq!(assess_run(&json!({"action": "press", "name": "احذف الملف"})).risk, Risk::Dangerous);
         assert_eq!(assess_run(&json!({"action": "read", "name": "Send"})).risk, Risk::Read);
+        let in_dialog = |dialog: &str, name: &str| assess_run(&json!({"action": "press", "name": name, "dialog": dialog})).risk;
+        assert_eq!(in_dialog("Delete report? This cannot be undone.", "OK"), Risk::Dangerous);
+        assert_eq!(in_dialog("Delete report? This cannot be undone.", "Cancel"), Risk::Write);
+        assert_eq!(in_dialog("سيتم حذف الملف", "نعم"), Risk::Dangerous);
+        assert_eq!(in_dialog("سيتم حذف الملف", "إلغاء"), Risk::Write);
+        assert_eq!(in_dialog("Information about the border", "OK"), Risk::Write);
         assert_eq!(assess_run(&json!({"action": "set_text", "name": "Search"})).risk, Risk::Write);
         assert_eq!(parse_step("Sure: {\"action\": \"finish\"} done").unwrap()["action"], "finish");
         assert!(parse_step("no json").is_err());
@@ -660,6 +716,52 @@ mod tests {
         let mut pressed = String::new();
         tokio::io::AsyncReadExt::read_to_string(app.stdout.as_mut().unwrap(), &mut pressed).await.unwrap();
         assert_eq!(pressed, "Key 0\nKey 1\nKey 2\nKey 3\nKey 4\n");
+        // SAFETY: only sends a signal, to the child started above.
+        unsafe { libc::kill(screen.id().unwrap() as i32, libc::SIGTERM) };
+        screen.wait().await.unwrap();
+    }
+
+    /// A real window: a button in a dialog is pressed only by one who read the dialog, and a
+    /// row is activated, not expanded. `cargo test -p jarvis-core --lib a_real_dialog -- --ignored`
+    #[tokio::test]
+    #[ignore = "needs Xvfb, GTK 3 and the accessibility bus"]
+    async fn a_real_dialog_is_read_first() {
+        const APP: &str = "import gi;gi.require_version('Gtk','3.0');from gi.repository import Gtk,GLib\n\
+            GLib.set_prgname('jarvis-dialog');w=Gtk.Window();t=Gtk.TreeStore(str);r=t.append(None,['Folder']);t.append(r,['Inside'])\n\
+            v=Gtk.TreeView(model=t);v.append_column(Gtk.TreeViewColumn('Name',Gtk.CellRendererText(),text=0));w.add(v)\n\
+            v.connect('row-activated',lambda *a:print('activated',flush=True));v.connect('row-expanded',lambda *a:print('expanded',flush=True));w.show_all()\n\
+            d=Gtk.MessageDialog(transient_for=w,text='Delete report?',buttons=Gtk.ButtonsType.OK_CANCEL);d.format_secondary_text('This cannot be undone.')\n\
+            d.connect('response',lambda d,r:print('answer',r,flush=True));d.show_all();Gtk.main()";
+        let mut screen = tokio::process::Command::new("Xvfb").args([":192", "-nolisten", "tcp"])
+            .stderr(std::process::Stdio::null()).kill_on_drop(true).spawn().unwrap();
+        crate::point::x11::wait_for_display(Some(":192")).await;
+        let mut app = tokio::process::Command::new(SYSTEM_PYTHON).args(["-c", APP]).env("DISPLAY", ":192")
+            .stdout(std::process::Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+        let mut listed = vec![];
+        for _ in 0..40 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let found = atspi(json!({"op": "list", "app": "jarvis-dialog"})).await.unwrap();
+            listed = found["elements"].as_array().cloned().unwrap_or_default();
+            if listed.iter().any(|e| e["name"] == "OK") && listed.iter().any(|e| e["name"] == "Folder") { break; }
+        }
+        let call = |name: &str| {
+            let found = listed.iter().find(|e| e["name"] == name).unwrap_or_else(|| panic!("{name}: {listed:?}"));
+            json!({"app": "jarvis-dialog", "id": found["id"], "role": found["role"], "name": name, "action": "press"})
+        };
+        let mut ok = call("OK");
+        assert_eq!(assess_run(&ok).risk, Risk::Write, "the name alone says nothing");
+        let refused = ui_run(ok.clone()).await.unwrap_err();
+        assert!(refused.contains("Delete report?") && refused.contains("cannot be undone"), "{refused}");
+        ok["dialog"] = listed.iter().find(|e| e["name"] == "OK").unwrap()["dialog"].clone();
+        assert_eq!(assess_run(&ok).risk, Risk::Dangerous);
+        ui_run(ok).await.unwrap();
+        ui_run(call("Cancel")).await.unwrap();
+        ui_run(call("Folder")).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        app.start_kill().unwrap();
+        let mut heard = String::new();
+        tokio::io::AsyncReadExt::read_to_string(app.stdout.as_mut().unwrap(), &mut heard).await.unwrap();
+        assert_eq!(heard, "answer -5\nanswer -6\nactivated\n");
         // SAFETY: only sends a signal, to the child started above.
         unsafe { libc::kill(screen.id().unwrap() as i32, libc::SIGTERM) };
         screen.wait().await.unwrap();

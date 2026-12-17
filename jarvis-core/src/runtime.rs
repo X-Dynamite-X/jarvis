@@ -363,14 +363,14 @@ impl Runtime {
 
         let assistant = Arc::new(Assistant::new(
             settings.clone(), catalog.clone(), bus.clone(), tools.clone(), memory.clone(), "web", Some(model),
-        ));
+        ).with_instant());
         let _ = screen_assistant.set(Arc::downgrade(&assistant));
         assistant.load_history(None).await;
         meta.attach(&assistant);
         // Quick asks are silent: their own bus, so no tab speaks or shows them; no memory.
         let silent = Arc::new(Assistant::new(
             settings.clone(), catalog.clone(), EventBus::new(), tools.clone(), None, "silent", None,
-        ));
+        ).with_instant());
 
         let security = tools::security::PostureCache::new(&settings.server.host, permissions_for_security);
         Ok(Arc::new(Self {
@@ -445,6 +445,7 @@ impl Runtime {
     /// What a long-running Jarvis keeps doing in the background: connect the MCP servers
     /// (their tools arrive when they are ready) and keep the document index fresh.
     pub fn start_services(&self) {
+        tokio::spawn(crate::tools::ui::turn_on_accessibility());
         // A copy of the memory and profile once a day (the last seven kept); faded and
         // expired memories go to the archive (checked every hour, as Jarvis may run for days).
         let (data, incognito) = (self.settings.app.data_path(), self.tools.incognito.clone());
@@ -528,7 +529,7 @@ impl Runtime {
         let chat = Arc::new(Assistant::new(
             self.settings.clone(), self.catalog.clone(), EventBus::new(), self.tools.clone(),
             self.memory.clone(), "telegram", None,
-        ));
+        ).with_instant());
         let permissions = Some(self.tools.permissions.clone());
         use crate::connectors::telegram::TelegramBot;
         let Some(bot) = TelegramBot::from_env(chat.clone(), permissions, self.bus.clone(), &self.desk.notify()) else {

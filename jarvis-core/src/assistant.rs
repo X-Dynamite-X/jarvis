@@ -21,6 +21,7 @@ use tokio::sync::Mutex;
 
 use crate::config::Settings;
 use crate::events::EventBus;
+use crate::instant;
 use crate::loop_guard::{LoopGuard, Verdict};
 use crate::memory::MemoryStore;
 use crate::providers::{text_tool_calls, Catalog, Message, Provider, ProviderError, Request, StreamEvent, ToolCall};
@@ -49,6 +50,12 @@ pub struct UserTurn {
     pub files: Vec<String>,
 }
 
+impl UserTurn {
+    fn only_words(&self) -> bool {
+        self.note.is_empty() && self.images.is_empty() && self.files.is_empty()
+    }
+}
+
 pub struct Assistant {
     pub settings: Settings,
     pub catalog: Arc<Catalog>,
@@ -62,6 +69,10 @@ pub struct Assistant {
     budget: crate::budget::BudgetGate,
     /// Models that failed lately, until when they rest.
     resting: std::sync::Mutex<HashMap<String, Instant>>,
+    /// Plain commands are carried out without a model (`instant`): where a person talks to it.
+    instant: bool,
+    /// Counts the orders to stop; every running turn listens.
+    halts: tokio::sync::watch::Sender<u64>,
 }
 
 struct State {
@@ -164,7 +175,15 @@ impl Assistant {
             state: Mutex::new(State { model, conversation_id: String::new(), history: vec![] }),
             budget: crate::budget::BudgetGate::default(),
             resting: std::sync::Mutex::default(),
+            instant: false,
+            halts: tokio::sync::watch::channel(0).0,
         }
+    }
+
+    /// The same assistant, doing plain commands at once.
+    pub fn with_instant(mut self) -> Self {
+        self.instant = true;
+        self
     }
 
     /// The same assistant with `note` added to its system prompt.
@@ -479,7 +498,115 @@ impl Assistant {
         on_delta: Option<&(dyn Fn(&str) + Send + Sync)>,
         voice: bool,
     ) -> Result<String, ProviderError> {
-        crate::takeover::turn(Box::pin(self.run_turn(turn, on_delta, voice))).await
+        let guest = crate::voice::speaker::guest();
+        if self.instant && !guest && turn.only_words() && instant::is_stop(&turn.text) && self.stop(&turn.text, voice).await {
+            return Ok(String::new());
+        }
+        let mut halts = self.halts.subscribe();
+        let answered = tokio::select! {
+            answered = crate::takeover::turn(Box::pin(self.run_turn(turn, on_delta, voice))) => Some(answered),
+            _ = halts.changed() => None,
+        };
+        match answered {
+            Some(answered) => answered,
+            None => Ok(self.close_stopped().await),
+        }
+    }
+
+    /// Stop the turns that are running; false when there are none. `text` is how it was said.
+    pub async fn stop(&self, text: &str, voice: bool) -> bool {
+        if self.halts.receiver_count() == 0 {
+            return false;
+        }
+        self.publish_user(text, voice, json!([])).await;
+        self.halts.send_modify(|count| *count += 1);
+        true
+    }
+
+    /// The end of a turn that was stopped halfway.
+    async fn close_stopped(&self) -> String {
+        if !cfg!(test) {
+            crate::takeover::release_keys().await;
+        }
+        let model = self.model().await;
+        self.answer_open_calls(&model).await;
+        let text = {
+            let state = self.state.lock().await;
+            let asked = state.history.iter().rev().find(|m| m.role == "user");
+            instant::stopped(asked.map_or("", |m| &m.content)).to_string()
+        };
+        self.keep(Message::assistant(text.clone()), &model).await;
+        self.bus.publish("assistant_done", json!({"text": text, "model": model}));
+        text
+    }
+
+    /// A turn cut short (stopped, or talked over) leaves calls without results, which
+    /// models refuse to read.
+    async fn answer_open_calls(&self, model: &str) {
+        let open: Vec<ToolCall> = {
+            let state = self.state.lock().await;
+            let Some(last) = state.history.iter().rposition(|m| !m.tool_calls.is_empty()) else { return };
+            let answered = |call: &ToolCall| state.history[last..].iter().any(|m| m.tool_call_id.as_deref() == Some(&call.id));
+            // Closed long ago: a later turn went on from there.
+            if state.history[last..].iter().any(|m| m.role == "user") {
+                return;
+            }
+            state.history[last].tool_calls.iter().filter(|call| !answered(call)).cloned().collect()
+        };
+        for call in open {
+            self.keep(Message::tool(&call, "stopped by the user before it finished"), model).await;
+        }
+    }
+
+    /// Add a message to the conversation, here and in the store.
+    async fn keep(&self, message: Message, model: &str) {
+        self.state.lock().await.history.push(message.clone());
+        self.save_turn(&message, model).await;
+    }
+
+    async fn publish_user(&self, text: &str, voice: bool, attachments: Value) {
+        let (model, cid) = (self.model().await, self.conversation_id().await);
+        self.bus.publish("user_text", json!({"text": text, "model": model, "conversation_id": cid,
+            "attachments": attachments, "source": if voice { "voice" } else { "chat" }}));
+    }
+
+    /// Carry out a plain command without a model: what was said about it, or None when a
+    /// model must read it (not such a command, or it did not work).
+    async fn run_instant(&self, text: &str, model: &str, on_delta: Option<&(dyn Fn(&str) + Send + Sync)>) -> Option<String> {
+        let app = |name: &str| self.tools.apps()?.named(name).map(|app| app.id);
+        for order in instant::orders(text, app) {
+            let result = self.tools.execute(order.tool, order.arguments.clone()).await;
+            if !result.ok {
+                continue;
+            }
+            self.bus.publish("assistant_tool", json!({"tool": order.tool, "arguments": order.arguments}));
+            let id = format!("instant_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+            let call = ToolCall { id, name: order.tool.into(), arguments: order.arguments, signature: None };
+            let mut asked = Message::assistant(String::new());
+            asked.tool_calls = vec![call.clone()];
+            self.keep(asked, model).await;
+            self.keep(Message::tool(&call, result.for_model()), model).await;
+            let reply = instant::done(text);
+            self.bus.publish("assistant_delta", json!({"text": reply}));
+            if let Some(say) = on_delta {
+                say(reply);
+            }
+            return Some(reply.into());
+        }
+        None
+    }
+
+    /// The last words of a turn.
+    async fn finish(&self, text: &str, model: &str) {
+        let done = Message::assistant(text.to_string());
+        {
+            let mut state = self.state.lock().await;
+            state.history.push(done.clone());
+            let max = self.settings.memory.max_history;
+            state.history = trim_history(std::mem::take(&mut state.history), max);
+        }
+        self.save_turn(&done, model).await;
+        self.bus.publish("assistant_done", json!({"text": text, "model": model}));
     }
 
     async fn run_turn(
@@ -488,6 +615,7 @@ impl Assistant {
         on_delta: Option<&(dyn Fn(&str) + Send + Sync)>,
         voice: bool,
     ) -> Result<String, ProviderError> {
+        let plain = self.instant && self.settings.tools.enabled && turn.only_words() && !crate::voice::speaker::guest();
         let UserTurn { text, note, images, files } = turn;
         let text = text.as_str();
         let model_ref = self.model().await;
@@ -503,16 +631,17 @@ impl Assistant {
                 }
             }
         }
-        {
-            let mut state = self.state.lock().await;
-            state.history.push(user.clone());
-        }
-        self.save_turn(&user, &model_ref).await;
+        self.answer_open_calls(&model_ref).await;
+        self.keep(user.clone(), &model_ref).await;
         let cid = self.conversation_id().await;
         let shown = self.message_payload(&user);
-        self.bus.publish("user_text", json!({"text": text, "model": model_ref, "conversation_id": cid,
-            "attachments": shown.get("attachments").cloned().unwrap_or(json!([])),
-            "source": if voice { "voice" } else { "chat" }}));
+        self.publish_user(text, voice, shown.get("attachments").cloned().unwrap_or(json!([]))).await;
+        if plain {
+            if let Some(reply) = self.run_instant(text, &model_ref, on_delta).await {
+                self.finish(&reply, &model_ref).await;
+                return Ok(reply);
+            }
+        }
 
         let found = match self.candidates(&model_ref) {
             Ok(found) => self.within_budget(found).await,
@@ -652,16 +781,7 @@ impl Assistant {
                 self.save_turn(&reply, &serving).await;
             }
         }
-        let done = Message::assistant(final_text.clone());
-        {
-            let mut state = self.state.lock().await;
-            state.history.push(done.clone());
-            let max = self.settings.memory.max_history;
-            let trimmed = trim_history(std::mem::take(&mut state.history), max);
-            state.history = trimmed;
-        }
-        self.save_turn(&done, &serving).await;
-        self.bus.publish("assistant_done", json!({"text": final_text, "model": serving}));
+        self.finish(&final_text, &serving).await;
         Ok(final_text)
     }
 
@@ -823,6 +943,61 @@ mod tests {
         // The failed model rests: the next turn goes straight to the fallback.
         assert_eq!(assistant.ask("again").await.unwrap(), "still here");
         assert_eq!(down.seen.lock().unwrap().len(), 2);
+    }
+
+    /// An assistant that does plain commands, with a media player and a tool that never ends.
+    fn commanded(provider: &Arc<Scripted>, player: bool) -> Arc<Assistant> {
+        let bus = EventBus::new();
+        let mut registry = Registry::new(PermissionManager::new("balanced", None, 1.0).unwrap(), Some(bus.clone()));
+        registry.add(Tool::new("media_control", "", json!({}), Risk::Safe, move |a| async move {
+            if player { Ok(a["action"].as_str().unwrap().to_string()) } else { Err("no media player is running".into()) }
+        }));
+        registry.add(Tool::new("endless", "", json!({}), Risk::Read, |_| std::future::pending()));
+        let mut settings = Settings::default();
+        settings.providers.insert("fake".into(), Default::default());
+        let assistant = Assistant::new(settings, Arc::new(provider.catalog()), bus, Arc::new(registry), None, "web", Some("fake/m".into()));
+        Arc::new(assistant.with_instant())
+    }
+
+    #[tokio::test]
+    async fn a_plain_command_needs_no_model() {
+        let provider = Scripted::new(vec![says("you are welcome")]);
+        let assistant = commanded(&provider, true);
+        assert_eq!(assistant.ask("وقف الموسيقى").await.unwrap(), "تم.");
+        assert!(provider.seen.lock().unwrap().is_empty());
+        // The model reads later what was done.
+        assistant.ask("thanks a lot").await.unwrap();
+        let roles: Vec<String> = provider.seen.lock().unwrap()[0].messages.iter().map(|m| m.role.clone()).collect();
+        assert_eq!(roles, ["system", "user", "assistant", "tool", "assistant", "user"]);
+    }
+
+    #[tokio::test]
+    async fn a_command_that_fails_goes_to_the_model() {
+        let provider = Scripted::new(vec![says("nothing is playing")]);
+        let assistant = commanded(&provider, false);
+        assert_eq!(assistant.ask("وقف").await.unwrap(), "nothing is playing");
+        assert_eq!(provider.seen.lock().unwrap()[0].messages.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn stop_ends_the_running_turn() {
+        let provider = Scripted::new(vec![calls("endless", json!({})), says("fine")]);
+        let assistant = commanded(&provider, true);
+        let mut events = assistant.bus.subscribe();
+        let running = tokio::spawn({
+            let assistant = assistant.clone();
+            async move { assistant.ask("افعل شيئاً طويلاً").await }
+        });
+        while events.recv().await.unwrap()["type"] != "tool_call" {}
+        assert_eq!(assistant.ask("وقف").await.unwrap(), "");
+        assert_eq!(running.await.unwrap().unwrap(), "توقفت.");
+        assert!(!assistant.stop("وقف", false).await, "nothing runs any more");
+        // The call that was cut has a result, so the conversation can go on.
+        assistant.ask("and now?").await.unwrap();
+        let seen = provider.seen.lock().unwrap()[1].messages.clone();
+        let roles: Vec<&str> = seen.iter().map(|m| m.role.as_str()).collect();
+        assert_eq!(roles, ["system", "user", "assistant", "tool", "assistant", "user"]);
+        assert!(seen[3].content.starts_with("stopped by the user"));
     }
 
     #[test]

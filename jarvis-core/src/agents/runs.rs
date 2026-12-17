@@ -775,26 +775,21 @@ fn status_text(run: &TaskRun) -> String {
     lines.join("\n")
 }
 
-fn control(runner: &Arc<TaskRunner>, action: &str) -> String {
+fn control(runner: &Arc<TaskRunner>, action: &str) -> Result<String, String> {
     if action == "continue" {
         let stopped = runner.list().into_iter().find(|r| r.state == state::INTERRUPTED);
-        let Some(run) = stopped else { return "no interrupted task to continue".into() };
-        return match runner.carry_on(&run.id) {
-            Ok(_) => format!("continuing: {}", run.goal),
-            Err(e) => format!("error: {e}"),
-        };
+        let Some(run) = stopped else { return Err("no interrupted task to continue".into()) };
+        return runner.carry_on(&run.id).map(|_| format!("continuing: {}", run.goal));
     }
-    let Some(run) = runner.active() else { return "no task is running".into() };
+    let Some(run) = runner.active() else { return Err("no task is running".into()) };
     let done = match action {
+        "pause" if run.state == state::PAUSED => Err("the task is already paused".into()),
         "pause" => runner.pause(&run.id),
         "resume" => runner.resume(&run.id),
         "cancel" => runner.cancel(&run.id),
-        _ => return "action must be pause, resume or cancel".into(),
+        _ => Err("action must be pause, resume or cancel".into()),
     };
-    match done {
-        Ok(_) => format!("task {action} done"),
-        Err(e) => format!("error: {e}"),
-    }
+    done.map(|_| format!("task {action} done"))
 }
 
 /// Chat tools to start and steer task runs, on the conversation's active model.
@@ -830,7 +825,7 @@ pub fn register(runner: &Arc<TaskRunner>, model: Arc<QuickModel>, registry: &mut
             Risk::Safe,
             move |a| {
                 let r = r.clone();
-                async move { Ok(control(&r, &arg_str(&a, "action"))) }
+                async move { control(&r, &arg_str(&a, "action")) }
             })
             .tags(&["task"]),
     );

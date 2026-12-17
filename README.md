@@ -91,6 +91,7 @@ start.
 | `google/` | Google sign-in (PKCE, loopback), the refresh token in the keyring (shared with Jarvis) |
 | `studio/` | the picture studio: model cards (`models.rs`), the engine (`engine.rs`), changing one place (`area.rs`), films (`video.rs`), what was made (`library.rs`), tools |
 | `quick.rs` | the small model for short jobs (sorting mail, the digest) |
+| `instant.rs` | plain commands done without a model, and the words that stop a turn |
 | `tools/hints.rs` | the lean, request-filtered tool list for local models |
 | `games/` | the game studio: Godot and its box (`engine.rs`, `probe.gd`), who writes the code (`writer.rs`), the levels a game begins as (`start/`), tools |
 | `server/` | the dashboard API (token, host and origin checks); `life_routes.rs`, `desktop_routes.rs`, `desk_routes.rs`, `studio_routes.rs`, `games_routes.rs`, `google_routes.rs`, `day_routes.rs` (digest, proactive, quick ask) |
@@ -179,6 +180,39 @@ but turns Arabic numbers wrong ("ساعة عشرة" → "19"), so it is not used
 and OpenMP are not quicker. `[voice] stt_engine = "groq"` is quicker again, but sends the
 audio over the internet.
 
+**Arabic in a tenth of a second.** With `speech_language = "ar"`, a small model hears each
+sentence first, on this machine, in about 0.1 s. Its text is used only when it is sure of
+every word; Whisper hears the rest as before, and always hears the "yes" or "no" that
+allows an action. On 25 new made-up dialect sentences (edge voices) it took 10, with two
+small slips ("هلق" → "هل", "شو في" → "شوفي"). It writes ه for ة and leaves hamzas out.
+Make it once with `scripts/quick_stt_model.py` (175 MB; the script says what it needs), or
+turn it off with `[voice] stt_quick = false`. It is Lemura's dialect fine-tune
+(lemuralabs/lemura-arabic-asr-lite) of NVIDIA's Arabic FastConformer, made 8-bit; both are
+CC-BY-4.0.
+
+**The end of a sentence** is 0.7 s of silence, or 0.75 s of a steady sound well under your
+voice: a fan close to the microphone no longer records on to the 20 s limit.
+
+## Commands without a model
+
+A whole sentence with one plain meaning is done at once, by voice or in the chat, in Arabic
+or English; a model is not asked:
+
+| Say | Does |
+|---|---|
+| وقف الموسيقى، شغل الموسيقى، الأغنية التالية / السابقة | the media player |
+| ارفع / وطي الصوت (شوي، كتير)، اضبط الصوت على 50، اكتم الصوت | the volume: steps of 10, 5 or 25 |
+| ارفع / اخفض السطوع | the brightness |
+| اقفل الشاشة، صور الشاشة، افتح فايرفوكس | lock, screenshot, an app by its exact name |
+| **وقف**، توقف، إلغاء، stop, cancel | stops the answer being prepared; else pauses (or cancels) the background task; else "وقف" pauses the music |
+
+Anything else ("ارفع الصوت بعشرين", "لا توقف الموسيقى") goes to the model, and so does a
+command that failed. Permissions and the audit are the same as for a model's calls. The voice
+loop does not listen while Jarvis thinks: stop it then from the chat.
+
+This, the end of a sentence under noise, and the choice of an element's action come from ideas
+in Freefall (MIT).
+
 ## Point and ask
 
 Hold **Right Ctrl**, say what you want, and circle things on the screen with the mouse
@@ -214,6 +248,11 @@ the turn. A short tap does nothing.
 - **Sensitive actions:** Enter, Shift+Delete, buttons such as Send or Delete, and clicks on
   something unnamed ask even in an app you allowed Jarvis to control. Only the `full`
   permission mode runs them without asking.
+- **Dialogs:** an OK button means what its dialog asks. In one that speaks of deleting,
+  sending or paying, every button but Cancel asks first, and the question quotes the dialog.
+- **Browsers and VS Code:** Jarvis turns accessibility on when it starts; VS Code must be
+  opened after that. Chromium browsers (Brave, Chrome…) show their buttons and pages only when
+  Jarvis opens them itself, for it adds `--force-renderer-accessibility`.
 - **Speed:** `ui_goal` plans every step the screen allows in one model call, so the model's
   own speed decides. Set `[models] control` to a quick one; the conversation's model goes on
   if it fails. To skip a question per press, give the app "control" in the apps list.

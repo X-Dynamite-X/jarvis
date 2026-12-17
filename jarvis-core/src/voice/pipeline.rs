@@ -17,6 +17,7 @@ use super::aec;
 use super::speaker::{Level, SpeakerId, SPEAKER};
 use super::stt::{EnergyVad, Transcriber};
 use super::tts::{clean_for_speech, extract_sentences, strip_audio_tags, AudioClip, TtsEngine};
+use super::endpoint::{End, Endpoint};
 use super::wake::WakeWord;
 use crate::assistant::{load_profile, Assistant};
 use crate::config::Settings;
@@ -123,7 +124,10 @@ impl TurnClock {
 impl VoicePipeline {
     pub fn new(settings: Settings, assistant: Arc<Assistant>, bus: EventBus, permissions: PermissionManager) -> Arc<Self> {
         let data = settings.app.data_path();
-        let stt = Transcriber::new(&voice_str(&settings, "stt_engine"), &data, voice_f64(&settings, "stt_beam", 1.0) as i32);
+        let mut stt = Transcriber::new(&voice_str(&settings, "stt_engine"), &data, voice_f64(&settings, "stt_beam", 1.0) as i32);
+        if voice_bool(&settings, "stt_quick", true) {
+            stt = stt.quick_first(&data);
+        }
         let speaker_id = voice_bool(&settings, "speaker_id", false).then(|| Arc::new(SpeakerId::from_settings(&settings)));
         let guard = voice_str(&settings, "echo_guard");
         let aec = (guard == "aec").then(aec::ensure);
@@ -361,38 +365,39 @@ impl VoicePipeline {
 
     /// Record until the speaker pauses; empty when nobody spoke. `start` is speech already
     /// heard (the words that interrupted a reply).
-    async fn record(&self, vad: &EnergyVad, start: Vec<i16>) -> Vec<i16> {
+    async fn record(&self, vad: &mut EnergyVad, start: Vec<i16>) -> Vec<i16> {
         let silence_ms = voice_f64(&self.settings, "silence_ms", 700.0) as u32;
         let max = Duration::from_secs_f64(voice_f64(&self.settings, "max_record_s", 20.0));
         let started = Instant::now();
-        let speech = !start.is_empty();
-        let (mut audio, mut speech, mut silence) = (start, speech, 0u32);
+        let mut endpoint = Endpoint::new(silence_ms, &start);
+        let mut audio = start;
         while self.active() && started.elapsed() < max {
             let Some(frame) = self.next_frame().await else { break };
             if frame.is_empty() {
                 continue;
             }
-            let loud = vad.is_speech(&frame);
             audio.extend_from_slice(&frame);
-            if loud {
-                speech = true;
-                silence = 0;
-            } else if speech {
-                silence += BLOCK_MS;
-                if silence >= silence_ms {
+            match endpoint.frame(audio::rms(&frame), vad.is_speech(&frame)) {
+                Some(End::Silence) => break,
+                Some(End::Noise(level)) => {
+                    // That is the room now: the next words have to rise above it.
+                    vad.noise_floor = vad.noise_floor.max(level);
                     break;
                 }
-            } else if started.elapsed() > Duration::from_secs(5) {
+                None => {}
+            }
+            if !endpoint.speech() && started.elapsed() > Duration::from_secs(5) {
                 return vec![]; // woken, but nobody spoke
             }
         }
-        if speech { audio } else { vec![] }
+        if endpoint.speech() { audio } else { vec![] }
     }
 
     async fn turn(self: &Arc<Self>, vad: &mut EnergyVad) {
         self.bus.set_state("listening");
         let mut audio = self.record(vad, vec![]).await;
         // Each pass answers one question; talking over the answer asks the next one.
+        let mut follow_up = false;
         while !audio.is_empty() && self.active() {
             *self.clock.lock().unwrap() = TurnClock { heard: Some(Instant::now()), ..Default::default() };
             self.bus.set_state("thinking");
@@ -410,6 +415,9 @@ impl VoicePipeline {
                 break;
             }
             TurnClock::mark(&mut self.clock.lock().unwrap().read);
+            if std::mem::replace(&mut follow_up, true) && crate::instant::is_stop(&text) {
+                break; // talking over the reply already stopped it
+            }
             // The follow-up may be someone else: each question is checked on its own.
             let level = self.identify(audio_copy).await;
             *self.speaker.lock().unwrap() = level;
@@ -423,7 +431,7 @@ impl VoicePipeline {
             }
             self.bus.set_state("listening");
             let start = std::mem::take(&mut *self.barge_preroll.lock().unwrap());
-            audio = self.record(&EnergyVad::default(), start).await;
+            audio = self.record(&mut EnergyVad::default(), start).await;
         }
         self.bus.set_state("idle");
     }
@@ -845,7 +853,7 @@ impl VoicePipeline {
             _ => format!("Do you want me to {}? Say yes or no.", request.summary),
         };
         self.bus.publish("confirm_voice", json!({"tool": request.tool, "summary": request.summary}));
-        let vad = EnergyVad::default();
+        let mut vad = EnergyVad::default();
         for attempt in 0..2 {
             let prompt = if attempt == 0 {
                 question.clone()
@@ -859,11 +867,11 @@ impl VoicePipeline {
             }
             self.say(&prompt, Some(if arabic { "ar" } else { "en" })).await;
             self.flush_mic().await;
-            let audio = self.record(&vad, vec![]).await;
+            let audio = self.record(&mut vad, vec![]).await;
             if audio.is_empty() {
                 return false;
             }
-            let Ok((heard, _)) = self.stt.transcribe(audio, self.speech_language(), String::new()).await else { return false };
+            let Ok((heard, _)) = self.stt.transcribe_carefully(audio, self.speech_language()).await else { return false };
             if let Some(answer) = verdict(&heard) {
                 self.bus.publish("confirm_voice_answer", json!({"tool": request.tool, "approved": answer, "text": heard}));
                 return answer;

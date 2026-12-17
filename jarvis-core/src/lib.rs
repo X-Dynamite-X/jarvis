@@ -29,6 +29,7 @@ pub mod usage;
 pub mod tools;
 pub mod assistant;
 pub mod import;
+pub mod instant;
 pub mod audit;
 pub mod backup;
 pub mod browser;
