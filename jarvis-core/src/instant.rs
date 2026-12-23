@@ -67,7 +67,7 @@ const NUMBERS: &[(&str, i64)] = &[
 ];
 
 /// The sentence without its politeness, marks and letter variants.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     let text = normalize_ar(text).replace(['%', '٪'], " percent ");
     let joined = words(&text).join(" ");
     let mut rest = joined.as_str();
@@ -144,12 +144,14 @@ pub fn is_stop(text: &str) -> bool {
 pub fn orders(text: &str, app: impl Fn(&str) -> Option<String>) -> Vec<Order> {
     let text = plain(text);
     let text = text.as_str();
+    // A guide on the screen first: it is what talks while nothing else runs.
+    let guide_off = || order("screen_guide", json!({"stop": true}));
     if CANCEL.contains(&text) {
-        return vec![order("task_control", json!({"action": "cancel"}))];
+        return vec![guide_off(), order("task_control", json!({"action": "cancel"}))];
     }
     let pause = || order("media_control", json!({"action": "pause"}));
     if HALT.contains(&text) {
-        return vec![order("task_control", json!({"action": "pause"})), pause()];
+        return vec![guide_off(), order("task_control", json!({"action": "pause"})), pause()];
     }
     if let Some((_, tool, arguments)) = FIXED.iter().find(|(said, _, _)| said.contains(&text)) {
         return vec![order(tool, serde_json::from_str(arguments).expect("FIXED holds JSON"))];
@@ -256,7 +258,7 @@ mod tests {
             assert!(!is_stop(text), "{text}");
         }
         let tools: Vec<_> = orders("وقف", |_| None).iter().map(|o| o.tool).collect();
-        assert_eq!(tools, ["task_control", "media_control"], "a task first, else the music");
-        assert_eq!(orders("cancel", |_| None).len(), 1, "the music is not cancelled");
+        assert_eq!(tools, ["screen_guide", "task_control", "media_control"], "a guide, else a task, else the music");
+        assert_eq!(orders("cancel", |_| None).len(), 2, "the music is not cancelled");
     }
 }

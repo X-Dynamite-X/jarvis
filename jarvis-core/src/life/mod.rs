@@ -7,6 +7,7 @@
 
 pub mod breaks;
 pub mod calendar;
+pub mod deferred;
 mod day_tools;
 pub mod digest;
 mod google_tools;
@@ -19,6 +20,7 @@ pub mod proactive;
 pub mod reminders;
 pub mod store;
 pub mod tasks;
+pub mod triggers;
 mod tools;
 pub mod when;
 
@@ -34,6 +36,7 @@ use crate::events::EventBus;
 use crate::quick::QuickModel;
 use crate::tools::Registry;
 use calendar::Calendar;
+use deferred::Deferred;
 use digest::{Digest, Renderer};
 use habits::Habits;
 use inbox::Inbox;
@@ -43,6 +46,7 @@ use proactive::Proactive;
 use reminders::Reminders;
 use store::JsonFile;
 use tasks::Tasks;
+use triggers::Triggers;
 
 /// What life needs from the rest of Jarvis.
 pub struct Needs<'a> {
@@ -61,6 +65,10 @@ pub struct Life {
     pub reminders: Arc<Reminders>,
     pub tasks: Arc<Tasks>,
     pub modes: Arc<Modes>,
+    /// Calls that run later (`do_later`).
+    pub deferred: Arc<Deferred>,
+    /// Phrases and events that start a mode.
+    pub triggers: Arc<Triggers>,
     /// None when `[calendar] enabled = false`.
     pub calendar: Option<Arc<Calendar>>,
     pub inbox: Arc<Inbox>,
@@ -89,6 +97,8 @@ impl Life {
             digest = digest.with_renderer(render);
         }
         let habits = Arc::new(Habits::new(JsonFile::new(data.join("habits.json")), incognito.clone()));
+        let modes = Modes::new(JsonFile::new(data.join("modes.json")));
+        let triggers = Triggers::new(JsonFile::new(data.join("mode_triggers.json")), modes.clone(), Some(bus.clone()));
         Self {
             // While a game is played the assistant speaks as its gaming buddy.
             proactive: Arc::new(
@@ -100,7 +110,9 @@ impl Life {
                     .with_habits(habits.clone()),
             ),
             habits,
-            modes: Modes::new(JsonFile::new(data.join("modes.json"))),
+            modes,
+            triggers,
+            deferred: Deferred::new(JsonFile::new(data.join("later.json")), Some(bus.clone())),
             digest: Arc::new(digest),
             notes,
             reminders,
@@ -116,6 +128,8 @@ impl Life {
     /// Adds the life tools, and lets modes watch the calls for "teach me".
     pub fn register(&self, registry: &mut Registry) {
         tools::register(self, registry);
+        deferred::register(&self.deferred, registry);
+        triggers::register(&self.triggers, registry);
         registry.observe(self.modes.observer());
         registry.observe(self.habits.observer());
         if let Some(calendar) = &self.calendar {
@@ -130,6 +144,9 @@ impl Life {
     /// work starts (reminders, proactive looks, and the digest when it is on).
     pub fn start(&self, registry: &Arc<Registry>) {
         self.modes.attach(registry);
+        self.deferred.attach(registry);
+        self.deferred.start();
+        self.triggers.start(registry.apps());
         self.reminders.start();
         self.proactive.start();
         if self.digest.config().enabled {

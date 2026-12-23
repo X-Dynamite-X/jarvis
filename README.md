@@ -193,6 +193,13 @@ CC-BY-4.0.
 **The end of a sentence** is 0.7 s of silence, or 0.75 s of a steady sound well under your
 voice: a fan close to the microphone no longer records on to the 20 s limit.
 
+**After a reply** to "Hey Jarvis" the microphone stays open 4 s for the next question, without
+the wake word (`[voice] follow_up_s`; "لا تخليني قول جارفيس كل مرة" or Settings turn it on and
+off). **The wake word** needs two frames in a row (`wake_frames = 2`) and then rests 1.5 s, so a
+single loud sound or the end of Jarvis's own reply wakes nothing. **Jarvis's own voice** can be
+made quieter than the computer ("وطي صوتك": `listening_settings`), which leaves the system
+volume as it is.
+
 ## Commands without a model
 
 A whole sentence with one plain meaning is done at once, by voice or in the chat, in Arabic
@@ -212,6 +219,19 @@ loop does not listen while Jarvis thinks: stop it then from the chat.
 
 This, the end of a sentence under noise, and the choice of an element's action come from ideas
 in Freefall (MIT).
+
+**Later, and by themselves:**
+- *Do it later:* "اقفل الشاشة بعد ساعة", "pause the music at 23:00" (`do_later`). A reminder
+  only tells you; this does the thing. If it needs a question, the question is asked now and
+  says when; at that time it runs as you allowed it. Kept across restarts; one whose time passed
+  more than 10 minutes ago while Jarvis was off is not run, and you are told.
+- *Modes that start by themselves* (`mode_trigger`): when you say a phrase ("وقت الدراسة"), or
+  when Jarvis starts, the charger or headphones go in or out, or an app opens. A phrase is the
+  whole sentence and needs no model.
+- *Closing many windows:* the third window closed within a minute asks first.
+
+These, the guide below and the listening after a reply come from ideas in Dexter (a closed
+app for streamers): ideas only, no code.
 
 ## Point and ask
 
@@ -242,6 +262,11 @@ the turn. A short tap does nothing.
   app (`screen_draw`: circles, boxes, arrows, lines, notes). It finds the target by its name
   in the accessibility tree, then by OCR, then with the vision model. Clicks go through the
   drawing, and it goes away by itself. Needs the overlay above; off in incognito mode.
+- **A guide while you do it yourself:** "علّمني كيف أضيف حساباً في Thunderbird" and Jarvis
+  watches the screen, says each next step and circles where it is, until the job is done
+  (`screen_guide`). It presses nothing. The screen is looked at every 1.5 s, but the model only
+  when the screen changed and held still, or once when a step waits 40 s; at most 80 looks or
+  15 minutes. "وقف" ends it. Off in incognito mode.
 - **Taking over:** while Jarvis clicks or types, move the mouse, click, or press Esc twice
   and it stops, until your next message. Its own clicks never count as yours, and the mouse
   is free while a confirmation waits. X11 only.

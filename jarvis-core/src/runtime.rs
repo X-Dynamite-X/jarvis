@@ -299,6 +299,7 @@ impl Runtime {
             tools::camera::register(&mut registry, &settings, catalog.clone(), current_model_fn.clone());
             tools::screen::register(&mut registry, catalog.clone(), current_model_fn.clone(), data.clone());
             tools::draw::register(&mut registry, catalog.clone(), control_model.clone());
+            tools::guide::register(&mut registry, catalog.clone(), control_model.clone());
             tools::ui::register(&mut registry, catalog.clone(), control_model, current_model_fn);
             crate::gestures::register(&gestures, &mut registry);
             tools::web::register(&mut registry, settings.server.port);
@@ -578,6 +579,10 @@ impl Runtime {
                             Some("meeting_done") if event["state"] == "done" => event["title"].as_str().map(|title| format!("ملخص {title} جاهز في ملاحظاتك")),
                             Some("hardware_hot" | "break_reminder") => event["text"].as_str().map(str::to_string),
                             Some("digest_speak") => event["text"].as_str().map(str::to_string),
+                            // The guide's steps, and a call done later that failed or was missed.
+                            Some("guide") => event["say"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
+                            Some("later_done") if event["ok"] == false => event["text"].as_str().map(str::to_string),
+                            Some("later_missed") => event["text"].as_str().map(str::to_string),
                             _ => None,
                         };
                         let Some(spoken) = spoken else { continue };

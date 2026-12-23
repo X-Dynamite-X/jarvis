@@ -175,6 +175,35 @@ async fn window(args: Value, flag: &'static str, verb: &'static str) -> Result<S
     Ok(if out.code != 0 { failure(&out, &format!("{verb} {title:?}")) } else { format!("{verb} {title:?}") })
 }
 
+/// Windows closed within `CLOSING_SPELL` of each other count as one clear-out.
+const CLOSING_SPELL: Duration = Duration::from_secs(60);
+/// The window that makes this many in a spell is asked about first: closing many at once
+/// is rarely meant, and an unsaved one is lost.
+const CLOSINGS_ASKED: usize = 3;
+static CLOSED: std::sync::Mutex<Vec<std::time::Instant>> = std::sync::Mutex::new(Vec::new());
+
+/// How many windows were closed in the last spell, the old ones forgotten.
+fn closed_lately(closed: &mut Vec<std::time::Instant>, now: std::time::Instant) -> usize {
+    closed.retain(|at| now.duration_since(*at) < CLOSING_SPELL);
+    closed.len()
+}
+
+fn assess_closing(_: &Value) -> Assessment {
+    let before = closed_lately(&mut CLOSED.lock().unwrap(), std::time::Instant::now());
+    if before + 1 >= CLOSINGS_ASKED {
+        return Assessment { risk: Risk::Write, reason: format!("النافذة رقم {} خلال دقيقة", before + 1), blocked: false };
+    }
+    Assessment::of(Risk::Safe)
+}
+
+async fn close_window(args: Value) -> Result<String, String> {
+    let closed = window(args, "-c", "closed").await?;
+    if !closed.contains("failed") {
+        CLOSED.lock().unwrap().push(std::time::Instant::now());
+    }
+    Ok(closed)
+}
+
 /// A new line typed is Enter pressed: in a chat it sends.
 fn assess_typing(args: &Value) -> Assessment {
     if arg_str(args, "text").contains(['\n', '\r']) {
@@ -576,7 +605,8 @@ pub fn register(registry: &mut Registry, bus: Option<EventBus>) {
         schema(json!({"title": {"type": "string"}}), &["title"]), Risk::Safe, |a| window(a, "-a", "focused"))
         .with_summary(|a| format!("إظهار نافذة «{}»", arg_str(a, "title"))));
     registry.add(Tool::new("close_window", "Close a window by (part of) its title.",
-        schema(json!({"title": {"type": "string"}}), &["title"]), Risk::Safe, |a| window(a, "-c", "closed"))
+        schema(json!({"title": {"type": "string"}}), &["title"]), Risk::Safe, close_window)
+        .with_assess(assess_closing)
         .with_summary(|a| format!("إغلاق نافذة «{}»", arg_str(a, "title"))));
     registry.add(Tool::new("type_text", "Type text into the focused window.",
         schema(json!({"text": {"type": "string"}}), &["text"]), Risk::Write, type_text)
@@ -649,6 +679,14 @@ pub fn register(registry: &mut Registry, bus: Option<EventBus>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn many_closed_windows_are_asked_about() {
+        let now = std::time::Instant::now();
+        let mut closed = vec![now - Duration::from_secs(90), now - Duration::from_secs(20), now - Duration::from_secs(5)];
+        assert_eq!(closed_lately(&mut closed, now), 2, "the old one is forgotten");
+        assert_eq!(closed.len(), 2);
+    }
 
     #[test]
     fn volume_steps() {

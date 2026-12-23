@@ -78,20 +78,25 @@ fn on_a_monitor(screens: &[Monitor], [x, y, width, height]: Area) -> bool {
     screens.iter().any(|m| m.contains(x, y))
 }
 
-struct Pen {
+/// Draws marks over the screen (the guide uses it too).
+pub struct Pen {
     bus: Option<EventBus>,
     catalog: Arc<Catalog>,
     model: CurrentModelFn,
 }
 
 impl Pen {
+    pub fn new(bus: Option<EventBus>, catalog: Arc<Catalog>, model: CurrentModelFn) -> Self {
+        Self { bus, catalog, model }
+    }
+
     fn publish(&self, event: Value) {
         if let Some(bus) = &self.bus {
             bus.publish("draw", event);
         }
     }
 
-    async fn draw(&self, arguments: Value) -> Result<String, String> {
+    pub async fn draw(&self, arguments: Value) -> Result<String, String> {
         self.publish(json!({"phase": "clear"}));
         let marks: Vec<Value> = arguments["marks"].as_array().into_iter().flatten().take(MAX_MARKS).cloned().collect();
         if marks.is_empty() {
@@ -169,7 +174,7 @@ pub fn register(registry: &mut Registry, catalog: Arc<Catalog>, model: CurrentMo
         "x2": number, "y2": number,
         "label": {"type": "string", "description": "a few words beside the mark"},
         "color": {"type": "string", "enum": COLORS}}});
-    let pen = Arc::new(Pen { bus: registry.bus.clone(), catalog, model });
+    let pen = Arc::new(Pen::new(registry.bus.clone(), catalog, model));
     registry.add(
         Tool::new(
             "screen_draw",

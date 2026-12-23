@@ -574,7 +574,11 @@ impl Assistant {
     /// model must read it (not such a command, or it did not work).
     async fn run_instant(&self, text: &str, model: &str, on_delta: Option<&(dyn Fn(&str) + Send + Sync)>) -> Option<String> {
         let app = |name: &str| self.tools.apps()?.named(name).map(|app| app.id);
-        for order in instant::orders(text, app) {
+        let mut orders = instant::orders(text, app);
+        if let Some(mode) = self.tools.phrase_mode(text) {
+            orders = vec![instant::Order { tool: "run_mode", arguments: json!({"name": mode}) }];
+        }
+        for order in orders {
             let result = self.tools.execute(order.tool, order.arguments.clone()).await;
             if !result.ok {
                 continue;

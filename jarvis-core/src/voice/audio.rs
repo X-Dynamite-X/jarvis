@@ -4,7 +4,7 @@
 //! `[voice] input_device` / `output_device` choose the devices.
 
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -19,9 +19,26 @@ fn device_args(device: &str) -> Vec<String> {
     if device.trim().is_empty() { vec![] } else { vec![format!("--device={}", device.trim())] }
 }
 
+/// How loud Jarvis speaks, in percent of the clip: its own voice, not the computer's volume.
+static SPEAKING: AtomicU32 = AtomicU32::new(100);
+
+pub fn set_speaking_volume(percent: u32) {
+    SPEAKING.store(percent.min(100), Ordering::Relaxed);
+}
+
+pub fn speaking_volume() -> u32 {
+    SPEAKING.load(Ordering::Relaxed)
+}
+
+/// `pacat` counts 65536 as the clip's own loudness.
+fn pacat_volume(percent: u32) -> String {
+    format!("--volume={}", 65_536 * percent.min(100) / 100)
+}
+
 fn spawn_pacat(rate: u32, device: &str) -> std::io::Result<Child> {
     Command::new(crate::tools::exec::resolve_binary("pacat"))
         .args(["--raw", "--format=s16le", "--channels=1", &format!("--rate={rate}"), "--latency-msec=60"])
+        .arg(pacat_volume(speaking_volume()))
         .args(device_args(device))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -345,6 +362,13 @@ pub fn chime() -> Vec<i16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speaking_volume_is_pacats() {
+        assert_eq!(pacat_volume(100), "--volume=65536");
+        assert_eq!(pacat_volume(50), "--volume=32768");
+        assert_eq!(pacat_volume(250), "--volume=65536", "never louder than the clip");
+    }
 
     #[test]
     fn helpers() {

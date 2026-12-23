@@ -17,6 +17,7 @@ pub mod exec;
 pub mod face;
 pub mod files;
 pub mod git;
+pub mod guide;
 pub mod guard;
 pub mod hardware;
 pub mod hints;
@@ -235,7 +236,11 @@ pub struct Registry {
     checkpoints: Option<Arc<crate::checkpoints::CheckpointStore>>,
     /// What the apps list allows each app.
     app_policy: Option<apps::AppPolicy>,
+    /// The saved mode a whole sentence starts, if any (`mode_trigger`).
+    phrases: Option<Phrases>,
 }
+
+pub type Phrases = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 impl Registry {
     pub fn new(permissions: PermissionManager, bus: Option<EventBus>) -> Self {
@@ -249,6 +254,7 @@ impl Registry {
             later: Later::default(),
             checkpoints: None,
             app_policy: None,
+            phrases: None,
         }
     }
 
@@ -344,9 +350,19 @@ impl Registry {
     }
 
     pub async fn execute(&self, name: &str, arguments: Value) -> ToolResult {
+        self.execute_as(name, arguments, None).await
+    }
+
+    /// Run a call the user already allowed (`by` says when: a call asked for earlier and
+    /// approved then). Everything else still applies: incognito, the apps list, the audit.
+    pub async fn execute_approved(&self, name: &str, arguments: Value, by: &str) -> ToolResult {
+        self.execute_as(name, arguments, Some(by)).await
+    }
+
+    async fn execute_as(&self, name: &str, arguments: Value, approved: Option<&str>) -> ToolResult {
         let arguments = if arguments.is_object() { arguments } else { json!({}) };
         let mut trail = Trail::default();
-        let result = self.run_call(name, &arguments, &mut trail).await;
+        let result = self.run_call(name, &arguments, &mut trail, approved).await;
         if let Some(log) = self.permissions.audit() {
             log.record(crate::audit::Entry {
                 kind: "call",
@@ -370,6 +386,15 @@ impl Registry {
         self.app_policy = Some(policy);
     }
 
+    pub fn set_phrases(&mut self, phrases: Phrases) {
+        self.phrases = Some(phrases);
+    }
+
+    /// The saved mode that `text`, said whole, starts.
+    pub fn phrase_mode(&self, text: &str) -> Option<String> {
+        self.phrases.as_ref().and_then(|find| find(text))
+    }
+
     /// The installed apps, when the apps list is in use.
     pub fn apps(&self) -> Option<Arc<apps::AppCatalog>> {
         self.app_policy.as_ref().map(|p| p.catalog.clone())
@@ -391,7 +416,7 @@ impl Registry {
         saved.await.ok().flatten()
     }
 
-    async fn run_call(&self, name: &str, arguments: &Value, trail: &mut Trail) -> ToolResult {
+    async fn run_call(&self, name: &str, arguments: &Value, trail: &mut Trail, approved: Option<&str>) -> ToolResult {
         let refuse = |output: &str| ToolResult { ok: false, output: output.into(), untrusted: false };
         let Some(tool) = self.tool(name) else {
             trail.decision = Some("unknown");
@@ -451,6 +476,8 @@ impl Registry {
                 bus.publish("log", json!({"message": format!("{name}: allowed for {app_name} in the apps list")}));
             }
             (true, "app list".to_string())
+        } else if let Some(by) = approved {
+            (true, by.to_string())
         } else {
             let ask = crate::permissions::Ask::default();
             self.permissions.decide(name, arguments, assessment.risk, &summary, ask).await

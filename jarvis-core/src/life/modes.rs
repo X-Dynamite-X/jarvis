@@ -114,6 +114,11 @@ impl Modes {
             .unwrap_or(false)
     }
 
+    /// The saved name a spoken one means.
+    pub fn saved_name(&self, name: &str) -> Option<String> {
+        find(name, &self.all())
+    }
+
     /// The mode being taught, if any.
     pub fn recording(&self) -> String {
         self.lesson.lock().unwrap().name.clone()
