@@ -351,8 +351,8 @@ impl Proactive {
             changed
         };
         if changed && MEETING.is_match(title) {
-            return Some(Offer::new("meeting", "يبدو أنك في اجتماع. هل أجهّز ملاحظة لتسجيل النقاط؟",
-                "أنشئ ملاحظة بعنوان ملاحظات الاجتماع بتاريخ اليوم."));
+            return Some(Offer::new("meeting", "يبدو أنك في اجتماع. هل أسجّله وألخّصه لك؟ (أخبر الحاضرين)",
+                "سجّل هذا الاجتماع."));
         }
         if CODE.is_match(title) {
             if let Some(offer) = self.error_on_screen().await {

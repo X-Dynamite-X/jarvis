@@ -1,0 +1,224 @@
+{
+  "models": [
+    {
+      "file": "flux-2-klein-4b-Q4_0.gguf",
+      "kind": "image",
+      "use": "FLUX.2 klein 4B: draws the picture",
+      "repo": "leejet/FLUX.2-klein-4B-GGUF",
+      "revision": "3b1f5a9dc3abb32238b053aeb3d823c30afdacbd",
+      "url": "https://huggingface.co/leejet/FLUX.2-klein-4B-GGUF/resolve/3b1f5a9dc3abb32238b053aeb3d823c30afdacbd/flux-2-klein-4b-Q4_0.gguf",
+      "bytes": 2460378560,
+      "sha256": "d1023499ef3f2f82ff7c50e6778495195c1b6cc34835741778868428111f9ff4",
+      "license": "apache-2.0"
+    },
+    {
+      "file": "flux2-vae.safetensors",
+      "kind": "image",
+      "use": "VAE of FLUX.2 klein",
+      "repo": "Comfy-Org/flux2-klein-4B",
+      "revision": "5b3abca5c0dc1ecd4eaf3340868d09063fc1c965",
+      "url": "https://huggingface.co/Comfy-Org/flux2-klein-4B/resolve/5b3abca5c0dc1ecd4eaf3340868d09063fc1c965/split_files/vae/flux2-vae.safetensors",
+      "bytes": 336211292,
+      "sha256": "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3",
+      "license": "apache-2.0"
+    },
+    {
+      "file": "z_image_turbo-Q4_0.gguf",
+      "kind": "image",
+      "use": "Z-Image Turbo: draws the picture",
+      "repo": "leejet/Z-Image-Turbo-GGUF",
+      "revision": "c61c0e422dc8b541b7548cf33a4ef8302b0f8085",
+      "url": "https://huggingface.co/leejet/Z-Image-Turbo-GGUF/resolve/c61c0e422dc8b541b7548cf33a4ef8302b0f8085/z_image_turbo-Q4_0.gguf",
+      "bytes": 3683370944,
+      "sha256": "2bc57986874c84f7ec6d02d9d7070a53b0029954a0e38a6e1342eb91095572f5",
+      "license": "apache-2.0"
+    },
+    {
+      "file": "ae.safetensors",
+      "kind": "image",
+      "use": "VAE of Z-Image Turbo",
+      "repo": "Comfy-Org/z_image_turbo",
+      "revision": "6fc90a3b1b653e935a0d175e260736de25b84df5",
+      "url": "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/vae/ae.safetensors",
+      "bytes": 335304388,
+      "sha256": "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38",
+      "license": "apache-2.0"
+    },
+    {
+      "file": "Qwen3-4B-Q4_K_M.gguf",
+      "kind": "image",
+      "use": "Qwen3 4B: reads the prompt, for both image models",
+      "repo": "unsloth/Qwen3-4B-GGUF",
+      "revision": "22c9fc8a8c7700b76a1789366280a6a5a1ad1120",
+      "url": "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/22c9fc8a8c7700b76a1789366280a6a5a1ad1120/Qwen3-4B-Q4_K_M.gguf",
+      "bytes": 2497281312,
+      "sha256": "f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a",
+      "license": "apache-2.0"
+    },
+    {
+      "file": "wan2.1_t2v_1.3B_fp16.safetensors",
+      "kind": "video",
+      "use": "Wan 2.1 1.3B: makes the clip",
+      "repo": "Comfy-Org/Wan_2.1_ComfyUI_repackaged",
+      "revision": "d6258323e18f14c60d37899da97ca555f3118259",
+      "url": "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/d6258323e18f14c60d37899da97ca555f3118259/split_files/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors",
+      "bytes": 2838303560,
+      "sha256": "be531024cd9018cb5b48c40cfbb6a6191645b1c792eb8bf4f8c1c6e10f924dc5",
+      "license": "apache-2.0"
+    },
+    {
+      "file": "wan_2.1_vae.safetensors",
+      "kind": "video",
+      "use": "VAE of Wan 2.1",
+      "repo": "Comfy-Org/Wan_2.1_ComfyUI_repackaged",
+      "revision": "d6258323e18f14c60d37899da97ca555f3118259",
+      "url": "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/d6258323e18f14c60d37899da97ca555f3118259/split_files/vae/wan_2.1_vae.safetensors",
+      "bytes": 253815318,
+      "sha256": "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b",
+      "license": "apache-2.0"
+    },
+    {
+      "file": "umt5-xxl-encoder-Q4_K_M.gguf",
+      "kind": "video",
+      "use": "UMT5-XXL: reads the prompt for Wan 2.1",
+      "repo": "city96/umt5-xxl-encoder-gguf",
+      "revision": "b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7",
+      "url": "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7/umt5-xxl-encoder-Q4_K_M.gguf",
+      "bytes": 3655145312,
+      "sha256": "17cf97a5bbbc60a646d6105b832b6f657ce904a8a1ad970e4b59df0c67584a40",
+      "license": "apache-2.0"
+    },
+    {
+      "file": "FastWan2.2-TI2V-5B-q6_k.gguf",
+      "kind": "video",
+      "use": "FastWan2.2 5B: draws the clip in 3 steps, from words or a picture",
+      "repo": "Green-Sky/FastWan2.2-TI2V-5B-FullAttn-GGUF",
+      "revision": "3e8fe5537b1200654868aa24ea8d0f4012fb3a1e",
+      "url": "https://huggingface.co/Green-Sky/FastWan2.2-TI2V-5B-FullAttn-GGUF/resolve/3e8fe5537b1200654868aa24ea8d0f4012fb3a1e/FastWan2.2-TI2V-5B-q6_k.gguf",
+      "bytes": 4210247200,
+      "sha256": "416a87e30f2328dbefd7666ac90b395ead74f443748ff31c83483ac4ac6121cc",
+      "license": "apache-2.0"
+    },
+    {
+      "file": "wan2.2_vae.safetensors",
+      "kind": "video",
+      "use": "VAE of FastWan2.2 5B",
+      "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+      "revision": "5df3a4a3ed0628002308022198249dbbbd045d09",
+      "url": "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/vae/wan2.2_vae.safetensors",
+      "bytes": 1409400960,
+      "sha256": "e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156",
+      "license": "apache-2.0"
+    },
+    {
+      "file": "taew2_2.safetensors",
+      "kind": "video",
+      "use": "light decoder of FastWan2.2 5B: seconds instead of minutes",
+      "repo": "madebyollin/taehv",
+      "revision": "fa579a9a726b0a55951998d73e309bfdf0abd342",
+      "url": "https://raw.githubusercontent.com/madebyollin/taehv/fa579a9a726b0a55951998d73e309bfdf0abd342/safetensors/taew2_2.safetensors",
+      "bytes": 22848048,
+      "sha256": "b84609b2a133d48434bd9636bfcb44bf05168dc436e2d3cecf26256faa1f5325",
+      "license": "mit"
+    },
+    {
+      "file": "music/acestep-v15-turbo-Q8_0.gguf",
+      "kind": "sound",
+      "use": "ACE-Step 1.5 Turbo: makes the music",
+      "repo": "Serveurperso/ACE-Step-1.5-GGUF",
+      "revision": "666ac70204440867d8c01ba4b119cc79c95b370a",
+      "url": "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/666ac70204440867d8c01ba4b119cc79c95b370a/acestep-v15-turbo-Q8_0.gguf",
+      "bytes": 2549528000,
+      "sha256": "288f708a61cfc241013a98a62f98ba331f83fe34d0d3559acdd9b0f6a2f7cd6b",
+      "license": "mit"
+    },
+    {
+      "file": "music/acestep-5Hz-lm-1.7B-Q8_0.gguf",
+      "kind": "sound",
+      "use": "ACE-Step 1.5: plans the song",
+      "repo": "Serveurperso/ACE-Step-1.5-GGUF",
+      "revision": "666ac70204440867d8c01ba4b119cc79c95b370a",
+      "url": "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/666ac70204440867d8c01ba4b119cc79c95b370a/acestep-5Hz-lm-1.7B-Q8_0.gguf",
+      "bytes": 1975837568,
+      "sha256": "726f99a82f050b32ebc5c5e36acaa9d7acd06bfe5e579a62b00e0d0d6d0b7ec6",
+      "license": "mit"
+    },
+    {
+      "file": "music/Qwen3-Embedding-0.6B-Q8_0.gguf",
+      "kind": "sound",
+      "use": "reads the description for ACE-Step 1.5",
+      "repo": "Serveurperso/ACE-Step-1.5-GGUF",
+      "revision": "666ac70204440867d8c01ba4b119cc79c95b370a",
+      "url": "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/666ac70204440867d8c01ba4b119cc79c95b370a/Qwen3-Embedding-0.6B-Q8_0.gguf",
+      "bytes": 784144960,
+      "sha256": "972f23255e46adfe744a0eb9a0039f3c63988f65753b0968d776e8b27168c321",
+      "license": "mit"
+    },
+    {
+      "file": "music/vae-BF16.gguf",
+      "kind": "sound",
+      "use": "VAE of ACE-Step 1.5",
+      "repo": "Serveurperso/ACE-Step-1.5-GGUF",
+      "revision": "666ac70204440867d8c01ba4b119cc79c95b370a",
+      "url": "https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF/resolve/666ac70204440867d8c01ba4b119cc79c95b370a/vae-BF16.gguf",
+      "bytes": 337420928,
+      "sha256": "0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8",
+      "license": "mit"
+    },
+    {
+      "file": "effects/stable-audio-3-small-sfx-dit-0.5B-v1.0-Q8_0.gguf",
+      "kind": "sound",
+      "use": "Stable Audio 3 Small SFX: makes the sound",
+      "repo": "thepatch/stable-audio-3-small-sfx-GGUF",
+      "revision": "fcbd756cde8f9cc4d0213433d868063593d6ca22",
+      "url": "https://huggingface.co/thepatch/stable-audio-3-small-sfx-GGUF/resolve/fcbd756cde8f9cc4d0213433d868063593d6ca22/stable-audio-3-small-sfx-dit-0.5B-v1.0-Q8_0.gguf",
+      "bytes": 494224064,
+      "sha256": "cceae541b7241d0fd67b1d0bae036e03d0cd8cbdd7a485db7d5505ddc118943a",
+      "license": "stability-ai-community"
+    },
+    {
+      "file": "effects/stable-audio-3-small-sfx-same-s-v1.0-Q8_0.gguf",
+      "kind": "sound",
+      "use": "decoder of Stable Audio 3 Small SFX",
+      "repo": "thepatch/stable-audio-3-small-sfx-GGUF",
+      "revision": "fcbd756cde8f9cc4d0213433d868063593d6ca22",
+      "url": "https://huggingface.co/thepatch/stable-audio-3-small-sfx-GGUF/resolve/fcbd756cde8f9cc4d0213433d868063593d6ca22/stable-audio-3-small-sfx-same-s-v1.0-Q8_0.gguf",
+      "bytes": 115345696,
+      "sha256": "d1b4e26213df03032eabd72668cd33d06deb5d93cfaa19d1d6d3fba3bcb7adc8",
+      "license": "stability-ai-community"
+    },
+    {
+      "file": "effects/stable-audio-3-small-sfx-conditioner-v1.0-F32.gguf",
+      "kind": "sound",
+      "use": "the length of a Stable Audio 3 sound",
+      "repo": "thepatch/stable-audio-3-small-sfx-GGUF",
+      "revision": "fcbd756cde8f9cc4d0213433d868063593d6ca22",
+      "url": "https://huggingface.co/thepatch/stable-audio-3-small-sfx-GGUF/resolve/fcbd756cde8f9cc4d0213433d868063593d6ca22/stable-audio-3-small-sfx-conditioner-v1.0-F32.gguf",
+      "bytes": 793184,
+      "sha256": "c4f253c47d8feadb236619b2fe72a5df9c6a99751382738ed4b96be7ad1bc517",
+      "license": "stability-ai-community"
+    },
+    {
+      "file": "effects/t5gemma-b-b-ul2-encoder-0.3B-v1.0-Q8_0.gguf",
+      "kind": "sound",
+      "use": "reads the description for Stable Audio 3",
+      "repo": "thepatch/t5gemma-b-b-ul2-GGUF",
+      "revision": "26caadf5cb1b6523370caff61f6a32337f46625e",
+      "url": "https://huggingface.co/thepatch/t5gemma-b-b-ul2-GGUF/resolve/26caadf5cb1b6523370caff61f6a32337f46625e/t5gemma-b-b-ul2-encoder-0.3B-v1.0-Q8_0.gguf",
+      "bytes": 299297568,
+      "sha256": "3a182ed5d3c9d551069dd715f4f7714768a9da1783a48e0558e7bcb3b9acb1b6",
+      "license": "gemma"
+    },
+    {
+      "file": "effects/t5gemma-b-b-ul2-v1.0-vocab.gguf",
+      "kind": "sound",
+      "use": "vocabulary of the same reader",
+      "repo": "thepatch/t5gemma-b-b-ul2-GGUF",
+      "revision": "26caadf5cb1b6523370caff61f6a32337f46625e",
+      "url": "https://huggingface.co/thepatch/t5gemma-b-b-ul2-GGUF/resolve/26caadf5cb1b6523370caff61f6a32337f46625e/t5gemma-b-b-ul2-v1.0-vocab.gguf",
+      "bytes": 13838496,
+      "sha256": "d58ef75568789d5d394a67231c853803bd24778d136aa0d1990210bcdd485d32",
+      "license": "gemma"
+    }
+  ]
+}

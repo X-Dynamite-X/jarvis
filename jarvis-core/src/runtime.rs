@@ -16,7 +16,7 @@ use crate::config::Settings;
 use crate::events::EventBus;
 use crate::knowledge::KnowledgeIndex;
 use crate::life::digest::Renderer;
-use crate::life::{Life, Needs};
+use crate::life::{breaks::Breaks, meetings::Meetings, Life, Needs};
 use crate::mcp::{manager::McpManager, server::JarvisMcp};
 use crate::memory::MemoryStore;
 use crate::permissions::{mode_label, PermissionManager};
@@ -143,6 +143,17 @@ pub struct Runtime {
     pub gestures: Arc<crate::gestures::Gestures>,
     /// ElevenLabs credits, kept a minute.
     pub voice_credits: crate::voice::credits::CreditsCache,
+    /// Watches the desk while you are away, while it is on.
+    pub guard: Arc<tools::guard::Guard>,
+    pub meetings: Arc<Meetings>,
+    pub breaks: Arc<Breaks>,
+    /// Settings of the dashboard's "Devices & guard" page.
+    pub desk: Arc<crate::desk::DeskPrefs>,
+    /// Pictures made and changed on this computer.
+    pub studio: Arc<crate::studio::Studio>,
+    /// Makes whole films there by itself.
+    pub director: Arc<crate::studio::director::Director>,
+    pub games: Arc<crate::games::Games>,
     pub life: Life,
     pub quick: Arc<QuickModel>,
     pub chat_lock: Mutex<()>,
@@ -229,6 +240,22 @@ impl Runtime {
             incognito: registry.incognito.clone(),
             render: Some(speech_renderer(&settings)),
         });
+        let camera = tools::camera::device(&settings);
+        let face = Arc::new(tools::face::FaceId::new(&data));
+        let guard = tools::guard::Guard::new(&data, camera.clone(), bus.clone(), face.clone(), gestures.clone(), telegram.clone());
+        let meetings = Meetings::new(&data, crate::voice::listen::ears(&settings, &data), life.notes.clone(), bus.clone(), quick.clone());
+        let breaks = Breaks::new(&data, &settings);
+        let desk = crate::desk::DeskPrefs::new(&data, &settings);
+        let studio = crate::studio::Studio::new(&settings, quick.clone(), bus.clone(), studio_narrator(&settings));
+        let crew = crate::studio::director::Crew::new(catalog.clone(), quick.clone(), settings.models.vision.clone());
+        let director = crate::studio::director::Director::new(studio.clone(), crew.clone());
+        let connectors = crate::connectors::agents::Connectors::new(&settings, Some(bus.clone()));
+        let (writer, games_model) = (quick.clone(), settings.games.model.clone());
+        let mind: crate::studio::director::Mind = Arc::new(move |question, most| {
+            let (writer, model) = (writer.clone(), games_model.clone());
+            Box::pin(async move { writer.ask_messages(vec![crate::providers::Message::user(question)], most, &model).await.map_err(|e| e.to_string()) })
+        });
+        let games = crate::games::Games::new(&settings, crate::studio::director::Crew { mind, eye: crew.eye.clone() }, crate::games::writer::agent_of(&connectors), studio.clone(), bus.clone());
         if settings.tools.enabled {
             tools::utility::register(&mut registry);
             life.register(&mut registry);
@@ -263,12 +290,21 @@ impl Runtime {
             } else {
                 Arc::new(move || Box::pin(std::future::ready(vision.clone())))
             };
-            tools::screen::register(&mut registry, catalog.clone(), current_model_fn, data.clone());
-            tools::ui::register(&mut registry, catalog.clone(), ui_model);
+            let control = settings.models.control.clone();
+            let control_model: tools::screen::CurrentModelFn = if control.is_empty() {
+                ui_model.clone()
+            } else {
+                Arc::new(move || Box::pin(std::future::ready(control.clone())))
+            };
+            tools::camera::register(&mut registry, &settings, catalog.clone(), current_model_fn.clone());
+            tools::screen::register(&mut registry, catalog.clone(), current_model_fn.clone(), data.clone());
+            tools::draw::register(&mut registry, catalog.clone(), control_model.clone());
+            tools::guide::register(&mut registry, catalog.clone(), control_model.clone());
+            tools::ui::register(&mut registry, catalog.clone(), control_model, current_model_fn);
             crate::gestures::register(&gestures, &mut registry);
             tools::web::register(&mut registry, settings.server.port);
             tools::security::register(&mut registry, &settings.server.host);
-            crate::connectors::agents::register(&crate::connectors::agents::Connectors::new(&settings, Some(bus.clone())), &mut registry);
+            crate::connectors::agents::register(&connectors, &mut registry);
             crate::connectors::router::register(&mut registry, settings.budget.clone());
             if let Some(memory) = &memory {
                 tools::memory_tools::register(&mut registry, memory.clone());
@@ -277,6 +313,21 @@ impl Runtime {
             tools::voice_profile::register(&mut registry, &settings, &data);
             crate::connectors::telegram::register(&mut registry, telegram.clone());
             crate::connectors::twring::register(&mut registry, twring.clone());
+            tools::face::register(&mut registry, face, camera);
+            tools::guard::register(&mut registry, guard.clone());
+            crate::life::meetings::register(&meetings, &mut registry);
+            crate::life::breaks::register(&breaks, &mut registry);
+            crate::studio::tools::register(&studio, &mut registry);
+            crate::studio::tools::register_director(&director, &mut registry);
+            crate::games::tools::register(&games, &mut registry);
+            tools::youtube::register(&mut registry, quick.clone());
+            for register in [
+                tools::android::register, tools::cleanup::register, tools::git::register, tools::hardware::register,
+                tools::lan::register, tools::market::register, tools::messages::register, tools::power_profile::register,
+                tools::settings_undo::register, tools::smart_home::register,
+            ] {
+                register(&mut registry);
+            }
         }
         let hermes = HermesRuns::new(HermesService::new(settings.hermes.clone(), &data, Some(bus.clone())), &registry, memory.clone());
         if settings.tools.enabled {
@@ -313,14 +364,14 @@ impl Runtime {
 
         let assistant = Arc::new(Assistant::new(
             settings.clone(), catalog.clone(), bus.clone(), tools.clone(), memory.clone(), "web", Some(model),
-        ));
+        ).with_instant());
         let _ = screen_assistant.set(Arc::downgrade(&assistant));
         assistant.load_history(None).await;
         meta.attach(&assistant);
         // Quick asks are silent: their own bus, so no tab speaks or shows them; no memory.
         let silent = Arc::new(Assistant::new(
             settings.clone(), catalog.clone(), EventBus::new(), tools.clone(), None, "silent", None,
-        ));
+        ).with_instant());
 
         let security = tools::security::PostureCache::new(&settings.server.host, permissions_for_security);
         Ok(Arc::new(Self {
@@ -355,6 +406,13 @@ impl Runtime {
             profile,
             gestures,
             voice_credits: Default::default(),
+            guard,
+            meetings,
+            breaks,
+            desk,
+            studio,
+            director,
+            games,
             life,
             quick,
             chat_lock: Mutex::new(()),
@@ -366,6 +424,9 @@ impl Runtime {
     /// Before the program ends: work cut short now can be continued after the restart.
     pub async fn close(&self) {
         self.gestures.stop();
+        self.guard.stop();
+        self.studio.close();
+        self.meetings.close().await;
         self.scheduler.close();
         self.research.close();
         self.monitor.close();
@@ -385,6 +446,7 @@ impl Runtime {
     /// What a long-running Jarvis keeps doing in the background: connect the MCP servers
     /// (their tools arrive when they are ready) and keep the document index fresh.
     pub fn start_services(&self) {
+        tokio::spawn(crate::tools::ui::turn_on_accessibility());
         // A copy of the memory and profile once a day (the last seven kept); faded and
         // expired memories go to the archive (checked every hour, as Jarvis may run for days).
         let (data, incognito) = (self.settings.app.data_path(), self.tools.incognito.clone());
@@ -425,6 +487,8 @@ impl Runtime {
         if self.settings.raw.get("desktop").and_then(|d| d.get("island")).and_then(|i| i.as_bool()).unwrap_or(false) {
             crate::point::keep_running("--island");
         }
+        tools::hardware::start(self.desk.clone(), self.bus.clone());
+        self.breaks.start(self.life.proactive.clone(), self.bus.clone());
         self.start_telegram();
         if let Some(link) = self.twring.clone().filter(|link| link.ready()) {
             let notifier = crate::connectors::twring::TwringNotifier::new(link, self.bus.clone(), &self.settings.twring);
@@ -466,12 +530,18 @@ impl Runtime {
         let chat = Arc::new(Assistant::new(
             self.settings.clone(), self.catalog.clone(), EventBus::new(), self.tools.clone(),
             self.memory.clone(), "telegram", None,
-        ));
+        ).with_instant());
         let permissions = Some(self.tools.permissions.clone());
         use crate::connectors::telegram::TelegramBot;
-        let Some(bot) = TelegramBot::from_env(chat.clone(), permissions, self.bus.clone(), &config.notify) else {
+        let Some(bot) = TelegramBot::from_env(chat.clone(), permissions, self.bus.clone(), &self.desk.notify()) else {
             return;
         };
+        bot.attach(crate::connectors::telegram::Desk {
+            registry: self.tools.clone(),
+            ears: crate::voice::listen::ears(&self.settings, &self.settings.app.data_path()),
+            camera: tools::camera::device(&self.settings),
+        });
+        let desk = self.desk.clone();
         let (model, main, bus, slot) =
             (config.model.clone(), self.assistant.clone(), self.bus.clone(), self.telegram.clone());
         tokio::spawn(async move {
@@ -485,6 +555,8 @@ impl Runtime {
                 return;
             }
             chat.load_history(None).await;
+            // They may have been changed while it was connecting.
+            bot.set_notify(&desk.notify());
             *slot.write().unwrap() = Some(bot);
         });
     }
@@ -504,7 +576,13 @@ impl Runtime {
                         let spoken = match event["type"].as_str() {
                             Some("timer") => event["message"].as_str().map(str::to_string),
                             Some("reminder") => event["text"].as_str().map(|text| format!("تذكير: {text}")),
+                            Some("meeting_done") if event["state"] == "done" => event["title"].as_str().map(|title| format!("ملخص {title} جاهز في ملاحظاتك")),
+                            Some("hardware_hot" | "break_reminder") => event["text"].as_str().map(str::to_string),
                             Some("digest_speak") => event["text"].as_str().map(str::to_string),
+                            // The guide's steps, and a call done later that failed or was missed.
+                            Some("guide") => event["say"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
+                            Some("later_done") if event["ok"] == false => event["text"].as_str().map(str::to_string),
+                            Some("later_missed") => event["text"].as_str().map(str::to_string),
                             _ => None,
                         };
                         let Some(spoken) = spoken else { continue };
@@ -641,14 +719,13 @@ impl Runtime {
     }
 }
 
-/// The digest's audio, in the voice the user chose.
-/// One or two sentences on what changed in a watched page, by the active model.
 /// What the assistant is called (the app's name and the one the user gave it).
 pub fn assistant_names(settings: &Settings) -> Vec<String> {
     let identity = crate::voice::identity::resolve(settings, &crate::assistant::load_profile(settings));
     vec![settings.app.name.clone(), identity.assistant_name]
 }
 
+/// One or two sentences on what changed in a watched page, by the active model.
 fn change_describer(model: Arc<QuickModel>) -> Describe {
     Arc::new(move |label, before, after| {
         let model = model.clone();
@@ -663,6 +740,21 @@ fn change_describer(model: Arc<QuickModel>) -> Describe {
     })
 }
 
+/// Reads the studio's texts, in a voice chosen for one text or in the user's own choice.
+fn studio_narrator(settings: &Settings) -> crate::studio::sound::Narrator {
+    let settings = settings.clone();
+    Arc::new(move |text, voice| {
+        let settings = settings.clone();
+        Box::pin(async move {
+            let identity = crate::voice::identity::resolve(&settings, &crate::assistant::load_profile(&settings));
+            let identity = if voice.is_empty() { identity } else { identity.with_voice(&voice)? };
+            let clip = crate::voice::tts::TtsEngine::new(settings, None).render(&text, &identity).await;
+            clip.ok_or_else(|| "no voice could read the text".to_string())
+        })
+    })
+}
+
+/// The digest's audio, in the voice the user chose.
 fn speech_renderer(settings: &Settings) -> Renderer {
     let settings = settings.clone();
     Arc::new(move |text| {

@@ -124,8 +124,9 @@ pub fn register(registry: &mut Registry) {
     registry.add(
         Tool::new(
             "run_shell",
-            "Run a shell command with /bin/sh and return its output. Use for anything the \
-             dedicated tools do not cover (git, package managers, quick scripts). Read-only \
+            "Run a shell command with /bin/sh and return its output. The last \
+             resort, only for what no other tool you have does (package managers, quick scripts): \
+             never for the time, sums, files or settings when a tool for it is listed. Read-only \
              commands run at once; commands that change something ask the user. Runs isolated: \
              no internet (set network=true when needed), secrets hidden, writes only in cwd.",
             json!({"type": "object", "properties": {

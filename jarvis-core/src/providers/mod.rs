@@ -65,6 +65,9 @@ pub struct ToolCall {
     pub id: String,
     pub name: String,
     pub arguments: Value,
+    /// Gemini's sealed reasoning behind the call: it must come back with the result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -130,8 +133,9 @@ impl ToolSpec {
     pub fn as_anthropic(&self) -> Value {
         json!({"name": self.name, "description": self.description, "input_schema": self.params()})
     }
+    /// `parametersJsonSchema` takes any JSON Schema; `parameters` only a part of it.
     pub fn as_gemini(&self) -> Value {
-        json!({"name": self.name, "description": self.description, "parameters": self.params()})
+        json!({"name": self.name, "description": self.description, "parametersJsonSchema": self.params()})
     }
 }
 
@@ -193,10 +197,11 @@ pub fn split_system(messages: &[Message]) -> (String, Vec<Message>) {
     (system.join("\n\n"), rest)
 }
 
+/// Answers are streamed: the timeout is for silence, not for a long answer that is still coming.
 pub(crate) fn client(cfg: &ProviderConfig) -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs_f64(cfg.timeout.max(5.0)))
+        .read_timeout(std::time::Duration::from_secs_f64(cfg.timeout.max(5.0)))
         .build()
         .unwrap_or_default()
 }
@@ -299,6 +304,20 @@ impl Catalog {
             ProviderError::new(name, format!("unknown provider {name:?} (configured: {})", known.join(", ")))
         })?;
         Ok((provider.clone(), model.to_string()))
+    }
+
+    /// Which tools to send `provider`'s models, where `setting` is `[tools] profile`. Local
+    /// models and coding agents get the lean list, the others every tool, unless their own
+    /// settings say which.
+    pub fn tools_profile<'a>(&'a self, provider: &dyn Provider, setting: &'a str) -> &'a str {
+        if setting != "auto" {
+            return setting;
+        }
+        match self.configs.get(provider.name()).map(|c| c.tools_profile.as_str()) {
+            Some(own) if !own.is_empty() => own,
+            _ if writes_calls_as_text(provider.kind()) => "core",
+            _ => "full",
+        }
     }
 
     /// Why `name` cannot be called: its key is missing (or it is not configured at all).
@@ -473,7 +492,7 @@ pub fn text_tool_calls(text: &str, known: impl Fn(&str) -> bool) -> Vec<ToolCall
         if !known(name) {
             return vec![];
         }
-        calls.push(ToolCall { id: format!("text_{index}"), name: name.into(), arguments: parse_arguments(&payload["arguments"]) });
+        calls.push(ToolCall { id: format!("text_{index}"), name: name.into(), arguments: parse_arguments(&payload["arguments"]), signature: None });
     }
     calls
 }
@@ -488,6 +507,20 @@ mod tests {
 
     fn names(calls: &[ToolCall]) -> Vec<(&str, Value)> {
         calls.iter().map(|c| (c.name.as_str(), c.arguments.clone())).collect()
+    }
+
+    #[test]
+    fn each_provider_gets_its_tools_list() {
+        let mut settings = Settings::default();
+        settings.providers.clear();
+        for (name, kind, own) in [("local", "ollama", ""), ("api", "openai", ""), ("gemini", "gemini", "core")] {
+            let cfg = ProviderConfig { kind: kind.into(), tools_profile: own.into(), ..Default::default() };
+            settings.providers.insert(name.into(), cfg);
+        }
+        let catalog = Catalog::new(&settings);
+        let profile = |name: &str, setting: &'static str| catalog.tools_profile(catalog.providers[name].as_ref(), setting).to_string();
+        assert_eq!(["local", "api", "gemini"].map(|n| profile(n, "auto")), ["core", "full", "core"]);
+        assert_eq!(profile("gemini", "full"), "full");
     }
 
     #[test]

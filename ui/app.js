@@ -123,6 +123,9 @@
     });
     $("sidebar")?.classList.remove("open");
     window.JarvisExtras?.onViewChange(viewName);
+    window.JarvisDesk?.onViewChange(viewName);
+    window.JarvisStudio?.onViewChange(viewName);
+    window.JarvisGames?.onViewChange(viewName);
     loadViewData(viewName);
   }
 
@@ -270,6 +273,12 @@
         window.JarvisSections?.loadCouncil();
       } else if (viewName === "proactive") {
         window.JarvisSections?.loadProactiveApps();
+      } else if (viewName === "desk") {
+        await window.JarvisDesk?.open();
+      } else if (viewName === "studio") {
+        await window.JarvisStudio?.open();
+      } else if (viewName === "games") {
+        await window.JarvisGames?.open();
       } else {
         await window.JarvisExtras?.loadView(viewName);
       }
@@ -994,6 +1003,17 @@
     // Forward to modular controllers
     window.JarvisVoiceModel?.handleEvent(msg);
     window.JarvisExtras?.handleEvent(msg);
+    window.JarvisDesk?.handleEvent(msg);
+    window.JarvisStudio?.handleEvent(msg);
+    window.JarvisGames?.handleEvent(msg);
+    if (type === "studio_open") switchView("studio");
+    if (type === "studio_done") {
+      const { id, prompt, video } = msg.sound || msg.picture;
+      const kind = msg.sound ? "sounds" : video ? "videos" : "pictures";
+      const url = `/api/studio/${kind}/${encodeURIComponent(id)}`;
+      state.messages.push({ role: "assistant", content: prompt, attachments: [{ url, name: prompt, image: kind === "pictures", video: kind === "videos", audio: kind === "sounds" }] });
+      V.renderChat(state.messages, state.streaming, chatHandlers());
+    }
     if (String(type || "").startsWith("council")) {
       window.JarvisSections?.handleCouncilEvent(msg);
     }

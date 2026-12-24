@@ -17,7 +17,7 @@ fn desktop_app() -> Option<PathBuf> {
     which("jarvis-desktop")
 }
 
-/// Start `jarvis-desktop <flag>` (`--overlay`, `--island`), and start it again if it ends
+/// Start `jarvis-desktop <flag>` (`--overlay`, `--island`) once the desktop is up, and start it again if it ends
 /// (at most once every 30 s).
 pub fn keep_running(flag: &'static str) {
     let Some(app) = desktop_app() else {
@@ -26,6 +26,7 @@ pub fn keep_running(flag: &'static str) {
     };
     tokio::spawn(async move {
         loop {
+            super::x11::wait_for_display(None).await;
             let started = Instant::now();
             let child = tokio::process::Command::new(&app)
                 .arg(flag)
@@ -54,6 +55,8 @@ pub enum Shown {
     Point(String),
     Card { seconds: u64 },
     NoCard,
+    /// Marks Jarvis drew, to show for some seconds (0: taken away).
+    Drawing { seconds: u64 },
     /// A hand in view in gesture mode (false: it went).
     Hand(bool),
 }
@@ -75,6 +78,9 @@ pub async fn follow(url: &str, token: &str, mut on_event: impl FnMut(Shown)) -> 
                 on_event(Shown::Card { seconds: event["seconds"].as_u64().unwrap_or(10) })
             }
             Some("card" | "caption") => on_event(Shown::NoCard),
+            Some("draw") => on_event(Shown::Drawing {
+                seconds: if event["phase"] == "show" { event["seconds"].as_u64().unwrap_or(15) } else { 0 },
+            }),
             Some("hand") => on_event(Shown::Hand(event["hidden"] != true)),
             _ => {}
         }

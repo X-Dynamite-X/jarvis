@@ -89,9 +89,12 @@ start.
 | `tools/documents.rs` | `file_ask` (PDF through `pdftotext`; Word, Excel and PowerPoint read directly) and `fact_check` |
 | `life/` | notes, reminders (`when.rs` reads the time in a sentence), tasks, modes, calendar, Gmail inbox, morning digest, proactive offers |
 | `google/` | Google sign-in (PKCE, loopback), the refresh token in the keyring (shared with Jarvis) |
+| `studio/` | the picture studio: model cards (`models.rs`), the engine (`engine.rs`), changing one place (`area.rs`), films (`video.rs`), what was made (`library.rs`), tools |
 | `quick.rs` | the small model for short jobs (sorting mail, the digest) |
+| `instant.rs` | plain commands done without a model, and the words that stop a turn |
 | `tools/hints.rs` | the lean, request-filtered tool list for local models |
-| `server/` | the dashboard API (token, host and origin checks); `life_routes.rs`, `desktop_routes.rs`, `google_routes.rs`, `day_routes.rs` (digest, proactive, quick ask) |
+| `games/` | the game studio: Godot and its box (`engine.rs`, `probe.gd`), who writes the code (`writer.rs`), the levels a game begins as (`start/`), tools |
+| `server/` | the dashboard API (token, host and origin checks); `life_routes.rs`, `desktop_routes.rs`, `desk_routes.rs`, `studio_routes.rs`, `games_routes.rs`, `google_routes.rs`, `day_routes.rs` (digest, proactive, quick ask) |
 | `import.rs` | the one-time copy from Jarvis |
 | `jarvis-desktop/` | the Tauri window and tray |
 | `ui/` | Jarvis's dashboard, built into the program |
@@ -177,6 +180,59 @@ but turns Arabic numbers wrong ("ساعة عشرة" → "19"), so it is not used
 and OpenMP are not quicker. `[voice] stt_engine = "groq"` is quicker again, but sends the
 audio over the internet.
 
+**Arabic in a tenth of a second.** With `speech_language = "ar"`, a small model hears each
+sentence first, on this machine, in about 0.1 s. Its text is used only when it is sure of
+every word; Whisper hears the rest as before, and always hears the "yes" or "no" that
+allows an action. On 25 new made-up dialect sentences (edge voices) it took 10, with two
+small slips ("هلق" → "هل", "شو في" → "شوفي"). It writes ه for ة and leaves hamzas out.
+Make it once with `scripts/quick_stt_model.py` (175 MB; the script says what it needs), or
+turn it off with `[voice] stt_quick = false`. It is Lemura's dialect fine-tune
+(lemuralabs/lemura-arabic-asr-lite) of NVIDIA's Arabic FastConformer, made 8-bit; both are
+CC-BY-4.0.
+
+**The end of a sentence** is 0.7 s of silence, or 0.75 s of a steady sound well under your
+voice: a fan close to the microphone no longer records on to the 20 s limit.
+
+**After a reply** to "Hey Jarvis" the microphone stays open 4 s for the next question, without
+the wake word (`[voice] follow_up_s`; "لا تخليني قول جارفيس كل مرة" or Settings turn it on and
+off). **The wake word** needs two frames in a row (`wake_frames = 2`) and then rests 1.5 s, so a
+single loud sound or the end of Jarvis's own reply wakes nothing. **Jarvis's own voice** can be
+made quieter than the computer ("وطي صوتك": `listening_settings`), which leaves the system
+volume as it is.
+
+## Commands without a model
+
+A whole sentence with one plain meaning is done at once, by voice or in the chat, in Arabic
+or English; a model is not asked:
+
+| Say | Does |
+|---|---|
+| وقف الموسيقى، شغل الموسيقى، الأغنية التالية / السابقة | the media player |
+| ارفع / وطي الصوت (شوي، كتير)، اضبط الصوت على 50، اكتم الصوت | the volume: steps of 10, 5 or 25 |
+| ارفع / اخفض السطوع | the brightness |
+| اقفل الشاشة، صور الشاشة، افتح فايرفوكس | lock, screenshot, an app by its exact name |
+| **وقف**، توقف، إلغاء، stop, cancel | stops the answer being prepared; else pauses (or cancels) the background task; else "وقف" pauses the music |
+
+Anything else ("ارفع الصوت بعشرين", "لا توقف الموسيقى") goes to the model, and so does a
+command that failed. Permissions and the audit are the same as for a model's calls. The voice
+loop does not listen while Jarvis thinks: stop it then from the chat.
+
+This, the end of a sentence under noise, and the choice of an element's action come from ideas
+in Freefall (MIT).
+
+**Later, and by themselves:**
+- *Do it later:* "اقفل الشاشة بعد ساعة", "pause the music at 23:00" (`do_later`). A reminder
+  only tells you; this does the thing. If it needs a question, the question is asked now and
+  says when; at that time it runs as you allowed it. Kept across restarts; one whose time passed
+  more than 10 minutes ago while Jarvis was off is not run, and you are told.
+- *Modes that start by themselves* (`mode_trigger`): when you say a phrase ("وقت الدراسة"), or
+  when Jarvis starts, the charger or headphones go in or out, or an app opens. A phrase is the
+  whole sentence and needs no model.
+- *Closing many windows:* the third window closed within a minute asks first.
+
+These, the guide below and the listening after a reply come from ideas in Dexter (a closed
+app for streamers): ideas only, no code.
+
 ## Point and ask
 
 Hold **Right Ctrl**, say what you want, and circle things on the screen with the mouse
@@ -199,6 +255,32 @@ the turn. A short tap does nothing.
 - **Limits:** X11 only. The key is read through XInput2 and never taken from other apps.
 - **In the conversation:** your words and the pictures are kept with it. Where each
   picture sits on the screen is told to the model only.
+
+## Show me where, and taking over
+
+- **Drawing on the screen:** ask "where do I click to export?" and Jarvis circles it over the
+  app (`screen_draw`: circles, boxes, arrows, lines, notes). It finds the target by its name
+  in the accessibility tree, then by OCR, then with the vision model. Clicks go through the
+  drawing, and it goes away by itself. Needs the overlay above; off in incognito mode.
+- **A guide while you do it yourself:** "علّمني كيف أضيف حساباً في Thunderbird" and Jarvis
+  watches the screen, says each next step and circles where it is, until the job is done
+  (`screen_guide`). It presses nothing. The screen is looked at every 1.5 s, but the model only
+  when the screen changed and held still, or once when a step waits 40 s; at most 80 looks or
+  15 minutes. "وقف" ends it. Off in incognito mode.
+- **Taking over:** while Jarvis clicks or types, move the mouse, click, or press Esc twice
+  and it stops, until your next message. Its own clicks never count as yours, and the mouse
+  is free while a confirmation waits. X11 only.
+- **Sensitive actions:** Enter, Shift+Delete, buttons such as Send or Delete, and clicks on
+  something unnamed ask even in an app you allowed Jarvis to control. Only the `full`
+  permission mode runs them without asking.
+- **Dialogs:** an OK button means what its dialog asks. In one that speaks of deleting,
+  sending or paying, every button but Cancel asks first, and the question quotes the dialog.
+- **Browsers and VS Code:** Jarvis turns accessibility on when it starts; VS Code must be
+  opened after that. Chromium browsers (Brave, Chrome…) show their buttons and pages only when
+  Jarvis opens them itself, for it adds `--force-renderer-accessibility`.
+- **Speed:** `ui_goal` plans every step the screen allows in one model call, so the model's
+  own speed decides. Set `[models] control` to a quick one; the conversation's model goes on
+  if it fails. To skip a question per press, give the app "control" in the apps list.
 
 ## Hand gestures
 
@@ -246,6 +328,30 @@ Turn it on by voice ("شغّل الإيماءات"), with the island's hand butt
   the action of each gesture marked * (see the list in `config/jarvis.toml`).
 - **Limits:** X11 only.
 
+## Meetings, guard, phone and home
+
+The dashboard's **Devices & Guard** page holds the buttons for these: the guard and its alarm
+pictures, your face, recordings and their summaries, the watches, and the state of the phone,
+Telegram and the smart home. Break, heat, game and Telegram notice settings saved there take
+effect at once and win over `jarvis.toml` (they are kept in `<data>/desk.json`).
+
+| Say | Tools | Notes |
+|---|---|---|
+| "record this meeting" / «سجل الاجتماع» | `meeting_start`, `meeting_stop`, `meeting_list`, `meeting_transcribe` | microphone and computer sound → transcript → summary, decisions and tasks as a note. `meeting_transcribe` does the same for any audio or video file. Tell the others they are recorded. |
+| "guard my desk" / «احرس الجهاز» | `guard`, `face_id` | locks the screen; a picture of whoever comes goes to your Telegram. Enrol your face so that you raise no alarm. Unlocking ends it. |
+| "look at me" / «شو بإيدي؟» | `camera_look` | one picture, not kept |
+| "summarise this video" | `video_summary` | YouTube captions, through `yt-dlp` |
+| "what fills the disk?" | `disk_report`, `disk_clean` | cleaning always asks, and only empties a fixed list of caches and the trash |
+| "my phone's battery" | `android_status`, `android_files`, `android_screen`, `android_install` | a phone with USB debugging, through `adb` and `scrcpy` |
+| "turn the lamp off" | `home_devices`, `home_control` | Home Assistant: `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN` in `.env` |
+| "who is on my Wi-Fi?" | `lan_devices`, `speed_test`, `site_certificate`, `bluetooth_scan` | |
+| "tell me if bitcoin moves 5%" | `watch_add`, `market_price` | watches: page, site, price, news, coin, stock, ci, release, advisory |
+| "write to Ahmad on WhatsApp" | `message_person` | a draft only: you press send |
+| "what did I change?" | `git_look`, `git_commit` | never pushes |
+| "how hot is the processor?" | `hardware_status`, `power_profile`, `undo_setting`, `break_reminder` | `[hardware]`, `[breaks]` and `[desktop] game_performance` in the config |
+
+Telegram also takes pictures and voice notes, and `/status`, `/screen`, `/camera`, `/lock`.
+
 ## Memory graph and Obsidian
 
 Memory works like a knowledge graph. When nothing has been said for a while
@@ -286,6 +392,110 @@ in it. In later questions the model is told where they are, and looks at a pictu
 with `image_look`, which also works for any picture on disk. Deleting or clearing the
 conversation deletes them. In incognito mode, files are kept in a temporary folder and
 pictures are not kept at all.
+
+## Local studio
+
+Pictures, videos, sounds and whole films made on this computer with the open-source
+[stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT), on the
+dashboard's Studio page or by asking Jarvis (tools `image_generate`, `image_change`,
+`video_generate`, `film_make`, `sound_make`, `video_sound`, `film_direct`, `studio`). Build its `sd-server` with `-DSD_VULKAN=ON` and set its path in `[studio]`.
+
+- **New picture:** a description, a style, a shape, a size and a model.
+- **Change one thing:** paint the place, or let Jarvis find it. Only that place is pasted
+  on the original; every pixel outside it stays as it was. Changing the background, the
+  style or the light redraws the whole picture.
+- **Film (Video tab):** pictures and clips joined in the order you choose, with a moving
+  camera, soft changes and a sound of yours. ffmpeg does it in seconds, with no model; one
+  picture alone is animated. A part of another shape is shown whole, on a blurred copy.
+- **Clip (Video tab):** a short video drawn by a model from a description (and from a first
+  picture, if the model can). FastWan 2.2 does it by default. On an Iris Xe one second at
+  512 × 288 took about a minute and five seconds at 832 × 480 about half an hour, so Jarvis
+  tells the time, from the last clip, and asks first.
+- Videos are kept as H.264 MP4.
+- **Sound (Sound tab):** music and songs ([acestep.cpp](https://github.com/ServeurpersoCom/acestep.cpp)
+  with ACE-Step 1.5), sound effects ([sa3.cpp](https://github.com/betweentwomidnights/sa3.cpp) with
+  Stable Audio 3 Small SFX) and texts read by Jarvis's voices. Any of them, or a file of yours, can
+  be laid under a video; music goes quiet under speech. 30 seconds of music took about a minute
+  and a half on an Iris Xe, an effect about ten seconds. Build both programs with Vulkan and set
+  `acestep` and `sa3` in `[studio]`.
+- **Director (Director tab, or just ask):** one wish becomes a film. Jarvis writes the shots down
+  and tells the time; after your yes it draws, animates and looks at each shot, makes a wrong
+  picture once more, adds narration, effects and music, and joins it all. A film that was
+  stopped goes on where it was, and one shot can be made anew. The shots are looked at by the
+  `vision` model of the config, else by the conversation's model; if neither sees, you judge.
+- **One at a time:** pictures and videos wait their turn. The engine starts when needed and stops
+  after `idle_minutes`, which frees its memory.
+
+**Another model:** put its files in `models_dir`, then Studio → Models → Add a model:
+choose its files, steps, guidance and sizes, and tick "It can change pictures" or "It makes videos".
+One choice each says which model creates pictures, changes them and makes videos. They count
+at once, with no restart and no change in the code. The built-in models are in
+`models/studio/cards.json`; yours and your choices in `<data>/studio/models.json`. Any
+model stable-diffusion.cpp runs can be added.
+
+The models are too big for git, so they are downloaded apart (about 28 GB in all):
+
+| File | For | Size |
+|---|---|---|
+| `flux-2-klein-4b-Q4_0.gguf` | pictures: FLUX.2 klein 4B | 2.46 GB |
+| `flux2-vae.safetensors` | pictures: VAE of FLUX.2 klein | 0.34 GB |
+| `z_image_turbo-Q4_0.gguf` | pictures: Z-Image Turbo | 3.68 GB |
+| `ae.safetensors` | pictures: VAE of Z-Image Turbo | 0.34 GB |
+| `Qwen3-4B-Q4_K_M.gguf` | pictures: reads the prompt for both models | 2.50 GB |
+| `wan2.1_t2v_1.3B_fp16.safetensors` | video: Wan 2.1 1.3B | 2.84 GB |
+| `wan_2.1_vae.safetensors` | video: VAE of Wan 2.1 | 0.25 GB |
+| `umt5-xxl-encoder-Q4_K_M.gguf` | video: reads the prompt for both video models | 3.66 GB |
+| `FastWan2.2-TI2V-5B-q6_k.gguf` | video: FastWan2.2 5B, from words or a picture | 4.21 GB |
+| `wan2.2_vae.safetensors` | video: VAE of FastWan2.2 | 1.41 GB |
+| `taew2_2.safetensors` | video: light decoder of FastWan2.2, used in place of the VAE | 0.02 GB |
+| `music/acestep-v15-turbo-Q8_0.gguf` | sound: ACE-Step 1.5 Turbo: makes the music | 2.55 GB |
+| `music/acestep-5Hz-lm-1.7B-Q8_0.gguf` | sound: ACE-Step 1.5: plans the song | 1.98 GB |
+| `music/Qwen3-Embedding-0.6B-Q8_0.gguf` | sound: reads the description for ACE-Step 1.5 | 0.78 GB |
+| `music/vae-BF16.gguf` | sound: VAE of ACE-Step 1.5 | 0.34 GB |
+| `effects/stable-audio-3-small-sfx-dit-0.5B-v1.0-Q8_0.gguf` | sound: Stable Audio 3 Small SFX: makes the sound | 0.49 GB |
+| `effects/stable-audio-3-small-sfx-same-s-v1.0-Q8_0.gguf` | sound: decoder of Stable Audio 3 Small SFX | 0.12 GB |
+| `effects/stable-audio-3-small-sfx-conditioner-v1.0-F32.gguf` | sound: the length of a Stable Audio 3 sound | 0.00 GB |
+| `effects/t5gemma-b-b-ul2-encoder-0.3B-v1.0-Q8_0.gguf` | sound: reads the description for Stable Audio 3 | 0.30 GB |
+| `effects/t5gemma-b-b-ul2-v1.0-vocab.gguf` | sound: vocabulary of the same reader | 0.01 GB |
+
+```bash
+python3 scripts/studio_models.py                # download what is missing, check each file
+python3 scripts/studio_models.py --only image   # only the picture models
+python3 scripts/studio_models.py --list         # names, sizes, licences and links
+python3 scripts/studio_models.py --check        # check the files already here
+```
+
+They go to `~/my-ai/studio/models` (`--dir` for another folder). The links, fixed
+revisions and SHA-256 sums are in `models/studio/models.json`. The picture and video
+files are listed as Apache 2.0 on Hugging Face, and `taew2_2.safetensors` as MIT on GitHub. The
+music files are MIT. The effects files come under the Stability AI Community License (free below
+one million dollars of yearly revenue), and their T5Gemma reader under the Gemma terms.
+
+## Game studio
+
+Small games made on this computer with [Godot](https://godotengine.org) 4.8 (MIT): say what
+you want on the dashboard's Games page or ask Jarvis (the tool `game`). Install the engine and the
+export templates for Linux and the web (225 MB, no root), and `bubblewrap`, `xvfb` and `git`:
+
+```sh
+python3 scripts/install_godot.py
+```
+
+A game begins as a small level that runs (2D or 3D). For each wish a writer changes its
+code, Godot reads all of it, and Jarvis plays it for six seconds on a screen nobody sees:
+presses each key, takes three pictures and collects the errors with file and line. What is
+wrong goes back to the writer, at most five tries. A model that sees then looks at the
+pictures; without one the page tells you to judge it yourself.
+
+- **The writer** is the conversation's model, or a coding agent (Claude Code, OpenCode…)
+  that you choose. An agent spends from your account, so you are asked each time; Claude Code gets
+  `[connectors] claude_budget_usd` per try, the others have no limit Jarvis can set.
+- **Every game runs in a box** (bubblewrap), also when you play it or open the editor from
+  Jarvis: no network, and no files but its own. An exported game is an ordinary program
+  without that box.
+- **Every wish is a version** in the game's own git history; Undo goes back one.
+- Games are ordinary Godot projects in `[games] folder`; pictures and sounds of the studio can
+  be added to them, and they are exported as a Linux program or a web page.
 
 ## Differences from Jarvis today
 

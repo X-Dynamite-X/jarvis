@@ -4,28 +4,44 @@
 //! arguments), a short human summary for the confirmation, and an async handler. Output
 //! written by someone else (web pages, files, programs) is fenced as untrusted text.
 
+pub mod android;
 pub mod apps;
 pub mod bridge;
 pub mod browser;
 pub mod calc;
+pub mod camera;
+pub mod cleanup;
 pub mod documents;
+pub mod draw;
 pub mod exec;
+pub mod face;
 pub mod files;
+pub mod git;
+pub mod guide;
+pub mod guard;
+pub mod hardware;
 pub mod hints;
+pub mod lan;
+pub mod market;
 pub mod media;
+pub mod messages;
 pub mod office;
 pub mod meta;
 pub mod memory_tools;
 pub mod paths;
+pub mod power_profile;
 pub mod screen;
 pub mod security;
+pub mod settings_undo;
 pub mod shell;
 pub mod shell_policy;
+pub mod smart_home;
 pub mod ui;
 pub mod system;
 pub mod utility;
 pub mod voice_profile;
 pub mod web;
+pub mod youtube;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -220,7 +236,11 @@ pub struct Registry {
     checkpoints: Option<Arc<crate::checkpoints::CheckpointStore>>,
     /// What the apps list allows each app.
     app_policy: Option<apps::AppPolicy>,
+    /// The saved mode a whole sentence starts, if any (`mode_trigger`).
+    phrases: Option<Phrases>,
 }
+
+pub type Phrases = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 impl Registry {
     pub fn new(permissions: PermissionManager, bus: Option<EventBus>) -> Self {
@@ -234,6 +254,7 @@ impl Registry {
             later: Later::default(),
             checkpoints: None,
             app_policy: None,
+            phrases: None,
         }
     }
 
@@ -329,9 +350,19 @@ impl Registry {
     }
 
     pub async fn execute(&self, name: &str, arguments: Value) -> ToolResult {
+        self.execute_as(name, arguments, None).await
+    }
+
+    /// Run a call the user already allowed (`by` says when: a call asked for earlier and
+    /// approved then). Everything else still applies: incognito, the apps list, the audit.
+    pub async fn execute_approved(&self, name: &str, arguments: Value, by: &str) -> ToolResult {
+        self.execute_as(name, arguments, Some(by)).await
+    }
+
+    async fn execute_as(&self, name: &str, arguments: Value, approved: Option<&str>) -> ToolResult {
         let arguments = if arguments.is_object() { arguments } else { json!({}) };
         let mut trail = Trail::default();
-        let result = self.run_call(name, &arguments, &mut trail).await;
+        let result = self.run_call(name, &arguments, &mut trail, approved).await;
         if let Some(log) = self.permissions.audit() {
             log.record(crate::audit::Entry {
                 kind: "call",
@@ -355,6 +386,15 @@ impl Registry {
         self.app_policy = Some(policy);
     }
 
+    pub fn set_phrases(&mut self, phrases: Phrases) {
+        self.phrases = Some(phrases);
+    }
+
+    /// The saved mode that `text`, said whole, starts.
+    pub fn phrase_mode(&self, text: &str) -> Option<String> {
+        self.phrases.as_ref().and_then(|find| find(text))
+    }
+
     /// The installed apps, when the apps list is in use.
     pub fn apps(&self) -> Option<Arc<apps::AppCatalog>> {
         self.app_policy.as_ref().map(|p| p.catalog.clone())
@@ -376,7 +416,7 @@ impl Registry {
         saved.await.ok().flatten()
     }
 
-    async fn run_call(&self, name: &str, arguments: &Value, trail: &mut Trail) -> ToolResult {
+    async fn run_call(&self, name: &str, arguments: &Value, trail: &mut Trail, approved: Option<&str>) -> ToolResult {
         let refuse = |output: &str| ToolResult { ok: false, output: output.into(), untrusted: false };
         let Some(tool) = self.tool(name) else {
             trail.decision = Some("unknown");
@@ -412,6 +452,14 @@ impl Registry {
             (trail.decision, trail.by) = (Some("blocked"), "rule".into());
             return finish(refuse(&format!("refused: {}", assessment.reason)));
         }
+        let hands = crate::takeover::CONTROL.contains(&name).then(|| crate::takeover::current().unwrap_or_default());
+        if let Some(hands) = &hands {
+            hands.watch();
+            if let Some(how) = hands.taken() {
+                (trail.decision, trail.by) = (Some("blocked"), "takeover".into());
+                return finish(refuse(how.for_model()));
+            }
+        }
         let (verdict, app) = match &self.app_policy {
             Some(policy) => policy.judge(name, arguments, assessment.risk).await,
             None => (apps::Verdict::Usual, None),
@@ -421,15 +469,20 @@ impl Registry {
             (trail.decision, trail.by) = (Some("blocked"), "app list".into());
             return finish(refuse(&format!("blocked: {app_name} is switched off for Jarvis in the apps list")));
         }
+        // Moving the mouse to answer a question is not taking over.
+        let asking = hands.clone().or_else(crate::takeover::current).map(|h| h.asking());
         let (approved, by) = if verdict == apps::Verdict::Allow {
             if let Some(bus) = &self.bus {
                 bus.publish("log", json!({"message": format!("{name}: allowed for {app_name} in the apps list")}));
             }
             (true, "app list".to_string())
+        } else if let Some(by) = approved {
+            (true, by.to_string())
         } else {
             let ask = crate::permissions::Ask::default();
             self.permissions.decide(name, arguments, assessment.risk, &summary, ask).await
         };
+        drop(asking);
         (trail.decision, trail.by) = (Some(if approved { "allowed" } else { "denied" }), by);
         if !approved {
             let output = if crate::permissions::unattended().is_some() {
@@ -441,7 +494,11 @@ impl Registry {
         }
         let point = self.save_point(name, arguments, assessment.risk, &summary).await;
         let started = std::time::Instant::now();
-        let run = (tool.handler)(arguments.clone());
+        let handler = (tool.handler)(arguments.clone());
+        let run: BoxFuture<'static, Result<String, String>> = match hands {
+            Some(hands) => Box::pin(stoppable(hands, name == "ui_goal", self.bus.clone(), handler)),
+            None => handler,
+        };
         let outcome = match tool.timeout {
             Some(limit) => match tokio::time::timeout(limit, run).await {
                 Ok(r) => r,
@@ -462,6 +519,34 @@ impl Registry {
         }
         finish(result)
     }
+}
+
+/// Run a call that operates the screen until it ends or the user takes over. One that calls
+/// other tools (`stops_itself`) ends by its own hand, so that their results are recorded.
+async fn stoppable(
+    hands: Arc<crate::takeover::Hands>,
+    stops_itself: bool,
+    bus: Option<EventBus>,
+    handler: BoxFuture<'static, Result<String, String>>,
+) -> Result<String, String> {
+    let handler = crate::takeover::within(hands.clone(), handler);
+    let result = if stops_itself {
+        handler.await
+    } else {
+        tokio::select! {
+            result = handler => result,
+            how = hands.wait_taken() => {
+                crate::takeover::release_keys().await;
+                Err(how.for_model().into())
+            }
+        }
+    };
+    if let (Some(how), Some(bus)) = (hands.taken(), bus) {
+        if hands.announce() {
+            bus.publish("caption", json!({"phase": "show", "text": how.caption(), "seconds": 4}));
+        }
+    }
+    result
 }
 
 /// Argument helpers for handlers.
@@ -492,6 +577,29 @@ pub fn schema(properties: Value, required: &[&str]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_user_takes_over() {
+        let mut reg = Registry::new(PermissionManager::new("full", None, 1.0).unwrap(), None);
+        reg.add(Tool::new("type_text", "", json!({}), Risk::Write, |_| std::future::pending()));
+        reg.add(Tool::new("get_time", "", json!({}), Risk::Read, |_| async { Ok("noon".into()) }));
+        crate::takeover::turn(async {
+            let hands = crate::takeover::current().unwrap();
+            let typing = reg.execute("type_text", json!({}));
+            let hand = async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                hands.take(crate::takeover::Taken::Mouse);
+            };
+            let (typed, ()) = tokio::join!(typing, hand);
+            assert!(!typed.ok && typed.output.contains("took the mouse"), "{}", typed.output);
+            // No more pressing this turn, but the rest still works.
+            assert!(reg.execute("type_text", json!({})).await.output.starts_with("stopped"));
+            assert!(reg.execute("get_time", json!({})).await.ok);
+        })
+        .await;
+        // The next turn starts afresh.
+        crate::takeover::turn(async { assert!(crate::takeover::current().unwrap().taken().is_none()) }).await;
+    }
 
     #[tokio::test]
     async fn permission_and_timeout() {

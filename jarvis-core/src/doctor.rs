@@ -8,6 +8,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use crate::runtime::Runtime;
+use crate::studio::models::Work;
+use crate::studio::Studio;
 use crate::tools::exec::which;
 
 /// The programs the system tools use, and what for.
@@ -84,7 +86,34 @@ fn here(runtime: &Runtime) -> Vec<Check> {
     });
     let service = crate::service::state();
     checks.push(check("Start at login", service != "failed", format!("{} ({})", service, crate::service::UNIT)));
+    checks.push(studio(&runtime.studio));
+    checks.push(studio_sounds(&runtime.studio));
+    checks.push(check("Games", true, runtime.games.engine.missing().unwrap_or_else(|| format!("Godot at {}", runtime.games.engine.program().display()))));
     checks
+}
+
+/// The picture studio: optional, so a missing engine is told but is no fault.
+fn studio(studio: &Studio) -> Check {
+    if !studio.engine.installed() {
+        return check("Studio", true, "no engine ([studio] engine)");
+    }
+    match (studio.models.for_work(Work::Create), studio.models.for_work(Work::Edit)) {
+        (Ok(create), Ok(edit)) => check("Studio", true, format!("creates with {} · changes with {}", create.name, edit.name)),
+        (Err(problem), _) | (_, Err(problem)) => check("Studio", false, problem),
+    }
+}
+
+/// Its sounds: optional too.
+fn studio_sounds(studio: &Studio) -> Check {
+    let ready = |work, does: &str| match studio.sound_models.for_work(work) {
+        Ok(card) => match (studio.programs.missing(card.engine), studio.sound_models.missing(&card).is_empty()) {
+            (Some(program), _) => format!("no {does} ({} is not there)", program.display()),
+            (None, false) => format!("no {does} (files of {} are missing)", card.name),
+            (None, true) => format!("{does} with {}", card.name),
+        },
+        Err(_) => format!("no {does} model"),
+    };
+    check("Studio sounds", true, format!("{} · {}", ready(Work::Music, "music"), ready(Work::Effect, "effects")))
 }
 
 fn connectors(runtime: &Runtime) -> Vec<Check> {

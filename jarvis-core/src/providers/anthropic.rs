@@ -232,7 +232,7 @@ impl Provider for Anthropic {
             }
             if !calls.is_empty() {
                 let done: Vec<ToolCall> = calls.into_values().map(|(id, name, json)| ToolCall {
-                    id, name, arguments: parse_arguments(&Value::String(json)),
+                    id, name, arguments: parse_arguments(&Value::String(json)), signature: None,
                 }).collect();
                 yield Ok(StreamEvent::ToolCalls(done));
             }
@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn tool_turns_are_merged() {
-        let call = ToolCall { id: "t1".into(), name: "x".into(), arguments: json!({"a": 1}) };
+        let call = ToolCall { id: "t1".into(), name: "x".into(), arguments: json!({"a": 1}), signature: None };
         let mut assistant = Message::assistant("");
         assistant.tool_calls = vec![call.clone()];
         let wire = wire_messages(&[Message::user("hi"), assistant, Message::tool(&call, "ok"), Message::user("next")]);

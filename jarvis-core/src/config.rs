@@ -64,6 +64,9 @@ pub struct ProviderConfig {
     pub default_model: String,
     pub prompt_cache: bool,
     pub think: Option<bool>,
+    /// Which tools its models are sent when `[tools] profile` is auto: core (those the request
+    /// asks for) or full. Empty: by the kind of provider.
+    pub tools_profile: String,
     pub keep_alive: Option<String>,
     pub num_thread: Option<i64>,
     pub num_ctx: Option<i64>,
@@ -90,6 +93,7 @@ impl Default for ProviderConfig {
             default_model: String::new(),
             prompt_cache: true,
             think: None,
+            tools_profile: String::new(),
             keep_alive: None,
             num_thread: None,
             num_ctx: None,
@@ -121,6 +125,9 @@ pub struct ModelsConfig {
     pub council_critic: String,
     pub council_judge: String,
     pub vision: String,
+    /// Operates apps (`ui_goal`): a quick one, since it is asked at each look. Empty: `vision`,
+    /// else the conversation's.
+    pub control: String,
     pub summary: String,
     pub max_output_tokens: u32,
 }
@@ -135,6 +142,7 @@ impl Default for ModelsConfig {
             council_critic: "ollama/qwen3:8b".into(),
             council_judge: "ollama/qwen3:8b".into(),
             vision: String::new(),
+            control: String::new(),
             summary: String::new(),
             max_output_tokens: 800,
         }
@@ -242,6 +250,77 @@ impl ObsidianConfig {
         let folder = self.folder.trim().trim_matches('/');
         let folder = if folder.is_empty() || folder.split('/').any(|part| part == "..") { "Jarvis" } else { folder };
         (!self.vault.trim().is_empty()).then(|| expand(self.vault.trim()).join(folder))
+    }
+}
+
+/// The picture studio (`crate::studio`). Which models there are and what each does is not
+/// here but in the dashboard.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StudioConfig {
+    /// stable-diffusion.cpp's `sd-server`.
+    pub engine: String,
+    /// The folder of acestep.cpp's `ace-lm` and `ace-synth` (music).
+    pub acestep: String,
+    /// sa3.cpp's `sa3-generate` (sound effects).
+    pub sa3: String,
+    /// The folder of the model files.
+    pub models_dir: String,
+    /// The engine is stopped after this long without work.
+    pub idle_minutes: u64,
+    /// Put an Arabic description into English (with the conversation's model) first.
+    pub translate: bool,
+}
+
+impl Default for StudioConfig {
+    fn default() -> Self {
+        Self {
+            engine: "~/my-ai/studio/build/bin/sd-server".into(), models_dir: "~/my-ai/studio/models".into(),
+            acestep: "~/my-ai/studio/acestep.cpp/build".into(), sa3: "~/my-ai/studio/sa3.cpp/build-vulkan/bin/sa3-generate".into(),
+            idle_minutes: 10, translate: true,
+        }
+    }
+}
+
+impl StudioConfig {
+    pub fn engine_path(&self) -> PathBuf {
+        expand(self.engine.trim())
+    }
+
+    pub fn models_path(&self) -> PathBuf {
+        expand(self.models_dir.trim())
+    }
+
+    pub fn sound_programs(&self) -> crate::studio::sound::run::Programs {
+        crate::studio::sound::run::Programs { acestep: expand(self.acestep.trim()), sa3: expand(self.sa3.trim()) }
+    }
+}
+
+/// The game studio (`crate::games`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GamesConfig {
+    /// Godot 4; the export templates are in `templates` beside it.
+    pub engine: String,
+    /// Where the games' projects are.
+    pub folder: String,
+    /// The model that writes the code (provider/model); empty = the conversation's.
+    pub model: String,
+}
+
+impl Default for GamesConfig {
+    fn default() -> Self {
+        Self { engine: "~/my-ai/studio/godot/godot".into(), folder: "~/my-ai/studio/games".into(), model: String::new() }
+    }
+}
+
+impl GamesConfig {
+    pub fn engine_path(&self) -> PathBuf {
+        expand(self.engine.trim())
+    }
+
+    pub fn folder_path(&self) -> PathBuf {
+        expand(self.folder.trim())
     }
 }
 
@@ -439,7 +518,7 @@ pub struct TelegramConfig {
     pub enabled: bool,
     /// Empty = the dashboard's active model.
     pub model: String,
-    /// Sent to the phone unasked: reminder, monitor, schedule, schedule_stopped, digest, research.
+    /// Sent to the phone unasked: reminder, monitor, schedule, schedule_stopped, digest, research, meeting, heat.
     pub notify: Vec<String>,
 }
 
@@ -607,6 +686,8 @@ pub struct Settings {
     pub mcp: McpConfig,
     pub knowledge: KnowledgeConfig,
     pub obsidian: ObsidianConfig,
+    pub studio: StudioConfig,
+    pub games: GamesConfig,
     pub budget: BudgetConfig,
     pub telegram: TelegramConfig,
     pub twring: TwringConfig,
@@ -640,6 +721,8 @@ impl Default for Settings {
             mcp: McpConfig::default(),
             knowledge: KnowledgeConfig::default(),
             obsidian: ObsidianConfig::default(),
+            studio: StudioConfig::default(),
+            games: GamesConfig::default(),
             budget: BudgetConfig::default(),
             telegram: TelegramConfig::default(),
             twring: TwringConfig::default(),

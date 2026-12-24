@@ -9,6 +9,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 
 use super::exec::{detach, run, which};
+use super::settings_undo::{remember, Setting};
 use super::{arg_bool, arg_i64, arg_str, schema, Assessment, Registry, Tool};
 use crate::events::EventBus;
 use crate::permissions::Risk;
@@ -94,23 +95,44 @@ async fn get_volume() -> Result<String, String> {
     if out.code != 0 {
         return Ok(failure(&out, "reading volume"));
     }
-    let muted = cmd(&["pactl", "get-sink-mute", "@DEFAULT_SINK@"], 8, None).await;
-    let suffix = if muted.code == 0 && muted.stdout.to_lowercase().contains("yes") { " (muted)" } else { "" };
+    let suffix = if muted().await == Some(true) { " (muted)" } else { "" };
     Ok(format!("{}%{suffix}", percent(&out.stdout).map_or("?".into(), |p| p.to_string())))
 }
 
+async fn muted() -> Option<bool> {
+    let out = cmd(&["pactl", "get-sink-mute", "@DEFAULT_SINK@"], 8, None).await;
+    (out.code == 0).then(|| out.stdout.to_lowercase().contains("yes"))
+}
+
 async fn set_volume(args: Value) -> Result<String, String> {
-    let level = arg_i64(&args, "level", 50).clamp(0, 150);
+    let before = percent(&cmd(&["pactl", "get-sink-volume", "@DEFAULT_SINK@"], 8, None).await.stdout);
+    let level = wanted_volume(&args, before.map(i64::from))?;
     let out = cmd(&["pactl", "set-sink-volume", "@DEFAULT_SINK@", &format!("{level}%")], 8, None).await;
-    Ok(if out.code != 0 { failure(&out, "setting volume") } else { format!("volume set to {level}%") })
+    if let Some(before) = before.filter(|_| out.code == 0) {
+        remember(Setting::Volume(before));
+    }
+    if out.code != 0 { Err(failure(&out, "setting volume")) } else { Ok(format!("volume set to {level}%")) }
+}
+
+/// `level`, or `delta` from what it is now. A step up stops at 100%: only a level goes beyond.
+fn wanted_volume(args: &Value, before: Option<i64>) -> Result<i64, String> {
+    if args["level"].is_null() && !args["delta"].is_null() {
+        let before = before.ok_or("the current volume is unknown")?;
+        return Ok((before + arg_i64(args, "delta", 0)).clamp(0, before.max(100)));
+    }
+    Ok(arg_i64(args, "level", 50).clamp(0, 150))
 }
 
 async fn mute(args: Value) -> Result<String, String> {
     let mode = if arg_bool(&args, "toggle", true) { "toggle".to_string() } else {
         match arg_str(&args, "mode").as_str() { "" => "toggle".into(), m => m.to_string() }
     };
+    let before = muted().await;
     let out = cmd(&["pactl", "set-sink-mute", "@DEFAULT_SINK@", &mode], 8, None).await;
-    Ok(if out.code != 0 { failure(&out, "muting") } else { "audio mute toggled".into() })
+    if let Some(before) = before.filter(|_| out.code == 0) {
+        remember(Setting::Muted(before));
+    }
+    if out.code != 0 { Err(failure(&out, "muting")) } else { Ok("audio mute toggled".into()) }
 }
 
 async fn open_url(args: Value) -> Result<String, String> {
@@ -151,6 +173,58 @@ async fn window(args: Value, flag: &'static str, verb: &'static str) -> Result<S
     }
     let out = cmd(&["wmctrl", flag, &title], 8, None).await;
     Ok(if out.code != 0 { failure(&out, &format!("{verb} {title:?}")) } else { format!("{verb} {title:?}") })
+}
+
+/// Windows closed within `CLOSING_SPELL` of each other count as one clear-out.
+const CLOSING_SPELL: Duration = Duration::from_secs(60);
+/// The window that makes this many in a spell is asked about first: closing many at once
+/// is rarely meant, and an unsaved one is lost.
+const CLOSINGS_ASKED: usize = 3;
+static CLOSED: std::sync::Mutex<Vec<std::time::Instant>> = std::sync::Mutex::new(Vec::new());
+
+/// How many windows were closed in the last spell, the old ones forgotten.
+fn closed_lately(closed: &mut Vec<std::time::Instant>, now: std::time::Instant) -> usize {
+    closed.retain(|at| now.duration_since(*at) < CLOSING_SPELL);
+    closed.len()
+}
+
+fn assess_closing(_: &Value) -> Assessment {
+    let before = closed_lately(&mut CLOSED.lock().unwrap(), std::time::Instant::now());
+    if before + 1 >= CLOSINGS_ASKED {
+        return Assessment { risk: Risk::Write, reason: format!("النافذة رقم {} خلال دقيقة", before + 1), blocked: false };
+    }
+    Assessment::of(Risk::Safe)
+}
+
+async fn close_window(args: Value) -> Result<String, String> {
+    let closed = window(args, "-c", "closed").await?;
+    if !closed.contains("failed") {
+        CLOSED.lock().unwrap().push(std::time::Instant::now());
+    }
+    Ok(closed)
+}
+
+/// A new line typed is Enter pressed: in a chat it sends.
+fn assess_typing(args: &Value) -> Assessment {
+    if arg_str(args, "text").contains(['\n', '\r']) {
+        return Assessment { risk: Risk::Dangerous, reason: "فيه ضغط Enter: قد يرسل أو يؤكد".into(), blocked: false };
+    }
+    Assessment::of(Risk::Write)
+}
+
+/// Enter may send or confirm, Shift+Delete deletes for good.
+fn assess_keys(args: &Value) -> Assessment {
+    let keys = arg_str(args, "keys").to_lowercase();
+    let pressed: Vec<&str> = keys.split(|c: char| c == '+' || c.is_whitespace()).collect();
+    let has = |names: &[&str]| pressed.iter().any(|key| names.contains(key));
+    let reason = if has(&["return", "enter", "kp_enter", "linefeed"]) {
+        "Enter قد يرسل أو يؤكد"
+    } else if has(&["shift", "shift_l", "shift_r"]) && has(&["delete", "kp_delete"]) {
+        "حذف نهائي"
+    } else {
+        return Assessment::of(Risk::Write);
+    };
+    Assessment { risk: Risk::Dangerous, reason: reason.into(), blocked: false }
 }
 
 async fn type_text(args: Value) -> Result<String, String> {
@@ -194,17 +268,29 @@ async fn set_brightness(args: Value) -> Result<String, String> {
     } else {
         format!("{:+}%", arg_i64(&args, "delta", 10))
     };
+    let before = cmd(&["brightnessctl", "get"], 5, None).await.stdout.trim().parse().ok();
     let out = cmd(&["brightnessctl", "set", &target], 5, None).await;
-    Ok(if out.code != 0 { failure(&out, "setting brightness") } else { format!("brightness set to {target}") })
+    if let Some(before) = before.filter(|_| out.code == 0) {
+        remember(Setting::Brightness(before));
+    }
+    if out.code != 0 { Err(failure(&out, "setting brightness")) } else { Ok(format!("brightness set to {target}")) }
 }
 
-async fn lock_screen() -> Result<String, String> {
-    for argv in [vec!["loginctl", "lock-session"], vec!["xflock4"], vec!["dm-tool", "lock"]] {
+/// Lock the screen. `loginctl` says yes even when no locker listens to it, so the
+/// desktop's own command goes first.
+pub async fn lock_screen() -> Result<String, String> {
+    // Asked of the running session: a systemd service is not told XDG_CURRENT_DESKTOP.
+    let xfce = cmd(&["pgrep", "-x", "xfce4-session"], 5, None).await.code == 0;
+    let mut ways = vec![vec!["loginctl", "lock-session"], vec!["xflock4"], vec!["dm-tool", "lock"]];
+    if xfce {
+        ways.swap(0, 1);
+    }
+    for argv in ways {
         if which(argv[0]).is_some() && cmd(&argv, 8, None).await.code == 0 {
             return Ok("screen locked".into());
         }
     }
-    Ok("could not lock the screen".into())
+    Err("could not lock the screen".into())
 }
 
 async fn clipboard_read() -> Result<String, String> {
@@ -378,6 +464,15 @@ async fn network_info() -> Result<String, String> {
     Ok(if lines.is_empty() { "network information unavailable".into() } else { lines.join("\n") })
 }
 
+async fn radio_on(device: &str) -> Option<bool> {
+    if device == "wifi" {
+        let out = cmd(&["nmcli", "radio", "wifi"], 8, None).await;
+        return (out.code == 0).then(|| out.stdout.trim() == "enabled");
+    }
+    let out = cmd(&["rfkill", "--noheadings", "--output", "SOFT", "list", device], 8, None).await;
+    (out.code == 0 && !out.stdout.is_empty()).then(|| out.stdout.lines().any(|l| l.trim() == "unblocked"))
+}
+
 async fn set_radio(args: Value) -> Result<String, String> {
     let device = arg_str(&args, "device").to_lowercase();
     let state = arg_str(&args, "state").to_lowercase();
@@ -393,7 +488,11 @@ async fn set_radio(args: Value) -> Result<String, String> {
     } else {
         return Ok("no tool available to control radios (install network-manager or rfkill)".into());
     };
+    let before = radio_on(&device).await;
     let out = run(&argv, Duration::from_secs(15), None, None, None).await;
+    if let Some(on) = before.filter(|_| out.code == 0) {
+        remember(Setting::Radio { device: device.clone(), on });
+    }
     Ok(if out.code != 0 { failure(&out, &format!("turning {device} {state}")) } else { format!("{device} turned {state}") })
 }
 
@@ -489,9 +588,13 @@ pub fn register(registry: &mut Registry, bus: Option<EventBus>) {
         |_| async { let now = chrono::Local::now(); Ok(now.format("%A %Y-%m-%d %H:%M:%S %Z (UTC%:z)").to_string()) }));
     registry.add(Tool::new("system_info", "Host, OS, kernel, uptime, CPU load, memory and disk.", empty.clone(), Risk::Read, |_| system_info()));
     registry.add(Tool::new("get_volume", "Current output volume (and whether it is muted).", empty.clone(), Risk::Read, |_| get_volume()));
-    registry.add(Tool::new("set_volume", "Set the output volume in percent (0-150).",
-        schema(json!({"level": {"type": "integer", "minimum": 0, "maximum": 150}}), &["level"]), Risk::Safe, set_volume)
-        .with_summary(|a| format!("ضبط الصوت على {}%", arg_i64(a, "level", 50))));
+    registry.add(Tool::new("set_volume", "Set the output volume in percent (0-150), or change it by `delta`.",
+        schema(json!({"level": {"type": "integer", "minimum": 0, "maximum": 150}, "delta": {"type": "integer", "minimum": -100, "maximum": 100}}), &[]), Risk::Safe, set_volume)
+        .with_summary(|a| if a["level"].is_null() && !a["delta"].is_null() {
+            format!("تغيير الصوت {:+}%", arg_i64(a, "delta", 0))
+        } else {
+            format!("ضبط الصوت على {}%", arg_i64(a, "level", 50))
+        }));
     registry.add(Tool::new("mute_audio", "Mute, unmute or toggle the output.",
         schema(json!({"toggle": {"type": "boolean", "default": true}, "mode": {"type": "string", "enum": ["1", "0", "toggle"]}}), &[]), Risk::Safe, mute));
     registry.add(Tool::new("open_url", "Open an http(s) address in the default browser.",
@@ -502,13 +605,16 @@ pub fn register(registry: &mut Registry, bus: Option<EventBus>) {
         schema(json!({"title": {"type": "string"}}), &["title"]), Risk::Safe, |a| window(a, "-a", "focused"))
         .with_summary(|a| format!("إظهار نافذة «{}»", arg_str(a, "title"))));
     registry.add(Tool::new("close_window", "Close a window by (part of) its title.",
-        schema(json!({"title": {"type": "string"}}), &["title"]), Risk::Safe, |a| window(a, "-c", "closed"))
+        schema(json!({"title": {"type": "string"}}), &["title"]), Risk::Safe, close_window)
+        .with_assess(assess_closing)
         .with_summary(|a| format!("إغلاق نافذة «{}»", arg_str(a, "title"))));
     registry.add(Tool::new("type_text", "Type text into the focused window.",
         schema(json!({"text": {"type": "string"}}), &["text"]), Risk::Write, type_text)
+        .with_assess(assess_typing)
         .with_summary(|a| format!("كتابة نص في النافذة الحالية: {}", arg_str(a, "text").chars().take(80).collect::<String>())));
     registry.add(Tool::new("press_keys", "Press a key combination, e.g. ctrl+s or super.",
         schema(json!({"keys": {"type": "string"}}), &["keys"]), Risk::Write, press_keys)
+        .with_assess(assess_keys)
         .with_summary(|a| format!("ضغط المفاتيح {}", arg_str(a, "keys"))));
     registry.add(Tool::new("screenshot", "Save a screenshot to ~/Pictures/Jarvis.",
         schema(json!({"open_after": {"type": "boolean", "default": false}}), &[]), Risk::Safe, screenshot));
@@ -573,6 +679,38 @@ pub fn register(registry: &mut Registry, bus: Option<EventBus>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn many_closed_windows_are_asked_about() {
+        let now = std::time::Instant::now();
+        let mut closed = vec![now - Duration::from_secs(90), now - Duration::from_secs(20), now - Duration::from_secs(5)];
+        assert_eq!(closed_lately(&mut closed, now), 2, "the old one is forgotten");
+        assert_eq!(closed.len(), 2);
+    }
+
+    #[test]
+    fn volume_steps() {
+        let wanted = |args: Value, before| wanted_volume(&args, before);
+        assert_eq!(wanted(json!({"level": 130}), None), Ok(130));
+        assert_eq!(wanted(json!({"delta": 10}), Some(95)), Ok(100));
+        assert_eq!(wanted(json!({"delta": 10}), Some(120)), Ok(120), "a step up never lowers it");
+        assert_eq!(wanted(json!({"delta": -25}), Some(10)), Ok(0));
+        assert!(wanted(json!({"delta": 5}), None).is_err());
+    }
+
+    #[test]
+    fn enter_and_permanent_deletion_always_count_as_dangerous() {
+        let keys = |k: &str| assess_keys(&json!({"keys": k})).risk;
+        for risky in ["Return", "ctrl+Return", "KP_Enter", "shift+Delete", "ctrl+a Return"] {
+            assert_eq!(keys(risky), Risk::Dangerous, "{risky}");
+        }
+        for usual in ["ctrl+s", "Delete", "shift+Tab", "super"] {
+            assert_eq!(keys(usual), Risk::Write, "{usual}");
+        }
+        assert_eq!(assess_typing(&json!({"text": "hello\n"})).risk, Risk::Dangerous);
+        assert_eq!(assess_typing(&json!({"text": "hello"})).risk, Risk::Write);
+    }
+
 
     #[test]
     fn clock_and_terse() {

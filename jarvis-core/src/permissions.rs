@@ -310,19 +310,31 @@ impl PermissionManager {
                 manager.resolve_by(&request.id, answer, &name);
             })
         });
-        let answer = match tokio::time::timeout(self.timeout, rx).await {
+        // Also when the turn that asks is stopped: nobody is asked for nothing.
+        let _question = Question { manager: self, request: &request, confirmer: from_confirmer };
+        match tokio::time::timeout(self.timeout, rx).await {
             Ok(Ok(answer)) => answer,
-            _ => {
-                if self.inner.lock().unwrap().pending.remove(&request.id).is_some() {
-                    self.announce(&request, false);
-                }
-                (false, "timeout".into())
-            }
-        };
-        if let Some(task) = from_confirmer {
+            _ => (false, "timeout".into()),
+        }
+    }
+}
+
+/// A question on the screen; gone with whoever asked it.
+struct Question<'a> {
+    manager: &'a PermissionManager,
+    request: &'a ConfirmationRequest,
+    confirmer: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for Question<'_> {
+    fn drop(&mut self) {
+        let open = self.manager.inner.lock().unwrap().pending.remove(&self.request.id).is_some();
+        if open {
+            self.manager.announce(self.request, false);
+        }
+        if let Some(task) = &self.confirmer {
             task.abort();
         }
-        answer
     }
 }
 

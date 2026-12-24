@@ -242,6 +242,7 @@ impl Provider for OpenAi {
                     id: if c.id.is_empty() { new_call_id() } else { c.id },
                     name: c.name,
                     arguments: parse_arguments(&Value::String(c.arguments)),
+                    signature: None,
                 }).collect();
                 if !done.is_empty() { yield Ok(StreamEvent::ToolCalls(done)); }
             }

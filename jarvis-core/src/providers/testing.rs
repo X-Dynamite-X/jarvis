@@ -35,7 +35,7 @@ pub fn says(text: &str) -> Vec<StreamEvent> {
 
 /// An answer that calls one tool.
 pub fn calls(name: &str, arguments: Value) -> Vec<StreamEvent> {
-    let call = ToolCall { id: format!("c_{name}"), name: name.into(), arguments };
+    let call = ToolCall { id: format!("c_{name}"), name: name.into(), arguments, signature: None };
     vec![StreamEvent::ToolCalls(vec![call]), StreamEvent::Done(Usage::default())]
 }
 

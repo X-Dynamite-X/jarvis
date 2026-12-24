@@ -488,7 +488,7 @@ impl Connectors {
         Ok(clip(&body))
     }
 
-    async fn delegate(&self, agent_name: &str, args: &Value) -> Result<String, String> {
+    pub(crate) async fn delegate(&self, agent_name: &str, args: &Value) -> Result<String, String> {
         let agent = agent_for(agent_name).expect("a known agent");
         let exe = agent.binary().ok_or_else(|| agent.missing())?;
         let prompt = arg_str(args, "prompt").trim().to_string();

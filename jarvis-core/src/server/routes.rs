@@ -343,6 +343,11 @@ async fn chat(State(s): Shared, Json(req): Json<Chat>) -> Response {
     let text = if text.is_empty() { "(see the attachments)".to_string() } else { text };
     let runtime = s.runtime.clone();
     tokio::spawn(async move {
+        // "Stop" does not wait for the turn it stops.
+        if images.is_empty() && files.is_empty() && crate::instant::is_stop(&text) && runtime.assistant.stop(&text, false).await {
+            runtime.voice().interrupt_speech();
+            return;
+        }
         let _turn = runtime.chat_lock.lock().await;
         runtime.bus.set_state("thinking");
         // Errors were already published by the assistant.

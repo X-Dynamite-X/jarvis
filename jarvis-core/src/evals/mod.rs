@@ -24,7 +24,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::assistant::build_system_prompt;
 use crate::config::Settings;
-use crate::providers::{text_tool_calls, writes_calls_as_text, Catalog, Message, Usage};
+use crate::providers::{text_tool_calls, Catalog, Message, Usage};
 use crate::tools::Registry;
 
 const TASKS: &str = include_str!("tasks.jsonl");
@@ -182,7 +182,7 @@ impl Evaluator {
         }
         let messages = vec![Message::system(system), Message::user(task.prompt.clone())];
         let specs = if task.kind == "tool" {
-            let profile = if writes_calls_as_text(provider.kind()) { "core" } else { "full" };
+            let profile = self.catalog.tools_profile(provider.as_ref(), &self.settings.tools.profile);
             self.registry.specs_for(profile, Some(&task.prompt))
         } else {
             vec![]

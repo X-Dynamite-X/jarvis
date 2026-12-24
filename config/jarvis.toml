@@ -43,6 +43,8 @@ api_key_env = "ANTHROPIC_API_KEY"
 type = "gemini"
 base_url = "https://generativelanguage.googleapis.com/v1beta"
 api_key_env = "GEMINI_API_KEY"
+tools_profile = "core"         # only the tools a request asks for: all of them are about 30,000 tokens
+#                              # a message, and the free tier allows 250,000 a minute
 
 [providers.groq]
 type = "openai"
@@ -72,6 +74,9 @@ voice_smart = "ollama/qwen2.5:32b"
 council_worker = "ollama/qwen2.5-coder:7b"
 council_critic = "ollama/qwen3:8b"
 council_judge = "ollama/qwen3:8b"
+control = "gemini/gemini-3.5-flash-lite"   # operates apps and finds things on the screen (it gets
+#                              # the app's elements or a screenshot). About 1 s an answer; "" = the
+#                              # conversation's model, which also goes on when this one fails.
 max_output_tokens = 800      # hard cap per reply (protects latency/cost)
 
 # -------------------------------------------------------------------- voice
@@ -79,8 +84,13 @@ max_output_tokens = 800      # hard cap per reply (protects latency/cost)
 wake_word = "hey_jarvis"
 wake_threshold = 0.55
 wake_chime = true
+wake_frames = 2              # frames in a row above the threshold; then it rests 1.5 s
+follow_up = true             # after a reply, listen once more without the wake word
+follow_up_s = 4              # how long that listening lasts (0-15)
 stt_engine = "local"         # local (faster-whisper) | groq (whisper-large-v3-turbo) | elevenlabs (Scribe)
 stt_model = "large-v3-turbo" # much better Arabic than "small"; use "small" on a slow CPU
+stt_quick = true             # Arabic: a small model answers in 0.1 s when it is sure, else Whisper goes on
+#                              # (made by scripts/quick_stt_model.py; without it Whisper hears everything)
 stt_words = []               # names it keeps mishearing, e.g. ["Laravel", "بيلي إيليش"]
 stt_device = "cpu"
 stt_compute_type = "int8"
@@ -182,6 +192,18 @@ speaker_unsure = 0.45
 # The island: a small bar at the top of the screen (needs jarvis-desktop) with Jarvis's
 # state, what he is saying, and buttons to listen, stop him talking, and focus.
 island = true
+# Full performance while a game is played, then back as it was (needs power-profiles-daemon).
+game_performance = true
+
+# The dashboard's Devices & Guard page can change game_performance, alert_celsius,
+# after_minutes and [telegram] notify; what is saved there wins over this file.
+[hardware]
+# Tell me when the processor stays this hot (°C); 0 = never.
+alert_celsius = 92
+
+[breaks]
+# A reminder to rest after this many minutes at the keyboard without a pause; 0 = never.
+after_minutes = 120
 
 [point]
 # Point and ask: hold the key, talk, and circle things on the screen with the mouse (no
@@ -377,8 +399,25 @@ model = ""                   # empty = the active model
 enabled = true
 model = ""                   # empty = the active model
 # What Jarvis sends you first: reminder, monitor (page/release alerts), schedule (job
-# results), schedule_stopped, digest (morning briefing). [] = only replies.
-notify = ["reminder", "monitor", "schedule", "schedule_stopped", "digest", "research"]
+# results), schedule_stopped, digest (morning briefing), research, meeting (a meeting's
+# write-up), heat (the processor is too hot). [] = only replies. The guard's alarms always come.
+notify = ["reminder", "monitor", "schedule", "schedule_stopped", "digest", "research", "meeting", "heat"]
+
+[studio]
+# Pictures, videos and sounds made on this computer (the dashboard's Studio page). The models themselves are
+# chosen and added on that page, not here; scripts/studio_models.py downloads them.
+engine = "~/my-ai/studio/build/bin/sd-server"   # stable-diffusion.cpp's server
+acestep = "~/my-ai/studio/acestep.cpp/build"    # music: the folder of ace-lm and ace-synth
+sa3 = "~/my-ai/studio/sa3.cpp/build-vulkan/bin/sa3-generate"  # sound effects
+models_dir = "~/my-ai/studio/models"
+idle_minutes = 10            # without work for this long: the engine stops and frees its memory
+translate = true             # put an Arabic description into English first (the conversation's model)
+
+[games]
+# Small games made and run on this computer (the dashboard's Games page); scripts/install_godot.py installs Godot.
+engine = "~/my-ai/studio/godot/godot"
+folder = "~/my-ai/studio/games"                 # each game is an ordinary Godot project in here
+model = ""                   # who writes the code, e.g. "ollama/qwen2.5-coder:7b"; empty = the active model
 
 [twring]
 # Phone calls through the Twring app: call Jarvis from your phone, and let Jarvis ring you

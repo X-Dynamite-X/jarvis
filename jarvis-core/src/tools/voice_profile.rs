@@ -55,6 +55,29 @@ impl Profile {
         Ok(saved)
     }
 
+    /// Dexter-like listening settings: the open microphone after a reply, and how loud
+    /// Jarvis itself speaks (never the computer's volume).
+    fn listening(&self, a: &Value) -> Result<String, String> {
+        let voice = &self.load()["voice"];
+        let follow_up = voice["follow_up"].as_bool().unwrap_or(true);
+        let volume = crate::voice::audio::speaking_volume();
+        match arg_str(a, "action").as_str() {
+            "set_follow_up" => {
+                let on = a["enabled"].as_bool().ok_or("set_follow_up needs enabled")?;
+                self.save(&[("voice.follow_up", json!(on))])?;
+                Ok(if on { "after a reply the microphone stays open a few seconds for the next question" } else { "after a reply Jarvis waits for the wake word again" }.into())
+            }
+            "set_speaking_volume" => {
+                let percent = a["percent"].as_u64().ok_or("set_speaking_volume needs percent")?.min(100) as u32;
+                self.save(&[("voice.speaking_volume", json!(percent))])?;
+                crate::voice::audio::set_speaking_volume(percent);
+                Ok(format!("Jarvis now speaks at {percent}% of its voice (the computer's volume is unchanged)"))
+            }
+            "read" | "" => Ok(format!("listening after a reply: {}; Jarvis's speaking volume: {volume}%", if follow_up { "on" } else { "off" })),
+            other => Err(format!("unknown action {other:?}")),
+        }
+    }
+
     fn locked(&self) -> Result<(), String> {
         if self.identity().voice_mode == "jarvis" {
             return Err("voice settings are locked in J.A.R.V.I.S. mode. Switch to Custom mode in Settings \
@@ -342,6 +365,24 @@ pub fn register(registry: &mut Registry, settings: &Settings, data: &Path) {
             Risk::Safe, Profile::set_assistant_name)
         .with_summary(|a| format!("تغيير اسم المساعد إلى {}", arg_str(a, "name"))),
     );
+    registry.add(
+        tool(&profile, "listening_settings",
+            "How Jarvis listens and how loud it speaks. set_follow_up (enabled): after answering a wake word, keep the \
+             microphone open a few seconds for a follow-up question without the wake word ('لا تخليني قول جارفيس كل مرة'). \
+             set_speaking_volume (percent 0-100): Jarvis's OWN voice only ('وطي صوتك', 'speak louder'); the computer's \
+             volume is set_volume. read: what they are now.",
+            json!({"type": "object", "properties": {
+                "action": {"type": "string", "enum": ["set_follow_up", "set_speaking_volume", "read"]},
+                "enabled": {"type": "boolean"},
+                "percent": {"type": "integer", "minimum": 0, "maximum": 100},
+            }, "required": ["action"]}),
+            Risk::Safe, Profile::listening)
+        .with_summary(|a| match arg_str(a, "action").as_str() {
+            "set_speaking_volume" => format!("صوت جارفيس على {}%", a["percent"]),
+            "set_follow_up" => "الاستماع بعد الرد".into(),
+            _ => "إعدادات الاستماع".into(),
+        }),
+    );
     registry.add(tool(&profile, "voice_status", "Report the current dialect, voice, persona and user profile.",
         json!({"type": "object", "properties": {}}), Risk::Read, |p, _| Ok(p.status_line())));
 }
@@ -369,5 +410,17 @@ mod tests {
         p.save(&[("assistant.voice_mode", json!("jarvis"))]).unwrap();
         assert!(p.set_persona(&json!({"persona": "calm"})).unwrap_err().contains("locked"));
         assert_eq!(normalize_gender("بنت"), Some("female"));
+    }
+
+    #[test]
+    fn listening_settings_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = profile(dir.path());
+        assert!(p.listening(&json!({"action": "read"})).unwrap().contains("listening after a reply: on"));
+        p.listening(&json!({"action": "set_follow_up", "enabled": false})).unwrap();
+        assert_eq!(p.load()["voice"]["follow_up"], false);
+        assert!(p.listening(&json!({"action": "set_speaking_volume"})).is_err());
+        p.listening(&json!({"action": "set_speaking_volume", "percent": 140})).unwrap();
+        assert_eq!(p.load()["voice"]["speaking_volume"], 100);
     }
 }

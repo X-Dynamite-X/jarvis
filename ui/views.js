@@ -634,7 +634,7 @@
       }
       const rendered = role === "tool" ? `<pre class="md-code"><code>${esc(content)}</code></pre>` : formatMarkdown(content);
       const kept = (Array.isArray(m.attachments) ? m.attachments : []).filter((a) => a && a.url);
-      const keptHtml = kept.length ? `<div class="msg-attachments">${kept.map((a) => a.image
+      const keptHtml = kept.length ? `<div class="msg-attachments">${kept.map((a) => a.video ? `<video src="${esc(a.url)}" controls playsinline preload="metadata"></video>` : a.audio ? `<audio src="${esc(a.url)}" controls preload="metadata"></audio>` : a.image
         ? `<a href="${esc(a.url)}" target="_blank" rel="noopener"><img src="${esc(a.url)}" alt="${esc(a.name)}" loading="lazy"></a>`
         : `<a class="msg-file" href="${esc(a.url)}" download="${esc(a.name)}">📄 ${esc(a.name)}</a>`).join("")}</div>` : "";
       return `

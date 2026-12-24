@@ -435,7 +435,7 @@ mod tests {
 
     #[test]
     fn the_conversation_becomes_one_prompt() {
-        let call = ToolCall { id: "1".into(), name: "get_time".into(), arguments: json!({}) };
+        let call = ToolCall { id: "1".into(), name: "get_time".into(), arguments: json!({}), signature: None };
         let messages = vec![
             Message::system("be brief"),
             Message::user("what time is it"),

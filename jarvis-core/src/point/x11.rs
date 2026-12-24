@@ -75,7 +75,7 @@ pub fn monitors() -> anyhow::Result<Vec<Monitor>> {
 }
 
 /// The keycodes that type `sym` on this keyboard.
-fn keycodes(conn: &RustConnection, sym: u32) -> anyhow::Result<Vec<u32>> {
+pub(crate) fn keycodes(conn: &RustConnection, sym: u32) -> anyhow::Result<Vec<u32>> {
     let setup = conn.setup();
     let (first, count) = (setup.min_keycode, setup.max_keycode - setup.min_keycode + 1);
     let map = conn.get_keyboard_mapping(first, count)?.reply()?;
@@ -89,10 +89,21 @@ fn keycodes(conn: &RustConnection, sym: u32) -> anyhow::Result<Vec<u32>> {
         .collect())
 }
 
-/// Listen on its own thread until `tx` is closed. Fails at once when there is no X11
-/// display or no XInput2.
-pub fn listen(key: u32, tx: UnboundedSender<Input>) -> anyhow::Result<()> {
-    let (conn, screen) = x11rb::connect(None)?;
+const DISPLAY_RETRY: Duration = Duration::from_secs(3);
+
+/// Wait until the X11 display (None = `DISPLAY`) takes connections: started at boot, Jarvis
+/// is up before the desktop is.
+pub async fn wait_for_display(display: Option<&'static str>) {
+    let ready = move || x11rb::connect(display).is_ok();
+    while !tokio::task::spawn_blocking(ready).await.unwrap_or(false) {
+        tokio::time::sleep(DISPLAY_RETRY).await;
+    }
+}
+
+/// Listen on its own thread until `tx` is closed or the display goes (then `tx` is
+/// dropped). Fails at once when there is no X11 display or no XInput2.
+pub fn listen(display: Option<&str>, key: u32, tx: UnboundedSender<Input>) -> anyhow::Result<()> {
+    let (conn, screen) = x11rb::connect(display)?;
     let root = conn.setup().roots[screen].root;
     conn.xinput_xi_query_version(2, 2)?.reply()?;
     let codes = keycodes(&conn, key)?;
@@ -166,6 +177,29 @@ mod tests {
         assert_eq!(keysym("F9"), Some(0xffc6));
         assert_eq!(keysym("F13"), None);
         assert_eq!(keysym("Hyper"), None);
+    }
+
+    /// Like a boot: Jarvis first, the display later; then a logout.
+    #[tokio::test]
+    async fn a_late_display_is_waited_for_and_its_end_is_noticed() {
+        const DISPLAY: &str = ":187";
+        if crate::tools::exec::which("Xvfb").is_none() {
+            return;
+        }
+        let waiting = tokio::spawn(wait_for_display(Some(DISPLAY)));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!waiting.is_finished());
+        let mut server = tokio::process::Command::new("Xvfb").args([DISPLAY, "-nolisten", "tcp"])
+            .stderr(std::process::Stdio::null()).kill_on_drop(true).spawn().unwrap();
+        tokio::time::timeout(Duration::from_secs(20), waiting).await.expect("the display is seen").unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        listen(Some(DISPLAY), keysym("Control_R").unwrap(), tx).unwrap();
+        // Ended politely, so that it takes its lock file with it.
+        // SAFETY: only sends a signal, to the child started above.
+        unsafe { libc::kill(server.id().unwrap() as i32, libc::SIGTERM) };
+        server.wait().await.unwrap();
+        let ended = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("the end is noticed");
+        assert!(ended.is_none());
     }
 
     #[test]

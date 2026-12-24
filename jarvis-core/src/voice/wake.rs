@@ -117,9 +117,59 @@ impl WakeWord {
     }
 }
 
+/// Frames of 80 ms above the threshold, one after the other, that make a wake.
+pub const WAKE_FRAMES: u32 = 2;
+/// After a turn, the wake word is not heard for this many frames (1.5 s): the end of
+/// Jarvis's own reply, or the same "Hey Jarvis" said a second time, wakes nothing.
+pub const REST_FRAMES: u32 = 19;
+
+/// Turns frame scores into wakes: one loud frame alone is not enough.
+pub struct WakeGate {
+    needed: u32,
+    run: u32,
+    resting: u32,
+}
+
+impl WakeGate {
+    pub fn new(needed: u32) -> Self {
+        Self { needed: needed.max(1), run: 0, resting: 0 }
+    }
+
+    /// One frame's score: true when this frame completes a wake.
+    pub fn heard(&mut self, score: f32, threshold: f32) -> bool {
+        if self.resting > 0 {
+            self.resting -= 1;
+            self.run = 0;
+            return false;
+        }
+        self.run = if score >= threshold { self.run + 1 } else { 0 };
+        if self.run < self.needed {
+            return false;
+        }
+        self.rest();
+        true
+    }
+
+    /// Hear nothing for a moment.
+    pub fn rest(&mut self) {
+        (self.resting, self.run) = (REST_FRAMES, 0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_loud_frame_is_not_a_wake() {
+        let mut gate = WakeGate::new(WAKE_FRAMES);
+        let wakes = |gate: &mut WakeGate, scores: &[f32]| scores.iter().filter(|s| gate.heard(**s, 0.55)).count();
+        assert_eq!(wakes(&mut gate, &[0.1, 0.9, 0.2, 0.8, 0.1]), 0);
+        assert_eq!(wakes(&mut gate, &[0.65, 0.97, 1.0, 1.0, 1.0]), 1, "a real wake, counted once");
+        gate.rest();
+        assert_eq!(wakes(&mut gate, &[0.9; REST_FRAMES as usize]), 0, "resting");
+        assert_eq!(wakes(&mut gate, &[0.9, 0.9]), 1);
+    }
 
     /// The same recording scored by openWakeWord's Python package (frame by frame).
     #[test]

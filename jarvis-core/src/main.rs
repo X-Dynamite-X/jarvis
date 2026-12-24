@@ -375,9 +375,11 @@ async fn main() -> Result<()> {
             let runtime = Runtime::new(settings).await?;
             let (addr, token, task) = server::serve(runtime.clone(), &host, port, None).await?;
             println!("Jarvis dashboard → http://{addr}/?token={token}");
+            let mut ended = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
             tokio::select! {
                 served = task => served?,
                 _ = tokio::signal::ctrl_c() => runtime.close().await,
+                _ = ended.recv() => runtime.close().await,
             }
         }
         Command::Chat { once, model } => {

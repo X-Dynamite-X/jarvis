@@ -1,17 +1,20 @@
 //! Speech to text: whisper.cpp on this machine, or Groq Whisper / ElevenLabs Scribe.
+//! Arabic can be tried first on a small model that takes 0.1 s (`quick_stt`); Whisper goes
+//! on when that one is not sure.
 //!
 //! The local model is a ggml file in `<data>/models/` (`jarvis voice-setup` downloads
 //! large-v3-turbo, about 550 MB). A hint with names and dialect words helps Whisper spell
 //! them; transcripts Whisper invents for silence ("thanks for watching") are dropped.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::Value;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
 use super::audio::RATE;
+use super::quick_stt::{self, QuickStt};
 
 /// What `jarvis voice-setup` downloads (874 MB). On the i5-1335U it was about 13% quicker
 /// than q5_0 with the same text.
@@ -96,6 +99,10 @@ pub struct Transcriber {
     pub model_path: PathBuf,
     pub beam: i32,
     context: Mutex<Option<Arc<WhisperContext>>>,
+    /// The small model's folder; None when it is not to be tried.
+    quick_folder: Option<PathBuf>,
+    /// The small model once loaded (None inside when it is not there or cannot be read).
+    quick: OnceLock<Option<Mutex<QuickStt>>>,
 }
 
 impl Transcriber {
@@ -105,7 +112,15 @@ impl Transcriber {
             model_path: model_path(data),
             beam: beam.clamp(1, 10),
             context: Mutex::new(None),
+            quick_folder: None,
+            quick: OnceLock::new(),
         }
+    }
+
+    /// Try the small Arabic model first, when it is in `<data>/models`.
+    pub fn quick_first(mut self, data: &std::path::Path) -> Self {
+        self.quick_folder = (self.engine == "local").then(|| quick_stt::folder(data));
+        self
     }
 
     /// Why it cannot listen yet ("" when it can).
@@ -135,8 +150,36 @@ impl Transcriber {
     pub fn warm_up(&self) -> anyhow::Result<()> {
         if self.engine == "local" {
             self.whisper()?;
+            self.quick_model();
         }
         Ok(())
+    }
+
+    fn quick_model(&self) -> Option<&Mutex<QuickStt>> {
+        let folder = self.quick_folder.as_ref()?;
+        let load = || {
+            let loaded = QuickStt::load(folder).unwrap_or_else(|e| {
+                tracing::warn!("the quick speech-to-text model: {e}");
+                None
+            });
+            loaded.map(Mutex::new)
+        };
+        self.quick.get_or_init(load).as_ref()
+    }
+
+    /// The small model's text, only when it is sure of all of it.
+    fn quickly(&self, audio: &[i16], language: Option<&str>) -> Option<String> {
+        if language != Some("ar") {
+            return None;
+        }
+        let heard = self.quick_model()?.lock().unwrap_or_else(|e| e.into_inner()).hear(audio);
+        match heard {
+            Ok(heard) => heard.filter(|h| h.sure()).map(|h| h.text),
+            Err(e) => {
+                tracing::warn!("the quick speech-to-text model: {e}");
+                None
+            }
+        }
     }
 
     fn local(&self, audio: &[i16], language: Option<&str>, hint: &str) -> anyhow::Result<(String, Option<String>)> {
@@ -205,9 +248,22 @@ impl Transcriber {
 
     /// (text, language) — empty text when nothing real was said.
     pub async fn transcribe(self: &Arc<Self>, audio: Vec<i16>, language: Option<String>, hint: String) -> anyhow::Result<(String, Option<String>)> {
+        self.read(audio, language, hint, true).await
+    }
+
+    /// The same without the small model: for a "yes" that lets something dangerous happen.
+    pub async fn transcribe_carefully(self: &Arc<Self>, audio: Vec<i16>, language: Option<String>) -> anyhow::Result<(String, Option<String>)> {
+        self.read(audio, language, String::new(), false).await
+    }
+
+    async fn read(self: &Arc<Self>, audio: Vec<i16>, language: Option<String>, hint: String, quick: bool) -> anyhow::Result<(String, Option<String>)> {
         let (text, lang) = if self.engine == "local" {
             let me = self.clone();
-            tokio::task::spawn_blocking(move || me.local(&audio, language.as_deref(), &hint)).await??
+            let listen = move || match quick.then(|| me.quickly(&audio, language.as_deref())).flatten() {
+                Some(text) => Ok((text, language)),
+                None => me.local(&audio, language.as_deref(), &hint),
+            };
+            tokio::task::spawn_blocking(listen).await??
         } else {
             self.cloud(&audio, language.as_deref(), &hint).await?
         };
@@ -293,5 +349,38 @@ mod live {
         let (text, lang) = stt.transcribe(arabic, Some("ar".into()), "جارفيس، اجتماع".into()).await.unwrap();
         println!("ar: {text:?} {lang:?} in {:?}", started.elapsed());
         assert!(text.contains("الاجتماع") || text.contains("اجتماع"), "{text}");
+    }
+
+    /// Sentences the small model's limit was not chosen on: how many it takes, and how it
+    /// writes them. Needs `scripts/quick_stt_model.py` to have run, and the network.
+    /// `cargo test -p jarvis-core --lib quick_model_hears -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn quick_model_hears() {
+        let data = dirs::data_dir().unwrap().join("jarvis-rs");
+        let stt = Transcriber::new("local", &data, 5).quick_first(&data);
+        assert!(stt.quick_model().is_some(), "no model in {}", quick_stt::folder(&data).display());
+        let voices = ["ar-LB-RamiNeural", "ar-LB-LaylaNeural", "ar-JO-TaimNeural", "ar-SY-AmanyNeural", "ar-SY-LaithNeural"];
+        let said = [
+            "شغل أغنية هادية", "اقفل الشاشة", "كم الساعة هلق", "فيقني بكرة الساعة تمانية إلا خمسة", "ذكرني الساعة تسعة وربع أحكي مع أمي",
+            "حط مؤقت عشر دقايق", "شو الأخبار اليوم", "افتح مجلد التنزيلات", "خفض سطوع الشاشة للنص", "بدي أعرف سعر الذهب",
+            "قديش تلاتة وعشرين ضرب سبعتاش", "اقرأ آخر رسالة وصلتني", "افتح VS Code", "شغل فيديو على YouTube", "دور على ملف اسمه ميزانية",
+            "مين رئيس فرنسا", "امسح كل المهام القديمة", "اعمل صورة قطة عم تشرب قهوة", "كيف حالك اليوم", "شو بتقدر تعمل",
+            "ضيف موعد عند الدكتور نهار التلاتا الساعة خمسة ونص", "وقف", "كمل", "سكر المتصفح وافتح الطرفية", "شو في على شاشتي",
+        ];
+        let mut sure = 0;
+        for (n, line) in said.iter().enumerate() {
+            let clip = crate::voice::tts::edge(line, voices[n % voices.len()], "+0%", "+0Hz").await.unwrap();
+            let sound = crate::voice::audio::resample(&clip.samples, clip.rate, RATE);
+            let started = std::time::Instant::now();
+            let heard = stt.quick_model().unwrap().lock().unwrap().hear(&sound).unwrap().unwrap();
+            sure += heard.sure() as usize;
+            println!("{} {:.2} {:.2?} {line} => {}", if heard.sure() { "sure " } else { "     " }, heard.surety, started.elapsed(), heard.text);
+        }
+        println!("{sure} of {} without Whisper", said.len());
+        for (name, sound) in [("silence", vec![0; 32_000]), ("click", [vec![0; 16_000], vec![9_000; 200], vec![0; 16_000]].concat())] {
+            assert!(stt.quickly(&sound, Some("ar")).is_none(), "{name}");
+        }
+        assert!(stt.quickly(&vec![0; 32_000], Some("en")).is_none());
     }
 }

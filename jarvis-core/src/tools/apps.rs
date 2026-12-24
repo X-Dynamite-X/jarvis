@@ -215,6 +215,9 @@ fn latin_sound(c: char) -> Option<&'static str> {
 }
 
 /// The common names, each typed form (plain and without «ال») to what it means.
+/// `search` gives at least this for an exact name, and less for any likeness.
+const EXACT: f64 = 95.0;
+
 static COMMON: LazyLock<HashMap<String, &'static [&'static str]>> = LazyLock::new(|| {
     let mut map = HashMap::new();
     for (name, meant) in COMMON_NAMES {
@@ -749,6 +752,14 @@ impl AppCatalog {
         self.search(query, 1).into_iter().find(|(score, _)| *score >= 62.0).map(|(_, app)| app)
     }
 
+    /// The one app with exactly that name, alias or well-known name; never a guess.
+    pub fn named(&self, name: &str) -> Option<App> {
+        let mut found = self.search(name, 2).into_iter();
+        let (score, app) = found.next().filter(|(score, _)| *score >= EXACT)?;
+        // Two as good as each other: somebody has to choose.
+        found.next().is_none_or(|(next, _)| next < score).then_some(app)
+    }
+
     /// The apps a window may belong to, from its WM_CLASS ("instance.Class").
     ///
     /// A class the app declares or was seen with beats its id, which beats the program it
@@ -950,8 +961,18 @@ pub fn is_dashboard(window: &Window) -> bool {
     window.title.to_lowercase().contains(DASHBOARD_TITLE)
 }
 
+/// Browsers built on Chromium show their pages to accessibility only when started with this.
+const CHROMIUM_TREE: &str = "--force-renderer-accessibility";
+static CHROMIUM: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(brave|chromium|google-chrome|microsoft-edge|vivaldi|opera)(-browser)?(-(stable|beta|dev))?$").unwrap());
+
 /// How to start it. The desktop's own launcher knows terminals, D-Bus and paths.
 pub fn start_command(app: &App) -> Vec<String> {
+    if !app.terminal && CHROMIUM.is_match(&app.program()) {
+        if let Some(words) = shell_words(&FIELD_CODE.replace_all(&app.command, "")) {
+            return [words, vec![CHROMIUM_TREE.into()]].concat();
+        }
+    }
     if app.terminal && which("exo-open").is_some() {
         return vec!["exo-open".into(), app.path.clone()];
     }
@@ -1018,11 +1039,7 @@ pub async fn open_with(app: &App, targets: &[String]) -> Result<String, String> 
     if app.terminal {
         return Err(format!("{} runs in a terminal; it cannot open files this way", app.name));
     }
-    let mut argv = if which("gtk-launch").is_some() {
-        vec!["gtk-launch".into(), app.id.clone()]
-    } else {
-        shell_words(&FIELD_CODE.replace_all(&app.command, "")).unwrap_or_default()
-    };
+    let mut argv = start_command(app);
     argv.extend(targets.iter().cloned());
     let mut child = launch(&argv).map_err(|e| format!("{} could not open them ({e})", app.name))?;
     tokio::time::sleep(Duration::from_millis(600)).await;
@@ -1087,7 +1104,7 @@ pub async fn open_app(catalog: &AppCatalog, app: &App, new: bool) -> Result<Stri
 // -- what a permission covers --------------------------------------------------------
 static LEAVING_KEYS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)super|meta|hyper|(ctrl|control)\+alt|alt\+(tab|f[1-4])|print|xf86").unwrap());
-const CONTROL: &[&str] = &["ui_run", "ui_goal", "ui_click_at", "type_text", "press_keys"];
+use crate::takeover::CONTROL;
 
 /// What the apps list says about one tool call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1425,6 +1442,17 @@ mod tests {
     }
 
     #[test]
+    fn chromium_browsers_show_their_pages() {
+        let (_dir, catalog) = fixture();
+        let mut app = catalog.get("firefox-esr").unwrap();
+        assert!(!start_command(&app).contains(&CHROMIUM_TREE.to_string()));
+        for (command, program) in [("/usr/bin/brave-browser-stable %U", "/usr/bin/brave-browser-stable"), ("chromium %U", "chromium")] {
+            app.command = command.into();
+            assert_eq!(start_command(&app), [program, CHROMIUM_TREE]);
+        }
+    }
+
+    #[test]
     fn levels_aliases_and_storage() {
         let (dir, catalog) = fixture();
         let firefox = catalog.get("firefox-esr").unwrap();
@@ -1436,6 +1464,8 @@ mod tests {
         catalog.set_aliases("discord", &ids(&["  my   chat ", "my chat", ""]));
         catalog.used("discord", "discord.discord");
         assert_eq!(catalog.find("my chat").map(|a| a.id).as_deref(), Some("discord"));
+        assert_eq!(catalog.named("my chat").map(|a| a.id).as_deref(), Some("discord"));
+        assert!(catalog.find("my chatt").is_some() && catalog.named("my chatt").is_none(), "no guessing");
         assert!(catalog.hermes_note().contains("vlc (VLC media player)"));
 
         // Read back as Python would have written it.

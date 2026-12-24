@@ -35,6 +35,17 @@ fn physical_cores() -> i64 {
     }
 }
 
+/// Ollama's usual window (4096) is smaller than a long answer, whose beginning would be
+/// forgotten: such a request says how much room it needs. Short ones keep the usual window,
+/// since another size loads the model anew.
+fn room_for(request: &Request) -> Option<i64> {
+    const LONG_ANSWER: u32 = 4000;
+    let answer = request.max_tokens.filter(|most| *most >= LONG_ANSWER)?;
+    let asked: usize = request.messages.iter().map(|m| m.content.len()).sum();
+    let tokens = asked as i64 / 3 + i64::from(answer);
+    Some(((tokens + 4095) / 4096 * 4096).min(16_384))
+}
+
 impl Ollama {
     pub fn new(name: &str, cfg: &ProviderConfig) -> Self {
         Self { name: name.into(), cfg: cfg.clone(), http: client(cfg) }
@@ -64,7 +75,7 @@ impl Ollama {
         if let Some(threads) = self.cfg.num_thread {
             options["num_thread"] = json!(if threads == 0 { physical_cores() } else { threads });
         }
-        if let Some(ctx) = self.cfg.num_ctx.filter(|c| *c > 0) {
+        if let Some(ctx) = self.cfg.num_ctx.filter(|c| *c > 0).or_else(|| room_for(request)) {
             options["num_ctx"] = json!(ctx);
         }
         options
@@ -177,6 +188,7 @@ impl Provider for Ollama {
                             id: call["id"].as_str().map(String::from).unwrap_or_else(new_call_id),
                             name: call["function"]["name"].as_str().unwrap_or("").to_string(),
                             arguments: parse_arguments(&call["function"]["arguments"]),
+                            signature: None,
                         });
                     }
                 }
@@ -190,5 +202,19 @@ impl Provider for Ollama {
             if !calls.is_empty() { yield Ok(StreamEvent::ToolCalls(calls)); }
             yield Ok(StreamEvent::Done(usage));
         })
+    }
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_long_answer_asks_for_more_room() {
+        let request = |max_tokens, text: &str| Request { max_tokens, messages: vec![Message::user(text)], model: String::new(), tools: vec![], temperature: 0.0 };
+        assert_eq!(room_for(&request(Some(800), &"x".repeat(90_000))), None);
+        assert_eq!(room_for(&request(None, "x")), None);
+        assert_eq!(room_for(&request(Some(8000), &"x".repeat(6000))), Some(12_288));
+        assert_eq!(room_for(&request(Some(8000), &"x".repeat(90_000))), Some(16_384));
     }
 }

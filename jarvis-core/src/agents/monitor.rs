@@ -1,14 +1,11 @@
-//! Watch a web page, a GitHub project's releases or a Python package's advisories.
+//! Watch things on the web and tell when they change: pages, sites, prices, news… The
+//! kinds, how each is read and when it is news are in [`super::watches`].
 //!
-//! Each watch is checked on its own interval. A change is found by comparing a hash of the
-//! normalized text: no model is called unless something really changed, and then only to
-//! describe the change in one or two sentences. The same change is reported once. During
-//! quiet hours (22:00–07:00) alerts wait and are delivered together afterwards.
-//!
-//! Kinds:
-//! - `page`: a public web page (the same address checks as `web_fetch`);
-//! - `release`: `owner/repo` on GitHub, a new latest release;
-//! - `advisory`: a Python package installed here, new known vulnerabilities (OSV.dev).
+//! Each watch is checked on its own interval. For text (pages, releases, advisories) a
+//! change is found by comparing a hash of the normalized text: no model is called unless
+//! something really changed, and then only to describe the change in one or two sentences.
+//! The same change is reported once. During quiet hours (22:00–07:00) alerts wait and are
+//! delivered together afterwards.
 //!
 //! Watches live in `<data>/monitors.json` (0600), in the Python version's layout.
 
@@ -26,8 +23,7 @@ use sha2::{Digest, Sha256};
 use crate::events::{now, EventBus};
 use crate::life::store::JsonFile;
 use crate::permissions::Risk;
-use crate::tools::exec::run;
-use crate::tools::web::{public_url, web_fetch};
+use super::watches::{self, News};
 use crate::tools::{arg_i64, arg_str, schema, Registry, Tool};
 
 const TICK: Duration = Duration::from_secs(60);
@@ -41,13 +37,16 @@ const DESCRIBE_TEXT: usize = 6_000;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Watch {
     pub id: String,
-    /// page | release | advisory
+    /// One of `watches::KINDS`.
     pub kind: String,
     pub target: String,
     #[serde(default)]
     pub label: String,
     #[serde(default = "hourly")]
     pub interval_min: i64,
+    /// Percent a price must move by (`price`, `coin`, `stock`); 0 = the kind's own.
+    #[serde(default)]
+    pub threshold: f64,
     #[serde(default)]
     pub last_hash: String,
     #[serde(default)]
@@ -56,6 +55,9 @@ pub struct Watch {
     pub last_check: f64,
     #[serde(default)]
     pub last_change: f64,
+    /// What was told last.
+    #[serde(default)]
+    pub last_summary: String,
     #[serde(default)]
     pub errors: u32,
     #[serde(default = "yes")]
@@ -112,51 +114,8 @@ fn added_sentences(before: &str, after: &str) -> Vec<String> {
     added
 }
 
-fn http() -> reqwest::Client {
-    reqwest::Client::builder().timeout(Duration::from_secs(20)).user_agent("Jarvis-monitor").build().unwrap_or_default()
-}
-
-async fn json_of(request: reqwest::RequestBuilder) -> Result<Value, String> {
-    let response = request.send().await.map_err(|e| e.to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("HTTP {}", response.status().as_u16()));
-    }
-    response.json().await.map_err(|e| e.to_string())
-}
-
-/// The installed version of a Python package, from the system's python3.
-async fn python_version(package: &str) -> Result<String, String> {
-    let argv = ["python3", "-c", "import importlib.metadata as m, sys; print(m.version(sys.argv[1]))", package].map(String::from);
-    let out = run(&argv, Duration::from_secs(20), None, None, None).await;
-    match out.stdout.trim() {
-        version if out.code == 0 && !version.is_empty() => Ok(version.to_string()),
-        _ => Err(format!("{package} is not installed here")),
-    }
-}
-
-/// What the real watches compare.
-pub async fn default_fetch(kind: String, target: String) -> Result<String, String> {
-    match kind.as_str() {
-        "page" => {
-            let text = web_fetch(json!({"url": target})).await?;
-            if text.starts_with("error:") { Err(text) } else { Ok(text) }
-        }
-        "release" => {
-            let data = json_of(http().get(format!("https://api.github.com/repos/{target}/releases/latest"))).await?;
-            let field = |key: &str| data[key].as_str().unwrap_or("").to_string();
-            Ok(format!("{} {} {}", field("tag_name"), field("name"), field("html_url")))
-        }
-        "advisory" => {
-            let installed = python_version(&target).await?;
-            let query = json!({"package": {"name": target, "ecosystem": "PyPI"}, "version": installed});
-            let data = json_of(http().post("https://api.osv.dev/v1/query").json(&query)).await?;
-            let mut ids: Vec<&str> = data["vulns"].as_array().into_iter().flatten().filter_map(|v| v["id"].as_str()).collect();
-            ids.sort_unstable();
-            let found = if ids.is_empty() { "no known advisories".to_string() } else { ids.join(", ") };
-            Ok(format!("{target} {installed}: {found}"))
-        }
-        other => Err(format!("unknown watch kind {other:?}")),
-    }
+fn alert(watch: &Watch, summary: &str) -> Value {
+    json!({"id": watch.id, "label": watch.label, "kind": watch.kind, "target": watch.target, "summary": summary})
 }
 
 pub struct Monitor {
@@ -190,7 +149,7 @@ impl Monitor {
         Self {
             file,
             bus,
-            fetch: Arc::new(|kind, target| Box::pin(default_fetch(kind, target))),
+            fetch: Arc::new(|kind, target| Box::pin(watches::fetch(kind, target))),
             describe: None,
             quiet: QUIET,
             watches: Mutex::new(watches),
@@ -224,28 +183,23 @@ impl Monitor {
         self.watches.lock().unwrap().values().cloned().collect()
     }
 
-    pub async fn add(&self, kind: &str, target: &str, label: &str, interval_min: i64) -> Result<Watch, String> {
-        static REPO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\w.-]+/[\w.-]+$").unwrap());
+    /// `interval_min` and `threshold` 0 = the kind's own.
+    pub async fn add(&self, kind: &str, target: &str, label: &str, interval_min: i64, threshold: f64) -> Result<Watch, String> {
         let target = target.trim();
-        match kind {
-            "page" if !(target.starts_with("http://") || target.starts_with("https://")) => {
-                return Err("a page needs an http(s) address".into());
-            }
-            "page" if !public_url(target).await => return Err("only public web pages can be watched".into()),
-            "release" if !REPO.is_match(target) => return Err("a release watch needs owner/repo".into()),
-            "page" | "release" | "advisory" => {}
-            _ => return Err("kind must be page, release or advisory".into()),
-        }
+        watches::check_target(kind, target).await?;
+        let interval_min = if interval_min > 0 { interval_min } else { watches::usual_interval(kind) };
         let watch = Watch {
             id: format!("mon_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]),
             kind: kind.into(),
             target: target.into(),
             label: if label.trim().is_empty() { target.into() } else { label.trim().into() },
             interval_min: interval_min.max(MIN_INTERVAL_MIN),
+            threshold: threshold.clamp(0.0, 90.0),
             last_hash: String::new(),
             last_text: String::new(),
             last_check: 0.0,
             last_change: 0.0,
+            last_summary: String::new(),
             errors: 0,
             enabled: true,
             created: now(),
@@ -284,8 +238,13 @@ impl Monitor {
             w.clone()
         })?;
         let text = match (self.fetch)(watch.kind.clone(), watch.target.clone()).await {
-            Ok(text) => normalize(&text),
+            Ok(text) if watches::is_prose(&watch.kind) => normalize(&text),
+            Ok(text) => text,
             Err(reason) => {
+                // An evening without internet is not the watch's fault.
+                if !watches::online().await {
+                    return None;
+                }
                 // One bad watch never stops the others; five in a row stop this one.
                 self.change(id, |w| {
                     w.errors += 1;
@@ -297,6 +256,9 @@ impl Monitor {
                 return None;
             }
         };
+        if !watches::is_prose(&watch.kind) {
+            return self.judge(&watch, &text);
+        }
         let digest = format!("{:x}", Sha256::digest(text.as_bytes()));
         let before = watch.last_text.clone();
         let first = watch.last_hash.is_empty();
@@ -323,7 +285,23 @@ impl Monitor {
             let added = added_sentences(&before, &text);
             summary = if added.is_empty() { "The content changed.".into() } else { format!("New: {}", cut(&added.join(". "), 300)) };
         }
-        Some(json!({"id": watch.id, "label": watch.label, "kind": watch.kind, "target": watch.target, "summary": summary}))
+        self.change(id, |w| w.last_summary = summary.clone());
+        Some(alert(&watch, &summary))
+    }
+
+    /// For the kinds whose news is found by rule: remember, and tell what is worth telling.
+    fn judge(&self, watch: &Watch, text: &str) -> Option<Value> {
+        let before = (!watch.last_text.is_empty()).then_some(watch.last_text.as_str());
+        let News { remember, tell } = watches::judge(&watch.kind, before, text, watch.threshold);
+        self.change(&watch.id, |w| {
+            w.errors = 0;
+            w.last_text = cut(&remember, KEEP_TEXT);
+            if let Some(summary) = &tell {
+                w.last_change = now();
+                w.last_summary = summary.clone();
+            }
+        })?;
+        tell.map(|summary| alert(watch, &summary))
     }
 
     /// Check what is due; out of quiet hours, publish the alerts (with those held).
@@ -376,21 +354,23 @@ impl Monitor {
 pub fn register(monitor: &Arc<Monitor>, registry: &mut Registry) {
     let m = monitor.clone();
     registry.add(
-        Tool::new("watch_add", "Keep an eye on something and tell me when it changes (راقب): a public web page \
-            (kind=page, target=URL), a GitHub project's releases (kind=release, target=owner/repo) or advisories \
-            for an installed Python package (kind=advisory, target=package).",
+        Tool::new("watch_add", "Keep an eye on something and tell me when it changes (راقب). kind and target: page (URL: its text changes); \
+            site (URL: it goes down or comes back); price (a product's URL: the price drops); news (a topic: new headlines); \
+            coin (bitcoin) or stock (AAPL): the price moves by threshold percent; ci (owner/repo: GitHub Actions fails or recovers); \
+            release (owner/repo: a new GitHub release); advisory (an installed Python package: new vulnerabilities).",
             schema(json!({
-                "kind": {"type": "string", "enum": ["page", "release", "advisory"]},
+                "kind": {"type": "string", "enum": watches::KINDS},
                 "target": {"type": "string"},
                 "label": {"type": "string"},
+                "threshold": {"type": "number", "description": "percent, for price, coin and stock"},
                 "interval_min": {"type": "integer", "minimum": MIN_INTERVAL_MIN}}), &["kind", "target"]),
             Risk::Safe,
             move |a| {
                 let m = m.clone();
                 async move {
                     let kind = match arg_str(&a, "kind") { k if k.is_empty() => "page".to_string(), k => k };
-                    let interval = match arg_i64(&a, "interval_min", 60) { 0 => 60, n => n };
-                    Ok(match m.add(&kind, &arg_str(&a, "target"), &arg_str(&a, "label"), interval).await {
+                    let (interval, threshold) = (arg_i64(&a, "interval_min", 0), a["threshold"].as_f64().unwrap_or(0.0));
+                    Ok(match m.add(&kind, &arg_str(&a, "target"), &arg_str(&a, "label"), interval, threshold).await {
                         Ok(w) => format!("watching {} ({}) every {} min: {}", w.label, w.kind, w.interval_min, w.id),
                         Err(e) => format!("error: {e}"),
                     })
@@ -452,7 +432,7 @@ mod tests {
         });
         // Quiet all day: alerts are held until the hours change.
         let monitor = Monitor::new(dir.path(), EventBus::new()).with_fetch(fetch).with_quiet_hours(0, 24);
-        let watch = monitor.add("release", "owner/repo", "", 5).await.unwrap();
+        let watch = monitor.add("release", "owner/repo", "", 5, 0.0).await.unwrap();
         assert_eq!(watch.interval_min, 15, "at least every 15 minutes");
         assert!(monitor.check(&watch.id, 1.0).await.is_none(), "the first look only remembers");
         *page.lock().unwrap() = "Version 1. Stable. Version 2 is out".into();
@@ -467,12 +447,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_price_is_told_by_rule() {
+        let dir = tempfile::tempdir().unwrap();
+        let price = Arc::new(Mutex::new("100 USD"));
+        let shown = price.clone();
+        let fetch: Fetch = Arc::new(move |_, _| {
+            let text = shown.lock().unwrap().to_string();
+            Box::pin(async move { Ok(text) })
+        });
+        let monitor = Monitor::new(dir.path(), EventBus::new()).with_fetch(fetch);
+        let watch = monitor.add("coin", "bitcoin", "", 0, 0.0).await.unwrap();
+        assert!(monitor.check(&watch.id, 1.0).await.is_none());
+        *price.lock().unwrap() = "103 USD";
+        assert!(monitor.check(&watch.id, 2.0).await.is_none(), "under 5%");
+        *price.lock().unwrap() = "106 USD";
+        assert!(monitor.check(&watch.id, 3.0).await.unwrap()["summary"].as_str().unwrap().contains("+6.0%"));
+        assert!(monitor.check(&watch.id, 4.0).await.is_none(), "told once");
+    }
+
+    #[tokio::test]
     async fn targets_are_checked() {
         let dir = tempfile::tempdir().unwrap();
         let monitor = Monitor::new(dir.path(), EventBus::new());
-        assert!(monitor.add("page", "ftp://x", "", 60).await.is_err());
-        assert!(monitor.add("page", "http://127.0.0.1:8080/", "", 60).await.is_err());
-        assert!(monitor.add("release", "not a repo", "", 60).await.is_err());
-        assert!(monitor.add("weather", "x", "", 60).await.is_err());
+        assert!(monitor.add("page", "ftp://x", "", 60, 0.0).await.is_err());
+        assert!(monitor.add("page", "http://127.0.0.1:8080/", "", 60, 0.0).await.is_err());
+        assert!(monitor.add("release", "not a repo", "", 60, 0.0).await.is_err());
+        assert!(monitor.add("weather", "x", "", 60, 0.0).await.is_err());
     }
 }

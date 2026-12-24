@@ -1,0 +1,86 @@
+[
+  {
+    "id": "z-image-turbo",
+    "name": "Z-Image Turbo",
+    "files": {
+      "diffusion-model": "z_image_turbo-Q4_0.gguf",
+      "vae": "ae.safetensors",
+      "llm": "Qwen3-4B-Q4_K_M.gguf"
+    },
+    "steps": 8,
+    "cfg": 1.0,
+    "size": 512,
+    "max_size": 1024,
+    "edits": false,
+    "memory_gb": 5.0
+  },
+  {
+    "id": "flux2-klein-4b",
+    "name": "FLUX.2 klein 4B",
+    "files": {
+      "diffusion-model": "flux-2-klein-4b-Q4_0.gguf",
+      "vae": "flux2-vae.safetensors",
+      "llm": "Qwen3-4B-Q4_K_M.gguf"
+    },
+    "steps": 4,
+    "cfg": 1.0,
+    "size": 512,
+    "max_size": 1024,
+    "edits": true,
+    "memory_gb": 4.0
+  },
+  {
+    "id": "fastwan2.2-5b",
+    "name": "FastWan 2.2 5B",
+    "files": {
+      "diffusion-model": "FastWan2.2-TI2V-5B-q6_k.gguf",
+      "vae": "wan2.2_vae.safetensors",
+      "taesd": "taew2_2.safetensors",
+      "t5xxl": "umt5-xxl-encoder-Q4_K_M.gguf"
+    },
+    "steps": 3,
+    "cfg": 1.0,
+    "size": 832,
+    "max_size": 1280,
+    "edits": false,
+    "memory_gb": 5.0,
+    "sampler": "lcm",
+    "sigmas": [
+      1.0,
+      0.757,
+      0.522,
+      0.0
+    ],
+    "video": {
+      "fps": 24,
+      "frames": 49,
+      "max_frames": 121,
+      "grid": 32,
+      "from_picture": true
+    }
+  },
+  {
+    "id": "wan2.1-1.3b",
+    "name": "Wan 2.1 1.3B",
+    "files": {
+      "diffusion-model": "wan2.1_t2v_1.3B_fp16.safetensors",
+      "vae": "wan_2.1_vae.safetensors",
+      "t5xxl": "umt5-xxl-encoder-Q4_K_M.gguf"
+    },
+    "steps": 20,
+    "cfg": 4.0,
+    "size": 480,
+    "max_size": 832,
+    "edits": false,
+    "memory_gb": 8.0,
+    "sampler": "euler",
+    "negative": "blurry, low quality, distorted, deformed, extra limbs, static picture, text, watermark",
+    "video": {
+      "fps": 16,
+      "frames": 17,
+      "max_frames": 81,
+      "from_picture": false,
+      "flow_shift": 3.0
+    }
+  }
+]

@@ -3,7 +3,8 @@
      click-through). It follows the `point` events of the running Jarvis: the cursor's
      trail while the talk key is held, the numbered areas the user circled, and a small
      pill on the monitor being talked about. In gesture mode it follows the `hand` events:
-     a ring where the hand is, shaped by what the hand is doing. -->
+     a ring where the hand is, shaped by what the hand is doing. The `draw` events hold the
+     marks Jarvis draws to show you something: circles, boxes, arrows, lines and notes. -->
 <html>
 <head>
 <meta charset="utf-8">
@@ -53,6 +54,8 @@ let session = null;            // {monitor, since}
 let fading = null;             // {since, ms}
 let flash = null;              // {since, color}
 let hand = null;               // {x, y, pose, paused, other, t}: gesture mode's hand (other: the second hand holding a window)
+let drawing = null;            // {marks, since, until}: what Jarvis drew
+let drawingTimer = 0;
 let frame = 0;
 const HAND_MS = 1200;          // a hand not heard of this long is gone
 // The ring's colour and mark for each pose.
@@ -111,6 +114,122 @@ function onPoint(ev) {
 function onHand(ev) {
   hand = ev.hidden ? null : { x: ev.x, y: ev.y, pose: ev.pose, paused: ev.paused, other: ev.other || null, t: performance.now() };
   wake();
+}
+
+const MARK_COLORS = {
+  cyan: CYAN, red: "248, 113, 113", green: "74, 222, 128", yellow: "250, 204, 21",
+  orange: "251, 146, 60", purple: "192, 132, 252", white: "255, 255, 255",
+};
+const MARK_IN_MS = 350;        // each mark is drawn in this long, one after the other
+const MARK_OUT_MS = 350;
+
+function onDraw(ev) {
+  clearTimeout(drawingTimer);
+  const now = performance.now();
+  if (ev.phase === "show") {
+    const ms = (ev.seconds || 15) * 1000;
+    drawing = { marks: ev.marks || [], since: now, until: now + ms };
+    drawingTimer = setTimeout(wake, ms);   // nothing moves in between: no frames are spent
+  } else {
+    drawing = null;
+  }
+  wake();
+}
+
+// Returns whether the drawing still moves.
+function drawMarks(now) {
+  if (!drawing) return false;
+  const left = 1 - (now - drawing.until) / MARK_OUT_MS;
+  if (left <= 0) {
+    drawing = null;
+    return false;
+  }
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, left);
+  drawing.marks.forEach((mark, i) => {
+    const part = Math.min(1, (now - drawing.since - i * MARK_IN_MS) / MARK_IN_MS);
+    if (part > 0) drawMark(mark, 1 - (1 - part) ** 3);
+  });
+  ctx.restore();
+  return left < 1 || now - drawing.since < drawing.marks.length * MARK_IN_MS;
+}
+
+function drawMark(mark, part) {
+  const color = MARK_COLORS[mark.color] || CYAN;
+  const [x, y] = local(mark.x, mark.y);
+  const w = mark.width / scale, h = mark.height / scale;
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = `rgb(${color})`;
+  ctx.shadowColor = "rgba(0, 0, 0, 0.7)";
+  ctx.shadowBlur = 6;
+  let at = [x + w / 2, y + h + 8];         // where the label goes
+  if (mark.shape === "circle") {
+    ctx.beginPath();
+    ctx.ellipse(x + w / 2, y + h / 2, w / 2 + 6, h / 2 + 6, 0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * part);
+    ctx.stroke();
+    at[1] += 8;
+  } else if (mark.shape === "box") {
+    ctx.globalAlpha *= part;
+    roundRect(x, y, w, h, Math.min(8, w / 2, h / 2));
+    ctx.stroke();
+  } else if (mark.shape === "arrow" || mark.shape === "line") {
+    at = strokeLine(mark, x, y, w, h, part);
+  }
+  ctx.restore();
+  if (mark.label && part > 0.5) drawLabel(mark.label, at[0], at[1], color);
+}
+
+// From x,y to x2,y2; an arrow without them points at its area from below (or above, near
+// the bottom of the monitor). Returns where its label goes.
+function strokeLine(mark, x, y, w, h, part) {
+  let from = [x, y], to;
+  if (mark.x2 !== undefined) {
+    to = local(mark.x2, mark.y2);
+  } else {
+    const below = y + h + 150 < innerHeight;
+    to = [x + w / 2, below ? y + h + 4 : y - 4];
+    from = [to[0] + (to[0] + 80 < innerWidth ? 60 : -60), to[1] + (below ? 90 : -90)];
+  }
+  const tip = [from[0] + (to[0] - from[0]) * part, from[1] + (to[1] - from[1]) * part];
+  ctx.beginPath();
+  ctx.moveTo(...from);
+  ctx.lineTo(...tip);
+  if (mark.shape === "arrow") {
+    const angle = Math.atan2(to[1] - from[1], to[0] - from[0]);
+    for (const side of [-0.5, 0.5]) {
+      ctx.moveTo(...tip);
+      ctx.lineTo(tip[0] - 18 * Math.cos(angle + side), tip[1] - 18 * Math.sin(angle + side));
+    }
+  }
+  ctx.stroke();
+  return [from[0], from[1] + (from[1] > to[1] ? 8 : -42)];
+}
+
+// A short note on a dark plate, its top middle at x,y, kept on the monitor.
+function drawLabel(text, x, y, color) {
+  ctx.save();
+  ctx.font = "600 17px system-ui, 'Noto Sans Arabic', sans-serif";
+  ctx.direction = /[\u0590-\u08ff]/.test(text) ? "rtl" : "ltr";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const w = Math.min(ctx.measureText(text).width + 24, innerWidth - 16), h = 34;
+  // A mark on another monitor keeps its label there.
+  if (x > -w && x < innerWidth + w && y > -h && y < innerHeight + h) {
+    const left = Math.max(8, Math.min(x - w / 2, innerWidth - w - 8));
+    const top = Math.max(8, Math.min(y, innerHeight - h - 8));
+    roundRect(left, top, w, h, 10);
+    ctx.fillStyle = "rgba(6, 18, 35, 0.92)";
+    ctx.fill();
+    ctx.strokeStyle = `rgba(${color}, 0.8)`;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = "#e6f6ff";
+    ctx.fillText(text, left + w / 2, top + h / 2 + 1, w - 16);
+  }
+  ctx.restore();
 }
 
 function drawHand(now) {
@@ -260,9 +379,10 @@ function draw() {
   frame = 0;
   const now = performance.now();
   ctx.clearRect(0, 0, innerWidth, innerHeight);
+  const moving = drawMarks(now);
   drawHand(now);
   if (!session) {
-    if (hand) wake();
+    if (hand || moving) wake();
     return;
   }
   let alpha = 1;
@@ -270,6 +390,7 @@ function draw() {
     alpha = 1 - (now - fading.since) / fading.ms;
     if (alpha <= 0) {
       session = null; fading = null; trail = []; shots = [];
+      if (hand || moving) wake();
       return;
     }
   }
@@ -278,7 +399,7 @@ function draw() {
   drawTrail(now);
   drawPill(now);
   ctx.globalAlpha = 1;
-  if (session || hand) wake();
+  if (session || hand || moving) wake();
 }
 
 // A card beside the cursor, on the monitor holding it; it fades when its time is up.
@@ -334,6 +455,7 @@ function connect() {
     else if (ev.type === "card") onCard(ev);
     else if (ev.type === "caption") onCaption(ev);
     else if (ev.type === "hand") onHand(ev);
+    else if (ev.type === "draw") onDraw(ev);
   };
   socket.onclose = () => setTimeout(connect, 2000);
 }

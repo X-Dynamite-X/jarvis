@@ -20,6 +20,11 @@ USEFUL = {
     "list item", "page tab", "slider", "spin button", "tree item", "table cell", "document web",
     "paragraph", "heading", "label", "switch", "icon",
 }  # fmt: skip
+# What "press" means, in order of preference. The first action of an element can be
+# anything: of a file in a list it is "expand or contract".
+PRESSES = ["click", "press", "activate", "toggle", "jump", "open", "dodefault", "showmenu"]
+DIALOGS = {"dialog", "alert", "file chooser"}
+DIALOG_WORDS = {"label", "static", "paragraph", "heading"}
 EDITABLE = {"entry", "text", "paragraph", "document web", "spin button", "combo box"}
 
 
@@ -35,7 +40,50 @@ def states(node):
     return node.get_state_set()
 
 
-def walk(node, path, depth, out, limit):
+def box(node):
+    area = node.get_component_iface().get_extents(Atspi.CoordType.SCREEN)
+    return [area.x, area.y, area.width, area.height]
+
+
+def dialog_text(dialog):
+    """The title of a dialog and what it says, for judging its buttons."""
+    said, seen = [(dialog.get_name() or "").strip()], 0
+    waiting = [] if dialog.get_role_name() == "file chooser" else [dialog]
+    while waiting and seen < 80:
+        node = waiting.pop(0)
+        seen += 1
+        try:
+            if node is not dialog and node.get_role_name() in DIALOG_WORDS:
+                text = node.get_text_iface()
+                said.append((node.get_name() or (text and text.get_text(0, 300)) or "").strip())
+            waiting += [node.get_child_at_index(i) for i in range(min(node.get_child_count(), 40))]
+        except Exception:
+            continue
+        waiting = [n for n in waiting if n is not None]
+    return " ".join(" ".join(dict.fromkeys(said)).split())[:300]
+
+
+def dialog_of(node):
+    """What the dialog around an element says ("" when it is in none)."""
+    for _ in range(MAX_DEPTH):
+        node = node.get_parent()
+        if node is None:
+            return ""
+        if node.get_role_name() in DIALOGS:
+            return dialog_text(node)
+    return ""
+
+
+def press_action(iface):
+    """The index of the action that presses, or None."""
+    names = [(iface.get_action_name(i) or "").lower() for i in range(iface.get_n_actions())]
+    for wanted in PRESSES:
+        if wanted in names:
+            return names.index(wanted)
+    return 0 if len(names) == 1 else None
+
+
+def walk(node, path, depth, out, limit, boxes=False, dialog=""):
     if len(out) >= limit or depth > MAX_DEPTH or walk.seen > MAX_NODES:
         return
     walk.seen += 1
@@ -49,6 +97,8 @@ def walk(node, path, depth, out, limit):
         return
     if depth > 1 and not showing:
         return
+    if role in DIALOGS:
+        dialog = dialog_text(node)
     if role in USEFUL and (name or role in EDITABLE or role == "password text"):
         item = {
             "id": "/".join(map(str, path)),
@@ -60,6 +110,13 @@ def walk(node, path, depth, out, limit):
             item["checked"] = True
         if st.contains(Atspi.StateType.FOCUSED):
             item["focused"] = True
+        if dialog:
+            item["dialog"] = dialog
+        if boxes:
+            try:
+                item["box"] = box(node)
+            except Exception:
+                pass
         out.append(item)
     for index in range(count):
         try:
@@ -67,7 +124,7 @@ def walk(node, path, depth, out, limit):
         except Exception:
             continue
         if child is not None:
-            walk(child, [*path, index], depth + 1, out, limit)
+            walk(child, [*path, index], depth + 1, out, limit, boxes, dialog)
 
 
 walk.seen = 0
@@ -109,7 +166,7 @@ def do_list(request):
     if app is None:
         return {"apps": [a.get_name() for a in apps()], "error": "app not found"}
     out = []
-    walk(app, [], 0, out, int(request.get("limit", 150)))
+    walk(app, [], 0, out, int(request.get("limit", 150)), request.get("boxes", False))
     wanted = request.get("query", "").casefold()
     if wanted:
         out = [i for i in out if wanted in i["name"].casefold() or wanted in i["role"]]
@@ -145,7 +202,14 @@ def do_run(request):
         iface = node.get_action_iface()
         if iface is None or iface.get_n_actions() == 0:
             return {"error": f"{role} {name!r} has no action"}
-        ok = iface.do_action(0)
+        index = press_action(iface)
+        if index is None:
+            return {"error": f"{role} {name!r} cannot be pressed"}
+        # An OK button means what its dialog asks: whoever pressed it must have read that.
+        dialog = dialog_of(node) if role.endswith("button") else ""
+        if dialog and request.get("dialog", "") != dialog:
+            return {"dialog": dialog}
+        ok = iface.do_action(index)
     else:
         return {"error": f"unknown action {action}"}
     return {"ok": bool(ok), "role": role, "name": name}
