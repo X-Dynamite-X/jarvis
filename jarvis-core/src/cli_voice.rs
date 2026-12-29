@@ -243,7 +243,7 @@ pub async fn setup(settings: &Settings) -> Result<()> {
     }
 
     let mut characters = vec![(String::new(), "حسب الصوت / follow the voice".to_string())];
-    characters.extend(personas().values().map(|p| (p.id.clone(), format!("{} — {}", p.label_native, p.label))));
+    characters.extend(personas().values().map(|p| (p.id.clone(), format!("{} — {}", p.label_native, p.shown_label()))));
     let persona = pick("الشخصية / Personality", &characters, &saved("assistant", "persona"))?;
     let assistant_name = ask("اسم المساعد / Assistant name", &or(saved("assistant", "name"), &settings.app.name))?;
     store.update(&[("assistant.persona", json!(persona)), ("assistant.name", json!(assistant_name))])?;

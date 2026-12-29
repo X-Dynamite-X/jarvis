@@ -173,6 +173,9 @@ pub struct Persona {
     pub id: String,
     pub label: String,
     pub label_native: String,
+    /// The English name shown to the user when it differs from `label`, which speech engines read.
+    #[serde(default)]
+    pub display_label: String,
     pub style_block: String,
     #[serde(default)]
     pub audio_tags: Vec<String>,
@@ -192,6 +195,13 @@ pub struct Persona {
     /// Fish Audio voices that carry this delivery, by dialect id or family.
     #[serde(default)]
     pub fish_voices: BTreeMap<String, String>,
+}
+
+impl Persona {
+    /// The English name to show in menus.
+    pub fn shown_label(&self) -> &str {
+        if self.display_label.is_empty() { &self.label } else { &self.display_label }
+    }
 }
 
 fn one() -> u32 {

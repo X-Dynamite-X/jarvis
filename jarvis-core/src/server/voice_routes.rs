@@ -122,7 +122,7 @@ pub fn profile_payload(s: &AppState) -> Value {
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "personas": personas().values().map(|p| json!({
-            "id": p.id, "label": p.label, "label_native": p.label_native,
+            "id": p.id, "label": p.shown_label(), "label_native": p.label_native,
             "female_voice_only": p.female_voice_only,
         })).collect::<Vec<_>>(),
     })
